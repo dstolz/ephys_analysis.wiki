@@ -1,0 +1,938 @@
+`EphysPipelineConfig` is the settings object every entry point shares: the GUI edits one, `EphysPipeline` runs one, and generated scripts load one. It is a **value** class with one struct property per section, and it round-trips through JSON exactly.
+
+Task-oriented coverage, including the full field reference, is on [Pipeline configs](Pipeline-Configs). This page is the class reference.
+
+**Source:** [`pipeline/@EphysPipelineConfig/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40EphysPipelineConfig)
+
+## Value semantics
+
+Every assignment returns a new object; nothing is shared by reference.
+
+```matlab
+cfg = EphysPipelineConfig();          % defaults
+cfg = EphysPipelineConfig(s);         % from a struct (same as fromStruct)
+cfg.Signals.LFP_Fs = 500;             % assigning a field re-normalizes the whole section
+cfg = cfg.save(file);                 % keep the result: it carries the new File
+```
+
+## Sections and steps
+
+| Constant | Value |
+| --- | --- |
+| `Schema` | `"ephys-pipeline-config"` |
+| `Version` | `1` |
+| `Sections` | `Project`, `Parallel`, `Probe`, `Behavior`, `Artifacts`, `Sorting`, `Signals`, `Spikes`, `Export` |
+| `StepNames` | `probe`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export` — the execution order |
+| `StepSections` | the section that holds each step's settings, index-aligned with `StepNames` |
+| `KS4ProbeParams` | the Kilosort4 parameters that depend on the probe layout |
+| `KS4ParamsSuffix`, `KS4ParamsSchema` | `".ks4.json"`, `"ephys-ks4-params/1"` |
+
+`stepSection(step)` and `stepEnabled(step)` pair a step with its section by index; a section without an `Enabled` field (only `Probe`) counts as always on, which is why `enabledSteps()` always includes `probe`.
+
+## Normalization
+
+Each section has a normalizing setter, so any assigned value is coerced to the type and shape of its default:
+
+- missing fields are filled from `defaults(section)`;
+- `"Inf"` / `"NaN"` strings become numbers, a one-element list read from JSON becomes a string array again;
+- **unknown fields are dropped silently** by the setters. Only `load` reports them, in `LoadWarnings` (warning `EphysPipelineConfig:LoadWarnings`);
+- a value that cannot be coerced raises `EphysPipelineConfig:BadValue`.
+
+`defaults(section)` is the single source of truth for field names and defaults; an unknown section name raises `EphysPipelineConfig:BadSection`.
+
+## JSON
+
+`save(file)` writes pretty-printed JSON through `writeJsonFile` with non-finite values as strings; `load(file)` reads it back. Any `schema` other than `"ephys-pipeline-config"`, or any `version` other than `1` (older, newer or missing), raises `EphysPipelineConfig:BadSchema`. `File` and `LoadWarnings` are transient and never written.
+
+## Validation
+
+```matlab
+issues = cfg.validate();                  % table: Step, Field, Severity, Message
+issues = cfg.validate(CheckPaths=false);  % skip existence checks (what the GUI's tab colouring uses)
+```
+
+- `Project`, `Parallel` and `Probe` are always checked; a step's section only when it is enabled.
+- `Severity` is `"error"` (stops `run`) or `"warning"`.
+- `Step` must be a step name or `"project"` / `"parallel"`, because the GUI colours each tab from it.
+- Cross-step rules:
+  - when Spikes (`Source ~= "detect"`) or Export (`IncludeUnits`) will read sorted units, `Project.NamePattern` must be able to label units;
+  - background sorting cannot feed those consumers in the same run — **unless `Sorting.DryRun` is on**, in which case the rule does not apply.
+
+## Option builders
+
+Statics that turn a section into the name-value options a method takes. The pipeline and the generated standalone scripts both use them, so a script cannot drift from a run.
+
+| Static | Returns |
+| --- | --- |
+| `artifactConfig(A)` | the `ArtifactConfig` struct for `EphysDataset` |
+| `detectOptions(K)`, `detectOptions(K, P)` | `detectSpikes` options; with a `Parallel` section, `UseParallel` / `MaxWorkers` too |
+| `parallelOptions(P)` | `UseParallel` / `MaxWorkers` (`MaxWorkers` omitted when `NaN`) |
+| `spikeChannels(K, ds)` | the channel list for one dataset (`"all"`, `"excludeManifest"`, `"list"`) |
+| `signalOptions(S, ExcludeChannels=, NumChannels=)` | `deriveSignals` options with the manifest exclusions applied (`"none"`, `"drop"`, `"interpolate"`). Errors are `EphysPipelineConfig:Signals*` |
+| `exportOptions(E, fmt)` | the options shared by the exporters; `Validate` is added only for `"fieldtrip"` |
+| `ks4Settings(S)` | `[ks4, errMsg]`: the Kilosort4 settings struct, blank and `Inf` fields left out, `KS4ExtraJSON` merged last |
+| `trialConfig(cfg)` | the trial-pairing settings pushed onto a dataset |
+| `parseTokenColumns(txt)` | the token names shown as table columns |
+
+List text is parsed by `parseOrderedList(txt, what)` and `parseFreqList(txt, what)`, which keep order and repeats and raise `EphysPipelineConfig:SignalsIndexList` / `:SignalsFreqList` naming the field.
+
+## Kilosort4 parameters
+
+`kilosortParamSpec()` describes every exposed parameter: `name` (the Kilosort4 key), `label`, `group`, `kind` (`int`, `float`, `bool`, `floatinf`, `nullable`, `vector`), `default` and `tip`. Everything else follows from it: the config field, the GUI control, and how a value is written into the settings. `ks4ParamText` / `ks4ParamFromText` convert between a typed value and the text a field shows.
+
+Per-probe parameter files:
+
+| Static | Does |
+| --- | --- |
+| `ks4ParamsFile(probeFile)` | the path `<folder>/<probe>.ks4.json` |
+| `writeKS4Params(probeFile, values, Description=, Reasons=, Overwrite=)` | writes one. Errors `:ParamsExist`, `:BadParams` |
+| `[S, report] = ks4ForProbe(S, probeFile)` | sets the parameters the file lists on a `Sorting` section. `report` has `File`, `Description`, `Changes` (old, new, changed, reason per parameter) and `Notes` (where `KS4ExtraJSON` overrides one). Errors `:NoProbeParams`, `:BadParams`, `:BadValue` |
+| `[values, report] = ks4ProbeDefaults(probe, ExcludeChannels=)` | derives good values from a probe map or struct. `report` has `Probe`, `Summary`, `Geometry`, `Reasons` and `Notes`. Errors `:BadProbe`, `:ProbeEmpty` |
+
+The rules `ks4ProbeDefaults` applies are tabulated on the [Sorting tab](Sorting-Tab#optimize-for-probe) page.
+
+## Dataset selection and names
+
+- `Project.Selection` is `"all"` or `"list"`; `Project.Datasets` holds **root-relative keys** with forward slashes. `datasetKey(root, folder)` builds one.
+- `Project.NamePattern` is applied by [`parseNameTokens`](API-Functions#parsenametokens); it also labels sorted units. `validate` reports an invalid pattern as an error, and a `TokenColumns` entry that is not a token as a warning.
+
+## Error identifiers
+
+| Identifier | Raised when |
+| --- | --- |
+| `EphysPipelineConfig:BadSchema` | a file's schema or version is not this one |
+| `EphysPipelineConfig:BadSection`, `:BadStep` | an unknown section or step name |
+| `EphysPipelineConfig:BadValue` | a section value cannot be coerced to its default's type or shape |
+| `EphysPipelineConfig:Signals*` | a `Signals` setting cannot be turned into options (`NoSignals`, `BadList`, `AutoBadNeedsLFP`, `BadThreshold`, `LFPNyquist`, `LFPNotch`, `Band`, `IndexList`, `FreqList`, `BadSuffix`, `ExcludeHandling`) |
+| `EphysPipelineConfig:NoProbeParams`, `:BadParams`, `:ParamsExist`, `:BadProbe`, `:ProbeEmpty` | probe parameter files |
+| warning `EphysPipelineConfig:LoadWarnings` | a loaded file had unknown fields |
+
+Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysPipelineConfig.m).
+
+## Reference
+
+**Kind:** value class &nbsp;·&nbsp; **Source:** [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/EphysPipelineConfig.m)
+
+#### Properties
+
+| Property | Type / default | Attributes | Description |
+| --- | --- | --- | --- |
+| `Name` | `(1,1) string` = `"Untitled"` |  |  |
+| `Description` | `(1,1) string` = `""` |  |  |
+| `Project` | `struct` = `struct [1 1]` |  |  |
+| `Parallel` | `struct` = `struct('Enabled', false, 'MaxWorkers', NaN)` |  |  |
+| `Probe` | `struct` = `struct('DefaultProbeFile', "", 'WriteDefaultToManifest', false)` |  |  |
+| `Behavior` | `struct` = `struct [1 1]` |  |  |
+| `Artifacts` | `struct` = `struct [1 1]` |  |  |
+| `Sorting` | `struct` = `struct [1 1]` |  |  |
+| `Signals` | `struct` = `struct [1 1]` |  |  |
+| `Spikes` | `struct` = `struct [1 1]` |  |  |
+| `Export` | `struct` = `struct [1 1]` |  |  |
+| `File` | `(1,1) string` = `""` | Transient | where it was loaded from / saved to |
+| `LoadWarnings` | `(1,:) string` = `string.empty(1,0)` | Transient |  |
+| `Schema` | = `"ephys-pipeline-config"` | Constant |  |
+| `Version` | = `1` | Constant |  |
+| `Sections` | = `["Project" "Parallel" "Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export"]` | Constant |  |
+| `StepNames` | = `["probe" "behavior" "artifacts" "sorting" "signals" "spikes" "export"]` | Constant | Execution order of the steps (Project is not a step; Probe is a preflight). |
+| `StepSections` | = `["Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export"]` | Constant | Section that holds each step's settings. |
+| `KS4ProbeParams` | = `["nblocks" "dmin" "dminx" "nearest_chans" "nearest_templates" "min_template_size" "x_centers"]` | Constant | Kilosort4 parameters that depend on the probe layout: what |
+| `KS4ParamsSuffix` | = `".ks4.json"` | Constant | A probe map &lt;name&gt;.json keeps its Kilosort4 parameters in &lt;name&gt;.ks4.json. |
+| `KS4ParamsSchema` | = `"ephys-ks4-params/1"` | Constant |  |
+
+#### Constructor
+
+| Method | Description |
+| --- | --- |
+| [`obj = EphysPipelineConfig(s)`](#ephyspipelineconfigephyspipelineconfig) | Everything a preprocessing run needs, in one value. |
+
+#### Public methods
+
+| Method | Description |
+| --- | --- |
+| [`names = enabledSteps(obj)`](#ephyspipelineconfigenabledsteps) |  |
+| [`tf = isequalConfig(obj, other)`](#ephyspipelineconfigisequalconfig) | True when two configs hold the same values (NaN == NaN). |
+| [`tf = isStep(~, name)`](#ephyspipelineconfigisstep) |  |
+| [`obj = save(obj, file)`](#ephyspipelineconfigsave) | Write the config as pretty JSON (atomic; Inf/NaN as strings). |
+| [`tf = stepEnabled(obj, step)`](#ephyspipelineconfigstepenabled) | Whether a step runs (probe is always on). |
+| [`s = stepSection(obj, step)`](#ephyspipelineconfigstepsection) | The settings struct of a step ("sorting" -> Sorting). |
+| [`s = toStruct(obj)`](#ephyspipelineconfigtostruct) | Plain struct (schema, version, name, description, sections). |
+| [`issues = validate(obj, opts)`](#ephyspipelineconfigvalidate) | Check the config for problems, enabled steps only. |
+
+#### Static methods
+
+| Method | Description |
+| --- | --- |
+| [`cfg = artifactConfig(a)`](#ephyspipelineconfigartifactconfig) | The Artifacts section as an EphysDataset.ArtifactConfig. |
+| [`key = datasetKey(root, folder)`](#ephyspipelineconfigdatasetkey) | Root-relative key used in Project.Datasets (see EphysProject.relativeKey). |
+| [`s = defaults(section)`](#ephyspipelineconfigdefaults) | Default settings of one config section (schema v1). |
+| [`d = detectOptions(sp, par)`](#ephyspipelineconfigdetectoptions) | The Spikes section as spikesToMat DetectOptions. |
+| [`o = exportOptions(e, fmt)`](#ephyspipelineconfigexportoptions) | Name-value struct for exportChronux / exportFieldTrip. |
+| [`obj = fromStruct(s)`](#ephyspipelineconfigfromstruct) | Build a config from a struct (e.g. decoded JSON). |
+| [`spec = kilosortParamSpec()`](#ephyspipelineconfigkilosortparamspec) | Definition of the Kilosort4 settings the pipeline exposes. |
+| [`[sorting, report] = ks4ForProbe(sorting, probeFile)`](#ephyspipelineconfigks4forprobe) | Load a probe's Kilosort4 parameter file into a Sorting section. |
+| [`[value, ok] = ks4ParamFromText(kind, txt)`](#ephyspipelineconfigks4paramfromtext) | Edit-field text -> typed KS4 value ([] / Inf / row). |
+| [`file = ks4ParamsFile(probeFile)`](#ephyspipelineconfigks4paramsfile) | The Kilosort4 parameter file that belongs to a probe map. |
+| [`txt = ks4ParamText(kind, value)`](#ephyspipelineconfigks4paramtext) | Typed KS4 value -> text for an edit field. |
+| [`[values, report] = ks4ProbeDefaults(probe, opts)`](#ephyspipelineconfigks4probedefaults) | Good defaults for the probe-dependent Kilosort4 parameters. |
+| [`[ks4, errMsg] = ks4Settings(sorting)`](#ephyspipelineconfigks4settings) | Kilosort4 settings struct from the Sorting section. |
+| [`obj = load(file)`](#ephyspipelineconfigload) | Read a config JSON; errors on a wrong schema or version. |
+| [`[s, unknown] = normalizeSection(section, in)`](#ephyspipelineconfignormalizesection) | Coerce a section struct to the type/shape of its defaults. |
+| [`p = parallelOptions(par)`](#ephyspipelineconfigparalleloptions) | The Parallel section as UseParallel / MaxWorkers options. |
+| [`v = parseFreqList(txt, what)`](#ephyspipelineconfigparsefreqlist) | "60, 120 180" -> [60 120 180]. Positive finite numbers only; |
+| [`v = parseOrderedList(txt, what)`](#ephyspipelineconfigparseorderedlist) | "1-4, 8, 12-10" -> [1 2 3 4 8 12 11 10]. |
+| [`names = parseTokenColumns(txt)`](#ephyspipelineconfigparsetokencolumns) | Project.TokenColumns list text -> string row of token names. |
+| [`s = signalOptions(cfg, opts)`](#ephyspipelineconfigsignaloptions) | Signals section -> EphysDataset.deriveSignals / toMat options. |
+| [`ch = spikeChannels(sp, ds)`](#ephyspipelineconfigspikechannels) | 1-based channels to detect on for dataset DS ([] = all). |
+| [`tc = trialConfig(cfg)`](#ephyspipelineconfigtrialconfig) | EphysDataset.TrialConfig from the Behavior section |
+| [`validateSuffix(sfx)`](#ephyspipelineconfigvalidatesuffix) | Error (EphysPipelineConfig:SignalsBadSuffix) on file-name characters. |
+| [`file = writeKS4Params(probeFile, values, opts)`](#ephyspipelineconfigwriteks4params) | Save Kilosort4 parameters as a probe's parameter file. |
+
+#### Method details
+
+##### EphysPipelineConfig.EphysPipelineConfig
+
+```matlab
+obj = EphysPipelineConfig(s)
+```
+
+Everything a preprocessing run needs, in one value.
+
+Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/EphysPipelineConfig.m)
+
+<details><summary>Help text</summary>
+
+```text
+  A config holds the parameters of every pipeline step, which steps are
+  enabled, the project root / output root and the dataset selection. It
+  has no GUI dependency: the app edits one, EphysPipeline runs one, and
+  generated scripts load one. It round-trips through JSON exactly
+  (Inf / NaN / empty values included).
+
+  Sections (one struct property each; see defaults(section))
+    Project    Root, OutputRoot, Selection "all"|"list", Datasets (keys),
+               NamePattern (dataset-name tokens, see parseNameTokens),
+               TokenColumns (tokens shown as dataset-table columns)
+    Parallel   Enabled, MaxWorkers (NaN = automatic): run the chunks of
+               the artifacts and spike-detection steps on a process pool
+    Probe      DefaultProbeFile, WriteDefaultToManifest
+    Behavior   Enabled, SearchDirs, Match, MaxStartOffsetMin, Overwrite,
+               WriteFile, PairTrials, TrialLine
+    Artifacts  Enabled + detector / filter settings, ApplyTo*, CacheIntervals
+    Sorting    Enabled, PythonExe, CondaEnv, Execution, DryRun,
+               SkipExisting, SI (SpikeInterface), KS4 (typed per
+               kilosortParamSpec), KS4ExtraJSON
+    Signals    Enabled + the derived-signal (toMat) settings,
+               ExcludeHandling, InvertedLines (digital-line polarity,
+               also used by the trial pairing)
+    Spikes     Enabled, Source, detection settings, sorted-unit settings,
+               output settings
+    Export     Enabled, Formats ("chronux" / "fieldtrip"), what to include
+
+  Usage
+    cfg = EphysPipelineConfig();                 % defaults
+    cfg.Project.Root = "D:\EPHYS";
+    cfg.Signals.Enabled = true;                  % sections are normalized on set
+    cfg.save("my_pipeline.json");
+    cfg = EphysPipelineConfig.load("my_pipeline.json");
+    issues = cfg.validate();                     % table of problems
+    pipe = EphysPipeline(cfg); pipe.run();
+
+  Values are coerced to the type and shape of the corresponding default
+  whenever a section is assigned (so a 1-element string list read back
+  from JSON is a string array again, "Inf" is Inf, ...). Unknown fields
+  are dropped with a warning (LoadWarnings lists them after load).
+
+  See also EphysPipeline, EphysPipelineScript, EphysPipelineConfig.defaults,
+  EphysPipelineConfig.validate.
+```
+
+</details>
+
+##### EphysPipelineConfig.artifactConfig
+
+```matlab
+cfg = artifactConfig(a)
+```
+
+The Artifacts section as an EphysDataset.ArtifactConfig.
+
+##### EphysPipelineConfig.datasetKey
+
+```matlab
+key = datasetKey(root, folder)
+```
+
+Root-relative key used in Project.Datasets (see EphysProject.relativeKey).
+
+##### EphysPipelineConfig.defaults
+
+```matlab
+s = defaults(section)
+```
+
+Default settings of one config section (schema v1).
+
+Source: [pipeline/@EphysPipelineConfig/defaults.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/defaults.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `section` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  S = EphysPipelineConfig.defaults("Spikes") etc. The defaults are the
+  single source of truth for field names, types and shapes: normalizeSection
+  coerces every assigned value to match them.
+
+  Continuous-signal defaults mirror EphysDataset.deriveSignals; detection
+  defaults mirror EphysDataset.detectSpikes; the artifact and SpikeInterface
+  defaults come from EphysDataset.defaultArtifactConfig / defaultSIConfig.
+```
+
+</details>
+
+##### EphysPipelineConfig.detectOptions
+
+```matlab
+d = detectOptions(sp, par)
+```
+
+The Spikes section as spikesToMat DetectOptions.
+
+<details><summary>Help text</summary>
+
+```text
+  NaN-valued "auto" settings (Threshold, MaxChunkSamples,
+  EdgePadMs) are left out so detectSpikes uses its own defaults.
+  With a Parallel section as the second argument its options
+  (parallelOptions: UseParallel, MaxWorkers) are added.
+```
+
+</details>
+
+##### EphysPipelineConfig.enabledSteps
+
+```matlab
+names = enabledSteps(obj)
+```
+
+<details><summary>Help text</summary>
+
+```text
+    names = enabledSteps(obj)
+```
+
+</details>
+
+##### EphysPipelineConfig.exportOptions
+
+```matlab
+o = exportOptions(e, fmt)
+```
+
+Name-value struct for exportChronux / exportFieldTrip.
+
+##### EphysPipelineConfig.fromStruct
+
+```matlab
+obj = fromStruct(s)
+```
+
+Build a config from a struct (e.g. decoded JSON).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `s` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  Missing sections take their defaults; unknown fields are dropped
+  and listed in LoadWarnings.
+```
+
+</details>
+
+##### EphysPipelineConfig.isequalConfig
+
+```matlab
+tf = isequalConfig(obj, other)
+```
+
+True when two configs hold the same values (NaN == NaN).
+
+##### EphysPipelineConfig.isStep
+
+```matlab
+tf = isStep(~, name)
+```
+
+<details><summary>Help text</summary>
+
+```text
+    tf = isStep(~, name)
+```
+
+</details>
+
+##### EphysPipelineConfig.kilosortParamSpec
+
+```matlab
+spec = kilosortParamSpec()
+```
+
+Definition of the Kilosort4 settings the pipeline exposes.
+
+Source: [pipeline/@EphysPipelineConfig/kilosortParamSpec.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/kilosortParamSpec.m)
+
+<details><summary>Help text</summary>
+
+```text
+  SPEC = EphysPipelineConfig.kilosortParamSpec() returns a struct array
+  describing every Kilosort4 parameter a config's Sorting.KS4 holds (typed:
+  int/float as double, bool as logical, floatinf as double with Inf = auto,
+  nullable as [] = auto, vector as a double row). The app builds one control
+  per entry and EphysPipelineConfig.ks4Settings turns the typed values into
+  the settings struct merged into Kilosort4's settings.
+
+  Each entry has fields:
+    name     KS4 settings key (also the obj.ParamControls field name)
+    label    UI label
+    group    section header the control is placed under
+    kind     control/parse type, one of:
+               'int'      integer numeric field
+               'float'    real numeric field
+               'bool'     checkbox
+               'floatinf' text field; blank / Inf / Infinity -> omitted
+                          (KS4 uses its own default, typically +inf)
+               'nullable' text field; blank / null -> omitted (KS4 default)
+               'vector'   text field of comma/space-separated numbers
+    default  default value (numeric, logical, or char per kind)
+    tip      tooltip text
+
+  Defaults mirror the lab's standard KS4 configuration. No MATLAB-side
+  filtering is performed when writing the .bin; KS4 filters internally using
+  highpass_cutoff below.
+```
+
+</details>
+
+##### EphysPipelineConfig.ks4ForProbe
+
+```matlab
+[sorting, report] = ks4ForProbe(sorting, probeFile)
+```
+
+Load a probe's Kilosort4 parameter file into a Sorting section.
+
+Source: [pipeline/@EphysPipelineConfig/ks4ForProbe.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/ks4ForProbe.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `sorting` | `(1,1) struct` | *(required)* |  |
+| `probeFile` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [S, REPORT] = EphysPipelineConfig.ks4ForProbe(cfg.Sorting, PROBEFILE) reads
+  the parameter file of the probe map PROBEFILE (ks4ParamsFile:
+  <name>.ks4.json next to it) and sets every Kilosort4 parameter the file
+  lists. The other parameters and KS4ExtraJSON are kept. Values are read as
+  in a config file: [] or null is blank (Kilosort's own default) and "Inf"
+  is Inf. writeKS4Params writes such a file; ks4ProbeDefaults derives good
+  values from the probe layout.
+
+  REPORT struct
+    File         the parameter file
+    Description  its description ("" when it has none)
+    Changes      table Parameter, Old, New, Changed, Reason: one row per
+                 parameter in the file, in kilosortParamSpec order, values as
+                 edit-field text, Reason from the file's "reasons" ("" when
+                 it gives none)
+    Notes        string column: KS4ExtraJSON entries that override a loaded
+                 value
+
+  Errors: EphysPipelineConfig:NoProbeParams (no parameter file),
+  EphysPipelineConfig:BadParams (another schema, no KS4 parameters, or names
+  that are not Kilosort4 parameters), readJsonFile:BadJson,
+  EphysPipelineConfig:BadValue (a value of the wrong type).
+
+  See also EphysPipelineConfig.writeKS4Params, EphysPipelineConfig.ks4ProbeDefaults,
+  EphysPipelineConfig.kilosortParamSpec.
+```
+
+</details>
+
+##### EphysPipelineConfig.ks4ParamFromText
+
+```matlab
+[value, ok] = ks4ParamFromText(kind, txt)
+```
+
+Edit-field text -> typed KS4 value ([] / Inf / row).
+
+##### EphysPipelineConfig.ks4ParamsFile
+
+```matlab
+file = ks4ParamsFile(probeFile)
+```
+
+The Kilosort4 parameter file that belongs to a probe map.
+
+Source: [pipeline/@EphysPipelineConfig/ks4ParamsFile.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/ks4ParamsFile.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `probeFile` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  FILE = EphysPipelineConfig.ks4ParamsFile(PROBEFILE) is <folder>/<name>.ks4.json
+  for the probe map <folder>/<name>.json (KS4ParamsSuffix). The file need not
+  exist: writeKS4Params creates it and ks4ForProbe loads it.
+
+  See also EphysPipelineConfig.writeKS4Params, EphysPipelineConfig.ks4ForProbe.
+```
+
+</details>
+
+##### EphysPipelineConfig.ks4ParamText
+
+```matlab
+txt = ks4ParamText(kind, value)
+```
+
+Typed KS4 value -> text for an edit field.
+
+##### EphysPipelineConfig.ks4ProbeDefaults
+
+```matlab
+[values, report] = ks4ProbeDefaults(probe, opts)
+```
+
+Good defaults for the probe-dependent Kilosort4 parameters.
+
+Source: [pipeline/@EphysPipelineConfig/ks4ProbeDefaults.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/ks4ProbeDefaults.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `probe` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ExcludeChannels` | `(1,:) double` | `double.empty(1, 0)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [VALUES, REPORT] = EphysPipelineConfig.ks4ProbeDefaults(PROBE) derives the
+  parameters in EphysPipelineConfig.KS4ProbeParams from the layout of PROBE,
+  a Kilosort4 probe .json file or its decoded struct (xc, yc, optional
+  kcoords and chanMap). The rules follow Kilosort4's parameter guide
+  (https://kilosort.readthedocs.io/en/latest/parameters.html). VALUES has
+  one typed value per parameter (as in cfg.Sorting.KS4). Each rule starts
+  from the kilosortParamSpec default, so VALUES depends on the probe only.
+  Save them as the probe's parameter file with writeKS4Params; the app's
+  Optimize for probe loads that file (ks4ForProbe).
+
+    nblocks            0 (no drift correction) with 64 sites or fewer, rows
+                       50 um or more apart, or no two rows on any shank; 5
+                       for one shank spanning 2 mm or more (Neuropixels-like);
+                       otherwise 1 (rigid)
+    dmin               median spacing of the contact rows within a shank
+                       (blank = Kilosort's own estimate when no shank has two
+                       rows)
+    dminx              median lateral distance between contacts: to the
+                       nearest contact in the same row when at least half the
+                       contacts have one nearby (within 3x their nearest
+                       contact), else to the nearest contact in another
+                       column (the default when every shank is a single
+                       column, where dminx has no effect)
+    nearest_chans      the default, at most the number of sites
+    nearest_templates  the default, at most the number of sites when there
+                       are 64 or fewer
+    min_template_size  half the median distance to the nearest contact, not
+                       below the default
+    x_centers          one per shank, or one per 200 um of a wider shank
+
+  Shanks are the kcoords groups (one shank without kcoords), as Kilosort4
+  places templates per kcoords value. Coordinates less than 1 um apart
+  share a row or column. Distances are rounded to 0.01 um.
+
+  Options
+    ExcludeChannels  1-based channels to leave out; a site's channel is its
+                     chanMap value + 1 (as on the Probe tab)
+
+  REPORT struct
+    Probe     the probe file ("" when PROBE is a struct)
+    Summary   one line, e.g. "64 sites on 4 shanks: rows 10 um apart, ..."
+    Geometry  NumSites (after exclusions), NumExcluded, NumShanks,
+              RowPitchUm, LateralPitchUm, NearestSiteUm, WidthUm (widest
+              shank), SpanUm (tallest shank); NaN where there is no such
+              spacing
+    Reasons   struct: why each value was chosen (writeKS4Params' Reasons)
+    Notes     string column: groups of columns 100 um or more apart (at
+              least 3x the usual column gap) that share one kcoords value
+
+  Example: good defaults for a new probe map
+    [v, r] = EphysPipelineConfig.ks4ProbeDefaults(pf);
+    EphysPipelineConfig.writeKS4Params(pf, v, Description=r.Summary, Reasons=r.Reasons);
+
+  Errors: EphysPipelineConfig:BadProbe (not a probe, or no matching xc / yc),
+  EphysPipelineConfig:ProbeEmpty (every site excluded).
+
+  See also EphysPipelineConfig.writeKS4Params, EphysPipelineConfig.ks4ForProbe.
+```
+
+</details>
+
+##### EphysPipelineConfig.ks4Settings
+
+```matlab
+[ks4, errMsg] = ks4Settings(sorting)
+```
+
+Kilosort4 settings struct from the Sorting section.
+
+Source: [pipeline/@EphysPipelineConfig/ks4Settings.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/ks4Settings.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `sorting` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [KS4, ERRMSG] = EphysPipelineConfig.ks4Settings(cfg.Sorting) returns the
+  scalar struct passed to EphysDataset.runSpikeInterface as ExtraSettings.
+  Typed values come from Sorting.KS4 (per kilosortParamSpec); "auto"
+  values - nullable parameters left [] and floatinf parameters at Inf -
+  are OMITTED so Kilosort4 falls back to its own default. The free-form
+  Sorting.KS4ExtraJSON block is merged last and overrides named fields.
+  ERRMSG is "" on success or describes the JSON parse failure (KS4 is then
+  the named fields only).
+
+  See also EphysPipelineConfig.kilosortParamSpec, EphysDataset.runSpikeInterface.
+```
+
+</details>
+
+##### EphysPipelineConfig.load
+
+```matlab
+obj = load(file)
+```
+
+Read a config JSON; errors on a wrong schema or version.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `file` | `(1,1) string` | *(required)* |  |
+
+##### EphysPipelineConfig.normalizeSection
+
+```matlab
+[s, unknown] = normalizeSection(section, in)
+```
+
+Coerce a section struct to the type/shape of its defaults.
+
+Source: [pipeline/@EphysPipelineConfig/normalizeSection.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/normalizeSection.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `section` | `(1,1) string` | *(required)* |  |
+| `in` |  | `struct()` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [S, UNKNOWN] = EphysPipelineConfig.normalizeSection("Spikes", s)
+  - fills missing fields from defaults(section)
+  - coerces each present value to the class and shape of the default:
+    logical scalars, double scalars / rows, string scalars / rows, nested
+    structs (SI, KS4) recursively; the strings "Inf", "-Inf", "NaN"
+    (writeJsonFile NonFinite="string") and JSON null ([]) become numbers
+  - drops fields the defaults do not have and returns their names
+  Nullable Kilosort4 parameters (default []) stay [] when empty.
+
+  See also EphysPipelineConfig.defaults, writeJsonFile.
+```
+
+</details>
+
+##### EphysPipelineConfig.parallelOptions
+
+```matlab
+p = parallelOptions(par)
+```
+
+The Parallel section as UseParallel / MaxWorkers options.
+
+<details><summary>Help text</summary>
+
+```text
+  A struct for namedargs2cell: UseParallel always, MaxWorkers only
+  when set (NaN = the automatic, memory-derived cap is left to the
+  dataset methods).
+```
+
+</details>
+
+##### EphysPipelineConfig.parseFreqList
+
+```matlab
+v = parseFreqList(txt, what)
+```
+
+"60, 120 180" -> [60 120 180]. Positive finite numbers only;
+
+Source: [pipeline/@EphysPipelineConfig/parseFreqList.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/parseFreqList.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `txt` |  | `""` |  |
+| `what` | `(1,1) string` | `"Frequency list"` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  anything unparseable is an error (EphysPipelineConfig:SignalsFreqList).
+```
+
+</details>
+
+##### EphysPipelineConfig.parseOrderedList
+
+```matlab
+v = parseOrderedList(txt, what)
+```
+
+"1-4, 8, 12-10" -> [1 2 3 4 8 12 11 10].
+
+Source: [pipeline/@EphysPipelineConfig/parseOrderedList.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/parseOrderedList.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `txt` |  | `""` |  |
+| `what` | `(1,1) string` | `"Channel list"` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  Order and repeats are preserved (unlike EphysDataset.parseChannelList,
+  which sorts) because keepAmpChannels and channelRemap are order-sensitive.
+  A descending range (12-10) counts down. Anything unparseable is an error
+  (EphysPipelineConfig:SignalsIndexList), never silently dropped.
+```
+
+</details>
+
+##### EphysPipelineConfig.parseTokenColumns
+
+```matlab
+names = parseTokenColumns(txt)
+```
+
+Project.TokenColumns list text -> string row of token names.
+
+##### EphysPipelineConfig.save
+
+```matlab
+obj = save(obj, file)
+```
+
+Write the config as pretty JSON (atomic; Inf/NaN as strings).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `file` | `(1,1) string` | *(required)* |  |
+
+##### EphysPipelineConfig.signalOptions
+
+```matlab
+s = signalOptions(cfg, opts)
+```
+
+Signals section -> EphysDataset.deriveSignals / toMat options.
+
+Source: [pipeline/@EphysPipelineConfig/signalOptions.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/signalOptions.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `cfg` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ExcludeChannels` | `(1,:) double` | `[]` |  |
+| `NumChannels` | `(1,1) double` | `NaN` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  S = EphysPipelineConfig.signalOptions(cfg.Signals) returns the struct
+  passed to toMat as SignalOptions. Only the options relevant to the ticked
+  signals are set; everything else stays at deriveSignals' defaults.
+
+  Options
+    ExcludeChannels  the dataset's manifest exclusions (1-based), applied
+                     per Signals.ExcludeHandling:
+                       "none"        ignored (default)
+                       "drop"        removed from the kept channels
+                       "interpolate" added to the manual bad-channel list
+    NumChannels      the recording's channel count (needed by "drop" when
+                     no explicit keep list is given)
+
+  Error identifiers (EphysPipelineConfig:Signals*): NoSignals, BadList,
+  AutoBadNeedsLFP, BadThreshold, LFPNyquist, LFPNotch, Band, IndexList,
+  FreqList, BadSuffix, ExcludeHandling.
+
+  See also EphysDataset.deriveSignals, EphysDataset.toMat.
+```
+
+</details>
+
+##### EphysPipelineConfig.spikeChannels
+
+```matlab
+ch = spikeChannels(sp, ds)
+```
+
+1-based channels to detect on for dataset DS ([] = all).
+
+##### EphysPipelineConfig.stepEnabled
+
+```matlab
+tf = stepEnabled(obj, step)
+```
+
+Whether a step runs (probe is always on).
+
+##### EphysPipelineConfig.stepSection
+
+```matlab
+s = stepSection(obj, step)
+```
+
+The settings struct of a step ("sorting" -> Sorting).
+
+##### EphysPipelineConfig.toStruct
+
+```matlab
+s = toStruct(obj)
+```
+
+Plain struct (schema, version, name, description, sections).
+
+##### EphysPipelineConfig.trialConfig
+
+```matlab
+tc = trialConfig(cfg)
+```
+
+EphysDataset.TrialConfig from the Behavior section
+
+<details><summary>Help text</summary>
+
+```text
+  (plus Signals.LabelField / InvertedLines, the digital-line
+  naming and polarity every events output shares).
+  SignalFs holds the rate of every enabled derived signal (LFP,
+  MUA, SPIKE; SPIKE only when resampled) so the pairing adds
+  sample columns for each.
+```
+
+</details>
+
+##### EphysPipelineConfig.validate
+
+```matlab
+issues = validate(obj, opts)
+```
+
+Check the config for problems, enabled steps only.
+
+Source: [pipeline/@EphysPipelineConfig/validate.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/validate.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `CheckPaths` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  ISSUES = cfg.validate() returns a table (Step, Field, Severity, Message)
+  with Severity "error" (the run cannot start) or "warning". Project,
+  Parallel and Probe are always checked; step sections only when Enabled.
+  Cross-step rules are checked too (e.g. a background sorting run cannot
+  feed the sorted-unit consumers in the same run). An empty table means clean.
+
+  Options: CheckPaths (default true) also checks that Root / files exist.
+
+  See also EphysPipelineConfig, EphysPipeline.plan.
+```
+
+</details>
+
+##### EphysPipelineConfig.validateSuffix
+
+```matlab
+validateSuffix(sfx)
+```
+
+Error (EphysPipelineConfig:SignalsBadSuffix) on file-name characters.
+
+##### EphysPipelineConfig.writeKS4Params
+
+```matlab
+file = writeKS4Params(probeFile, values, opts)
+```
+
+Save Kilosort4 parameters as a probe's parameter file.
+
+Source: [pipeline/@EphysPipelineConfig/writeKS4Params.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/writeKS4Params.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `probeFile` | `(1,1) string` | *(required)* |  |
+| `values` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Description` | `(1,1) string` | `""` |  |
+| `Reasons` | `(1,1) struct` | `struct()` |  |
+| `Overwrite` | `(1,1) logical` | `false` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  FILE = EphysPipelineConfig.writeKS4Params(PROBEFILE, VALUES) writes the
+  Kilosort4 parameters in struct VALUES (kilosortParamSpec names with typed
+  values, e.g. part of cfg.Sorting.KS4 or ks4ProbeDefaults' result) to the
+  probe map's parameter file, FILE = ks4ParamsFile(PROBEFILE), which
+  ks4ForProbe loads. As in a config file, a blank (auto) value is written as
+  [] and Inf as "Inf". Parameters are written in kilosortParamSpec order.
+
+  Options
+    Description  free text: where the values come from
+    Reasons      struct of text per parameter, e.g. ks4ProbeDefaults'
+                 report.Reasons (written only for parameters in VALUES)
+    Overwrite    replace an existing file (default false)
+
+  File (schema EphysPipelineConfig.KS4ParamsSchema)
+    { "schema": "ephys-ks4-params/1", "probe": <probe map file name>,
+      "description": <text>, "KS4": { <parameter>: <value>, ... },
+      "reasons": { <parameter>: <text>, ... } }   (reasons only when given)
+
+  Errors: EphysPipelineConfig:BadParams (no parameters, or names that are
+  not Kilosort4 parameters), EphysPipelineConfig:ParamsExist (the file
+  exists and Overwrite is false), EphysPipelineConfig:BadValue,
+  writeJsonFile:CannotWrite.
+
+  See also EphysPipelineConfig.ks4ForProbe, EphysPipelineConfig.ks4ProbeDefaults.
+```
+
+</details>

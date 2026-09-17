@@ -1,0 +1,135 @@
+What the pipeline writes, where, and what is inside each file. For the exact schemas of every JSON and `.mat` file, see [File formats](File-Formats). To load files without remembering their names, use [`DatasetOutputs`](Loading-Outputs).
+
+## Where files go
+
+Each dataset (recording folder) has an **output folder**:
+
+- `<Output root>/<Name>` when **Output root** is set on the [Project tab](Project-Tab);
+- otherwise the **recording folder** itself.
+
+The Signals, Spikes and Export steps can each send their files to their own **Output folder** instead.
+
+```text
+<recording folder>/
+├─ *.rhd | info.rhd + *.dat | recording.json + data file     the recording (only ever read)
+└─ <Name>_manifest.json                  per-dataset state: probe, exclusions, manual artifacts,
+                                         sorted-output and Epsych2 associations, trial cuts
+
+<output folder>/
+├─ <Name>_behavior.mat                   behavior step: Epsych2 trials + trial pairing
+├─ <Name>_events.mat                     cache of the raw digital lines (Trials tab, pairing)
+├─ <Name>_artifacts.json                 artifacts step: cached artifact periods
+├─ <Name>_extract_LFP.mat                signals step, one file per signal type
+├─ <Name>_extract_MUA.mat                   (or one <Name>_extract.mat with "Save one file
+├─ <Name>_extract_SPIKE.mat                  per signal type" off)
+├─ <Name>_extract_AUX.mat
+├─ <Name>_spikes.mat                     spikes step: detected spikes and sorted units
+├─ <Name>_chronux.mat                    export step, Chronux format
+├─ <Name>_fieldtrip.mat                  export step, FieldTrip format
+└─ kilosort4/                            sorting step
+   ├─ si_config.json, run_si_ks4.py      what the run used
+   ├─ ks4_run.log, ks4_status.json       its log and final state
+   └─ si/sorter_output/                  Kilosort4 / phy output (params.py, *.npy, *.tsv,
+                                         cluster_notes.tsv for unit notes)
+```
+
+`<Name>` is the dataset (folder) name, and the suffixes `_extract` and `_spikes` can be changed on their tabs. Every `.mat` output is written to a temporary `~<name>.partial.mat` and renamed only when complete, so a failed or cancelled run never leaves a complete-looking file.
+
+## Time and channel conventions
+
+These matter when you line up events, spikes and signals:
+
+| Quantity | Convention |
+| --- | --- |
+| Continuous signals (`info.<SIG>.time`), spike times (detected and sorted), manual artifact periods | seconds from the first sample of the recording: `t = (sample − 1) / Fs` |
+| Digital-line events (`events`, trial onsets in seconds) | `t = sample / Fs` (1-based sample), one sample later than the rule above for the same sample |
+| Trial onset / offset samples (`TrialOnsetSample`) | 1-based samples at the recording rate |
+| Trial samples at a derived rate (`TrialOnsetSample_LFP`) | `round(t × Fs_LFP)` |
+| Amplifier values | microvolts (AUX in volts) |
+| Channel numbers (`units.channel`, detected `channels`) | 1-based recording channels in header order |
+
+## Behavior
+
+`<Name>_behavior.mat`, written by the behavior step (or **Write behavior .mat** on the Trials tab), is the only file with behavior data. It holds one variable, `behavior`:
+
+| Field | Contents |
+| --- | --- |
+| `trials` | table, one row per Epsych2 trial: the session's parameters as saved (`TrialType`, response codes, `TrialIndex`, …) plus the pairing columns below |
+| `info` | the Epsych2 `Info` snapshot (subject, start time, protocol, trial table, …) |
+| `meta` | a summary: file, subject, start time, trial count, parameter names |
+| `file`, `subject`, `startTime`, `nTrials` | the session |
+| `pairing` | the pairing summary, or `[]` when trials were not paired |
+
+Pairing columns added to `trials`:
+
+| Column | Contents |
+| --- | --- |
+| `TrialInterval` | index of the paired trial-line interval (`NaN` when cut or unpaired) |
+| `TrialOnset`, `TrialOffset` | seconds on the recording clock |
+| `TrialOnsetSample`, `TrialOffsetSample` | 1-based samples at the recording rate |
+| `TrialOnsetSample_<SIG>`, `TrialOffsetSample_<SIG>` | samples at each enabled derived signal's rate (LFP, MUA, resampled SPIKE) |
+| `PairingFlag` | `ok`, `partial`, `cut` or `unpaired` |
+| `TrialEvents`, `TrialEventSamples` | per trial, the intervals of every other digital line that overlap it (seconds / samples) |
+
+`behavior.pairing` holds:
+
+- `status` (`approved` only after review), `trialLine`, `invertedLines`;
+- `Fs`, `nSamples`, `signalFs`;
+- `nTrials`, `nIntervals`, `nPaired`, `cutTrials`, `cutIntervals`;
+- `countMismatch`, `warnings`, `partialIntervals`, `unpairedTrials`, `unpairedIntervals`;
+- `fingerprint`, `summary`, `conventions`.
+
+The file also holds `conversion` (provenance).
+
+## Derived signals
+
+`<Name>_extract_<TYPE>.mat`, written by the Signals step:
+
+| Variable | Contents |
+| --- | --- |
+| `Y` | struct with the signal as `[nSamples x nChannels]` single: `Y.LFP`, `Y.MUA`, `Y.SPIKE` in µV, or `Y.AUX` in volts. In a per-type file the other fields are empty |
+| `events` | one field per digital line: `[k x 2]` onset / offset seconds (polarity applied) |
+| `info` | `labels` (channel names in column order), `origFs`, `recordingFormat`, `filenames`, `invertedLines`, `importOptions` (the options used), and per signal a struct: `info.LFP.Fs`, its filters, and its `time` vector |
+| `conversion` | tool, date, dataset, source folder, recording format, MAT and MATLAB versions |
+
+## Spikes
+
+`<Name>_spikes.mat`, written by the Spikes step:
+
+| Variable | Contents |
+| --- | --- |
+| `detected` | threshold detections: `ts` (`{1 x nChannels}` spike times, s), `wf` (waveforms `[nSpikes x nSamples]` µV, or `[]`), `channels` (1-based), `channelNames`, `info` (thresholds, counts, rates, amplitudes, the options), `detection` (options used, artifact periods applied, events rejected per channel) |
+| `units` | sorted units, one row per unit (below) |
+| `conversion` | provenance |
+
+A source that was not requested is `[]`.
+
+`units` is one struct with one row per unit in each field:
+
+| Field | Contents |
+| --- | --- |
+| `unitId`, `label`, `class`, `group`, `notes` | cluster id; label such as `su042_1255_260908T1039`; class (`su`, `mua`, `noise`, `uns`, `other`); the phy / Kilosort4 label; your note |
+| `subject`, `recordingStart`, `datasetKey` | the recording the unit came from |
+| `channel`, `channelName`, `ksChannel`, `shank` | peak channel (1-based recording channel, its name, its index among sorted channels) and shank |
+| `peakX`, `peakY`, `x`, `y` | peak site position and template centre (µm) |
+| `nSpikes`, `samples`, `times` | spike count, sample indices (0-based, as Kilosort4 writes them), times in seconds |
+| `amplitude`, `contamPct` | Kilosort4 amplitude and contamination |
+| `templateWaveform`, `templateTimeMs` | peak-channel template (not a raw-spike average) and its time axis |
+
+It also has the run's details: `fs`, `resultsDir`, `engine`, `groupSource`, `curated`, `channelMap`, … `unitTable(units)` turns the struct into a table ([Loading outputs](Loading-Outputs#all-units-in-one-table)).
+
+## Exports
+
+`<Name>_chronux.mat` and `<Name>_fieldtrip.mat` hold the signals, units, detections and events in the shapes those toolboxes expect. They are described on the [Export tab](Export-Tab#what-is-in-the-files) page, with worked examples on [Chronux and FieldTrip](Chronux-and-FieldTrip).
+
+## Caches and bookkeeping
+
+| File | Purpose |
+| --- | --- |
+| `<Name>_manifest.json` | per-dataset state restored at every scan. The one file written into a recording folder |
+| `<Name>_events.mat` | the raw digital lines, so the Trials tab and the pairing don't re-read the recording |
+| `<Name>_artifacts.json` | automatic artifact periods, reused while the artifact settings, manual periods and recording files are unchanged |
+| `kilosort4/si_config.json` | exactly what the sorting run used, including the artifact periods silenced |
+| `kilosort4/ks4_status.json` | `{"state": "done", ...}` or `{"state": "error", "message": ..., "traceback": ...}` |
+
+You can delete a cache: it is rebuilt when needed. Don't delete the manifest unless you want to lose the dataset's probe assignment, exclusions, manual artifact periods, associations and approved trial cuts.

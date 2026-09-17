@@ -1,0 +1,557 @@
+`EphysProject` is a `handle` class that discovers every recording under one root folder, wraps each as an [`EphysDataset`](API-EphysDataset), and runs batch operations over them. It holds shared configuration — probe, Python/conda, output root, scale, dtype, name pattern — and pushes it down into each dataset. The GUI builds one on every **Scan**; [`EphysPipeline`](API-EphysPipeline) builds one from a config's `Project.Root`. Both then call `refresh()`.
+
+Source: [pipeline/@EphysProject/EphysProject.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysProject/EphysProject.m).
+
+## Construction
+
+```matlab
+P = EphysProject("D:\EPHYS\SUBJ-ID-1255");
+P = EphysProject(root, ProbeFile=..., PythonExe=..., OutputRoot=...);
+P = EphysProject(root, AutoDiscover=false);   % set config, call P.discover() later
+```
+
+The constructor errors `EphysProject:NoRoot` when `root` does not exist. `EphysProject()` with no arguments returns an empty object, which is what dataset arrays and preallocation need. All constructor options are shared defaults; see the [Reference](#reference) for their types and values.
+
+`OutputRoot` is the only one that is not copied verbatim: when it is set, each dataset's `OutputDir` becomes `OutputRoot/<Name>`.
+
+## Properties
+
+`Root` is the folder that was scanned and `Datasets` is a `1 x N` handle array of `EphysDataset`. Because they are handles, `P.dataset(i).ProbeFile = ...` edits the dataset in place; there is no copy to write back. `NumDatasets` is `numel(Datasets)`.
+
+The shared defaults — `ProbeFile`, `PythonExe`, `CondaEnv`, `OutputRoot`, `Scale`, `Dtype`, `NamePattern`, `Manifest` — are plain public properties. They are read only by `discover` and `pushConfig`, so assigning one later changes nothing already discovered.
+
+### Order of Datasets
+
+`Datasets` follows `EphysReader.findAllRecordingFolders`, which asks each reader class in turn and takes a stable union. With mixed formats under one root, every folder `IntanReader` claims comes before every folder `BinaryReader` claims, regardless of where they sit in the tree. Index-based references are therefore fragile across scans of a changing tree; save dataset **keys** instead, which is what the pipeline config does.
+
+## Discovery
+
+`discover()` asks the [reader registry](API-Readers#the-registry) for every recording folder under `Root` (`EphysReader.findAllRecordingFolders(Root, true)`), so a folder is a recording for the project exactly when it is one for [`DatasetTracker`](API-DatasetTracker) and the GUI. One `EphysDataset` is built per folder with `AutoMetadata=false` — headers are not parsed yet, which keeps a scan of a large tree cheap — and `pushConfig` is applied to each. The count is printed. When nothing is found, `Datasets` is emptied and `EphysProject:NoData` warns.
+
+`pushConfig(d)` copies `ProbeFile`, `PythonExe`, `CondaEnv`, `Scale`, `Dtype`, `NamePattern`, `Manifest` (when set), `DatasetKey` and, when `OutputRoot` is set, `OutputDir`. It **overwrites** the dataset's `ProbeFile`, which is why neither the GUI nor the pipeline calls it after a scan: per-dataset probe assignments restored from manifests would be lost.
+
+## Refreshing: headers plus manifests
+
+`report = refresh(Name=Value)` is the operation behind the GUI's **Scan** and the one scripts and `EphysPipeline` call, so a headless run and the app agree on the state of every dataset. Per dataset it does three things:
+
+1. `refreshMetadata()` — header-only metadata (Fs, channels, duration, `PerFile`);
+2. `applyManifest()` — restore the probe file, channel exclusions, manual artifact periods, an explicit sorting folder, the behavior file and the approved trial pairing from `<Folder>/<Name>_manifest.json`;
+3. `writeManifest()` — rewrite the manifest with the fresh metadata.
+
+Headers are re-read only when `Force=true`, or when the dataset has no metadata yet (`Fs` is `NaN` or `PerFile` is empty). Step 1 is therefore nearly free on a second scan, while steps 2 and 3 always run unless switched off.
+
+Step 3 writes `<Folder>/<Name>_manifest.json` — the only file the pipeline ever writes into a raw recording folder. Pass `WriteManifest=false` to scan a read-only or archived tree.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `ApplyManifest` | `true` | restore per-dataset state from the manifest |
+| `WriteManifest` | `true` | rewrite the manifest afterwards |
+| `Force` | `false` | re-parse headers even when metadata is cached |
+| `ProgressFcn` | none | called as `ProgressFcn(i, n, name)` before each dataset |
+| `CancelFcn` | none | returns true to stop; the remaining datasets are left untouched |
+
+The report table has one row per dataset:
+
+| Column | Meaning |
+| --- | --- |
+| `Dataset` | `d.Name` |
+| `Key` | the dataset key (below) |
+| `Metadata` | logical: step 1 succeeded |
+| `Manifest` | logical: steps 2-3 succeeded |
+| `Message` | `""`, `"cancelled"`, or `metadata: <msg>` and `manifest: <msg>` joined by `"; "` |
+
+Failures never interrupt the loop: they warn (`EphysProject:refresh:Metadata`, `EphysProject:refresh:Manifest`) and land in `Message`. `CancelFcn` is checked before the dataset is touched, so every row from the current one onward gets `Message = "cancelled"` and both flags false; rows after the current one also have an empty `Dataset` and `Key`, because the loop stopped before filling them.
+
+## Dataset keys
+
+Folder leaves are not unique across a tree (`mouse1/sess1` and `mouse2/sess1`), so anything that has to name a dataset durably — the pipeline config's selection, the refresh report, the GUI table, a unit's `datasetKey` — uses the root-relative key instead: forward slashes, no leading separator, `"."` for the root itself, and the absolute path when the folder is not under `Root`.
+
+| Method | Returns |
+| --- | --- |
+| `datasetKey(i)` | the key of dataset `i` |
+| `datasetKeys()` | every key, in `Datasets` order |
+| `findByKey(keys)` | the index of each key, `0` where not found |
+| `EphysProject.relativeKey(root, folder)` | static: build a key |
+| `EphysProject.normalizeKey(s)` | static: forward slashes, no trailing slash |
+| `d = dataset(idxOrName)` | one dataset by index or by `Name` (the **first** match; `EphysProject:NoSuchDataset` when the name is unknown) |
+| `dt = tracker(idxOrName)` | `dataset(idxOrName).tracker()` — the [`DatasetTracker`](API-DatasetTracker) inventory of that dataset's output folder |
+
+`dataset("name")` matches on `Name`, the folder leaf, and silently returns the first match, so it is only safe when leaves are unique. `findByKey` is the version that cannot pick the wrong recording, and it reports `0` rather than erroring when a key is gone — which is what lets a saved selection survive a tree whose contents changed:
+
+```matlab
+idx = P.findByKey(["SUBJ-ID-1255_260908_103949" "SUBJ-ID-1255_260909_101500"]);
+missing = idx == 0;
+```
+
+## Unit identities
+
+`T = unitIdentities(Among=, NamePattern=)` reports how each dataset's sorted units will be labelled, before any sorting output is read. One row per dataset in scope: `Key`, `Name`, `Subject`, `RecordingStart`, `LabelSuffix` (`<subject>_<yyMMdd>T<HHmm>`, the tail of every unit label), `Status` and `Message`.
+
+| `Status` | Meaning |
+| --- | --- |
+| `ok` | the name parses and the label suffix is unique in scope |
+| `pattern` | the `NamePattern` itself cannot produce a label |
+| `nomatch` | the dataset name does not match the pattern |
+| `subject` | no subject token could be read |
+| `datetime` | no recording start could be read |
+| `collision` | another dataset in scope has the same subject and a recording start in the same minute, so the two would share unit labels; `Message` names them |
+
+`Among` limits the scope (default: all datasets); `NamePattern` overrides each dataset's own, which is how the GUI previews an edited pattern. Names like `SUBJ-ID-1255_260908_103949` match the default pattern `{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}` and give subject `SUBJ-ID-1255`; the prefix pattern `SUBJ-ID-{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}` gives `1255`.
+
+## Batch operations
+
+`T = gatherMetadata(Force=false)` calls `refreshMetadata` on every dataset whose `Fs` is still `NaN` (or on all of them with `Force=true`) and returns one row per dataset: `Name`, `Folder`, `NumFiles`, `NumChannels`, `Fs`, `Duration`, `AcqDate`, `ChannelNames`, `HasProbe` (`ProbeFile` set and the file exists), `BinExists` (`d.BinFile` exists) and `HasKilosort` (the dataset's tracker has a run with `spike_clusters.npy`). With no datasets it returns a bare `table()` and warns `EphysProject:NoDatasets`.
+
+Note the difference from `refresh`: `gatherMetadata` looks only at `Fs`, so a dataset with an `Fs` but an empty `PerFile` is not re-read here.
+
+`infos = toBinAll(Name=Value...)` and `results = runKilosortAll(Name=Value...)` loop over `Datasets`, forwarding every argument to `EphysDataset.toBin` and to the `.bin` engine's `EphysDataset.runKilosort`. Both print `[k/n] <name>` per dataset, catch per-dataset errors as warnings (`EphysProject:toBinFailed`, `EphysProject:runKilosortFailed`) and continue. Each element has `Name`, the result (`info` / `result`, `[]` on failure) and `error` (`""` on success).
+
+For everything else — sorting through SpikeInterface, derived signals, spike detection, exports — use [`EphysPipeline`](API-EphysPipeline), which loops over the project's selected datasets with a config, or loop over `P.Datasets` yourself.
+
+## What the pipeline pushes, and what it leaves alone
+
+`EphysPipeline.applyConfigToDatasets(cfg, P)` is the other writer of project and dataset state. It sets the project's `PythonExe`, `CondaEnv`, `OutputRoot` and `NamePattern`, then for every dataset sets `PythonExe`, `CondaEnv`, `SIConfig`, `ArtifactConfig`, `TrialConfig`, `NamePattern` and `DatasetKey`, plus `OutputDir = <OutputRoot>/<Name>` but only when `Project.OutputRoot` is not empty.
+
+It never touches the state that lives in the manifest and belongs to the dataset: `ProbeFile`, `ExcludeChannels`, `ManualArtifacts`, `SortingDir`, `BehaviorFile`. It also leaves `Scale`, `Dtype` and `Manifest` alone. Changing a shared property on the project afterwards does not propagate by itself — call `pushConfig(d)` (accepting that it overwrites the probe) or re-`discover()`.
+
+## Example
+
+```matlab
+P = EphysProject("D:\EPHYS\SUBJ-ID-1255", OutputRoot="D:\sorted");
+rep = P.refresh();                                 % headers + manifests
+any(~rep.Metadata | ~rep.Manifest)                 % anything failed?
+T = P.gatherMetadata();
+
+i = P.findByKey("SUBJ-ID-1255_260908_103949");
+P.Datasets(i).ProbeFile = "C:\src\ephys_analysis\pipeline\probes\H64LP_4x16lin_probemap.json";
+P.Datasets(i).writeManifest();
+
+P.unitIdentities()                                  % check labels before sorting
+
+cfg  = EphysPipelineConfig.load("D:\EPHYS\pipeline.json");
+pipe = EphysPipeline(cfg, Project=P, Refresh=false);
+pipe.run(Steps=["signals" "spikes"]);
+```
+
+## Error identifiers
+
+| Identifier | Raised when |
+| --- | --- |
+| `EphysProject:NoRoot` | the constructor's root folder does not exist |
+| `EphysProject:NoSuchDataset` | `dataset("name")` found no dataset with that `Name` |
+| `EphysProject:NoData` | *warning*: `discover` found no recordings under `Root` |
+| `EphysProject:NoDatasets` | *warning*: `gatherMetadata` on an empty project |
+| `EphysProject:refresh:Metadata` | *warning*: `refreshMetadata` threw for one dataset |
+| `EphysProject:refresh:Manifest` | *warning*: `applyManifest` or `writeManifest` threw for one dataset |
+| `EphysProject:toBinFailed` | *warning*: `toBin` threw for one dataset |
+| `EphysProject:runKilosortFailed` | *warning*: `runKilosort` threw for one dataset |
+
+## Reference
+
+**Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/@EphysProject/EphysProject.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysProject/EphysProject.m)
+
+#### Properties
+
+| Property | Type / default | Attributes | Description |
+| --- | --- | --- | --- |
+| `Root` | `(1,1) string` = `""` |  |  |
+| `Datasets` | `(1,:) EphysDataset` = `EphysDataset [1 0]` |  |  |
+| `ProbeFile` | `(1,1) string` = `""` |  | Shared defaults pushed into each dataset |
+| `PythonExe` | `(1,1) string` = `""` |  |  |
+| `CondaEnv` | `(1,1) string` = `""` |  |  |
+| `OutputRoot` | `(1,1) string` = `""` |  | per-dataset output goes under OutputRoot/&lt;Name&gt; |
+| `Scale` | `(1,1) double` = `5.12820512820513` |  |  |
+| `Dtype` | `(1,1) string` = `"int16"` |  |  |
+| `Manifest` |  |  | optional shared Manifest |
+| `NamePattern` | `(1,1) string` = `"{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}"` |  | parseNameTokens pattern splitting dataset names into the SubjectID, |
+| `NumDatasets` |  | Dependent |  |
+
+#### Constructor
+
+| Method | Description |
+| --- | --- |
+| [`obj = EphysProject(root, opts)`](#ephysprojectephysproject) | Discover and batch many Intan recordings to Kilosort4. |
+
+#### Public methods
+
+| Method | Description |
+| --- | --- |
+| [`d = dataset(obj, idxOrName)`](#ephysprojectdataset) | Return one dataset by index or by Name. |
+| [`key = datasetKey(obj, idx)`](#ephysprojectdatasetkey) | Stable key for dataset IDX: its folder relative to Root. |
+| [`keys = datasetKeys(obj)`](#ephysprojectdatasetkeys) | Relative-path keys of every dataset (1 x N string). |
+| [`discover(obj)`](#ephysprojectdiscover) | Find every recording folder under Root (any reader). |
+| [`idx = findByKey(obj, keys)`](#ephysprojectfindbykey) | Dataset indices for relative keys (0 where not found). |
+| [`T = gatherMetadata(obj, opts)`](#ephysprojectgathermetadata) | Parse headers for every dataset and return a summary table. |
+| [`pushConfig(obj, d)`](#ephysprojectpushconfig) | Copy shared defaults into one EphysDataset. |
+| [`report = refresh(obj, opts)`](#ephysprojectrefresh) | Parse headers and restore/refresh each dataset's manifest. |
+| [`results = runKilosortAll(obj, varargin)`](#ephysprojectrunkilosortall) | Launch Kilosort4 for every dataset in the project. |
+| [`infos = toBinAll(obj, varargin)`](#ephysprojecttobinall) | Stream a Kilosort4 .bin for every dataset in the project. |
+| [`dt = tracker(obj, idxOrName)`](#ephysprojecttracker) | DatasetTracker inventory for one dataset (by index or Name). |
+| [`T = unitIdentities(obj, opts)`](#ephysprojectunitidentities) | How each dataset's sorted units are labelled. |
+
+#### Static methods
+
+| Method | Description |
+| --- | --- |
+| [`s = normalizeKey(s)`](#ephysprojectnormalizekey) | Forward slashes, no trailing slash. |
+| [`key = relativeKey(root, folder)`](#ephysprojectrelativekey) | FOLDER relative to ROOT as a forward-slash key. |
+
+#### Method details
+
+##### EphysProject.EphysProject
+
+```matlab
+obj = EphysProject(root, opts)
+```
+
+Discover and batch many Intan recordings to Kilosort4.
+
+Source: [pipeline/@EphysProject/EphysProject.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysProject/EphysProject.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `root` | `(1,1) string` | `""` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ProbeFile` | `(1,1) string` | `""` |  |
+| `PythonExe` | `(1,1) string` | `""` |  |
+| `CondaEnv` | `(1,1) string` | `""` |  |
+| `OutputRoot` | `(1,1) string` | `""` |  |
+| `Scale` | `(1,1) double` | `1/0.195` |  |
+| `Dtype` | `(1,1) string` | `"int16"` |  |
+| `NamePattern` | `(1,1) string` | `EphysDataset.DefaultNamePattern` |  |
+| `Manifest` |  | `[]` |  |
+| `AutoDiscover` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  A project scans a root directory for recording folders (any reader),
+  wraps each as an EphysDataset, and provides batch operations: gather
+  metadata into a table, write all .bin files, and launch Kilosort4 for
+  every dataset. Shared configuration (probe, python/conda, output root,
+  scale, dtype) is pushed down into each EphysDataset.
+
+  Construction
+  ------------
+    P = EphysProject(root)
+    P = EphysProject(root, ProbeFile=..., PythonExe=..., OutputRoot=...)
+
+  Workflow
+  --------
+    P = EphysProject("D:\experiments");
+    P.refresh();                   % headers + per-dataset manifests
+    T = P.gatherMetadata();        % one row per dataset
+    P.toBinAll();                  % stream every dataset's .bin
+    P.runKilosortAll();            % spawn Kilosort4 for each
+
+  See also EPHYSDATASET.
+```
+
+</details>
+
+##### EphysProject.dataset
+
+```matlab
+d = dataset(obj, idxOrName)
+```
+
+Return one dataset by index or by Name.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `idxOrName` |  | *(required)* |  |
+
+##### EphysProject.datasetKey
+
+```matlab
+key = datasetKey(obj, idx)
+```
+
+Stable key for dataset IDX: its folder relative to Root.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `idx` | `(1,1) double` | *(required)* | `mustBeInteger`, `mustBePositive` |
+
+<details><summary>Help text</summary>
+
+```text
+  Names (folder leaves) are not unique across a project tree, so
+  selections saved to a pipeline config use these keys. Forward
+  slashes, no leading separator; the Root itself is ".".
+```
+
+</details>
+
+##### EphysProject.datasetKeys
+
+```matlab
+keys = datasetKeys(obj)
+```
+
+Relative-path keys of every dataset (1 x N string).
+
+##### EphysProject.discover
+
+```matlab
+discover(obj)
+```
+
+Find every recording folder under Root (any reader).
+
+<details><summary>Help text</summary>
+
+```text
+  One EphysDataset is created per folder with AutoMetadata=false
+  (cheap); shared config is pushed into each. Folder discovery is
+  delegated to the EphysReader registry (as in DatasetTracker) so
+  the project and the tracker agree on what counts as a recording.
+```
+
+</details>
+
+##### EphysProject.findByKey
+
+```matlab
+idx = findByKey(obj, keys)
+```
+
+Dataset indices for relative keys (0 where not found).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `keys` | `(1,:) string` | *(required)* |  |
+
+##### EphysProject.gatherMetadata
+
+```matlab
+T = gatherMetadata(obj, opts)
+```
+
+Parse headers for every dataset and return a summary table.
+
+Source: [pipeline/@EphysProject/gatherMetadata.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysProject/gatherMetadata.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Force` | `(1,1) logical` | `false` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  T = P.gatherMetadata() calls refreshMetadata on each dataset (header-only;
+  no amplifier data is read) and returns a table with one row per dataset:
+    Name, Folder, NumFiles, NumChannels, Fs, Duration, AcqDate,
+    ChannelNames, HasProbe, BinExists, HasKilosort
+
+  HasProbe/BinExists test the dataset's assigned probe and canonical .bin
+  path; HasKilosort comes from the dataset's DatasetTracker (true when any
+  kilosort4 run under its output folder produced spike results).
+
+  T = P.gatherMetadata(Force=true) re-parses even datasets that already have
+  metadata.
+
+  See also EphysDataset.refreshMetadata, EphysDataset.tracker,
+  EphysProject.discover.
+```
+
+</details>
+
+##### EphysProject.normalizeKey
+
+```matlab
+s = normalizeKey(s)
+```
+
+Forward slashes, no trailing slash.
+
+##### EphysProject.pushConfig
+
+```matlab
+pushConfig(obj, d)
+```
+
+Copy shared defaults into one EphysDataset.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `d` | `(1,1) EphysDataset` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  Also sets its NamePattern and DatasetKey (folder relative to Root),
+  which label its sorted units.
+```
+
+</details>
+
+##### EphysProject.refresh
+
+```matlab
+report = refresh(obj, opts)
+```
+
+Parse headers and restore/refresh each dataset's manifest.
+
+Source: [pipeline/@EphysProject/refresh.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysProject/refresh.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ApplyManifest` | `(1,1) logical` | `true` |  |
+| `WriteManifest` | `(1,1) logical` | `true` |  |
+| `Force` | `(1,1) logical` | `false` |  |
+| `ProgressFcn` |  | `[]` |  |
+| `CancelFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  P.refresh() runs, for every dataset in the project:
+    1. refreshMetadata()  - header-only metadata (Fs, channels, duration)
+    2. applyManifest()    - restore probe, exclusions, manual artifacts,
+                            sorting and behavior associations from disk
+    3. writeManifest()    - rewrite the manifest with the fresh metadata
+  This is what the GUI's Scan does and what scripts / EphysPipeline call,
+  so headless runs and the app agree on the state of each dataset.
+
+  Options
+    ApplyManifest  logical (default true)
+    WriteManifest  logical (default true)
+    Force          logical (default false)  re-parse headers even if cached
+    ProgressFcn    ProgressFcn(i, n, name) called before each dataset
+    CancelFcn      returns true to stop early (remaining datasets untouched)
+
+  Returns a table (Dataset, Key, Metadata, Manifest, Message): Metadata /
+  Manifest are logical success flags; failures warn and are recorded here
+  instead of interrupting the loop.
+
+  See also EphysDataset.refreshMetadata, EphysDataset.applyManifest,
+  EphysDataset.writeManifest.
+```
+
+</details>
+
+##### EphysProject.relativeKey
+
+```matlab
+key = relativeKey(root, folder)
+```
+
+FOLDER relative to ROOT as a forward-slash key.
+
+<details><summary>Help text</summary>
+
+```text
+  Returns "." when FOLDER is ROOT, and the absolute folder (with
+  forward slashes) when FOLDER is not under ROOT.
+```
+
+</details>
+
+##### EphysProject.runKilosortAll
+
+```matlab
+results = runKilosortAll(obj, varargin)
+```
+
+Launch Kilosort4 for every dataset in the project.
+
+Source: [pipeline/@EphysProject/runKilosortAll.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysProject/runKilosortAll.m)
+
+<details><summary>Help text</summary>
+
+```text
+  RESULTS = P.runKilosortAll() loops over P.Datasets and calls runKilosort on
+  each, returning a struct array of the per-dataset results. Any name-value
+  arguments are forwarded verbatim to EphysDataset.runKilosort (e.g.
+  DryRun=true, ExtraSettings=...). Errors on one dataset are caught and logged
+  so the batch continues.
+
+  RESULTS(i) has fields: Name, result (the runKilosort struct or []), error.
+
+  See also EphysDataset.runKilosort.
+```
+
+</details>
+
+##### EphysProject.toBinAll
+
+```matlab
+infos = toBinAll(obj, varargin)
+```
+
+Stream a Kilosort4 .bin for every dataset in the project.
+
+Source: [pipeline/@EphysProject/toBinAll.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysProject/toBinAll.m)
+
+<details><summary>Help text</summary>
+
+```text
+  INFOS = P.toBinAll() loops over P.Datasets and calls toBin on each,
+  returning a struct array of the per-dataset results. Any name-value
+  arguments are forwarded verbatim to EphysDataset.toBin (e.g. Filter=true,
+  ChannelOrder=..., Blank=true). Errors on one dataset are caught and logged
+  so the batch continues; the failing entry's info is [] with an .error.
+
+  INFOS(i) has fields: Name, info (the toBin result struct or []), error.
+
+  See also EphysDataset.toBin.
+```
+
+</details>
+
+##### EphysProject.tracker
+
+```matlab
+dt = tracker(obj, idxOrName)
+```
+
+DatasetTracker inventory for one dataset (by index or Name).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `idxOrName` |  | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  Convenience wrapper over EphysDataset.tracker so GUIs/scripts can
+  ask the project for a dataset's *.bin / probe / kilosort4
+  inventory in one call. See also EphysDataset.tracker, DATASETTRACKER.
+```
+
+</details>
+
+##### EphysProject.unitIdentities
+
+```matlab
+T = unitIdentities(obj, opts)
+```
+
+How each dataset's sorted units are labelled.
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Among` | `(1,:) double` | `1:obj.NumDatasets` |  |
+| `NamePattern` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  T = P.unitIdentities() has one row per dataset: Key, Name, Subject,
+  RecordingStart, LabelSuffix ("<subject>_<yyMMdd>T<HHmm>", the tail of
+  its unit labels), Status and Message. Status is "ok"; why the name
+  cannot label units ("pattern" | "nomatch" | "subject" | "datetime",
+  see EphysDataset.nameIdentity); or "collision" when another dataset
+  in scope has the same LabelSuffix (same subject, recording start in
+  the same minute), so the two would share unit labels.
+
+  Options: Among (dataset indices in scope, default all) and
+  NamePattern (use this pattern instead of each dataset's own, e.g.
+  an edit not yet applied).
+```
+
+</details>
