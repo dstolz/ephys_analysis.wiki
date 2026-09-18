@@ -71,7 +71,20 @@ Common problems, what causes them, and what to do. Installation problems (Python
 | `findpeaks` behaves differently in my own code | The bundled Chronux has its own `findpeaks`, which shadows the Signal Processing Toolbox's. See [Installation](Installation#2-put-the-repository-on-the-matlab-path) |
 | The window opens off-screen or with odd settings | Close the app and reset its preferences: `rmpref('EphysPreprocessingApp')` |
 | Manual artifacts, probe or exclusions disappeared | They live in `<Name>_manifest.json` inside the recording folder. If the folder was copied without that file, the state stays behind with the old copy |
-| NAS **Find sessions** fails with `RootNotFound` | The NAS drive is not mounted, or a root path is wrong |
+
+## Copying sessions
+
+| Problem | Cause and fix |
+| --- | --- |
+| **Find sessions** fails with `RootNotFound` | The NAS drive is not mounted, or a root path is wrong |
+| A session is `skipped`: "another copy ... is writing this session now" | A scheduled copy (or a copy in another MATLAB) is copying the same session at that moment. Copy it again when that copy has finished |
+| A session is `skipped`: "the source changed ... ago, within the ... quiet time" | Its files changed recently, so it may still be recording or syncing to the NAS. A later scheduled run takes it; lower **Quiet (min)** if the files really are complete |
+| The scheduled copy's status line says it runs only while you are signed in, and nothing was copied overnight | You were signed out (or the computer restarted). Save the schedule with **even when I am signed out**, or stay signed in with the screen locked |
+| The status line says Windows could not sign in with the saved password | Your Windows password changed since the schedule was saved. Save the schedule again |
+| The status line says Windows does not let this account run tasks while signed out | The account (for example on a managed domain) may not run tasks with a stored password. Use **while I am signed in** |
+| The status line says the code or the MATLAB is no longer there | The repository moved, or MATLAB was upgraded. Save the schedule again from the MATLAB and the code you use now |
+| A scheduled run reports sessions `needs_stitching` | ePsych was restarted during that recording. Stitch its files on the Copy tab and copy it from there; the scheduled copy never copies them on its own |
+| The last run "stopped before it finished" | MATLAB was closed or the computer shut down during the run. The next run completes any partial copy; `matlab.log` in `%LOCALAPPDATA%\ephys_analysis\copy_schedule` has MATLAB's own output |
 
 ## FAQ
 

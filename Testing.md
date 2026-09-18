@@ -18,10 +18,10 @@ matlab -batch "cd('C:\src\ephys_analysis\pipeline'); run_all_tests"
 
 Use single quotes inside `-batch`: the shell strips double quotes.
 
-Most suites are function-style scripts, so you can call one directly (`test_EphysPipeline`). `test_NasSessions` is a `matlab.unittest` class, which needs the runner:
+Most suites are function-style scripts, so you can call one directly (`test_EphysPipeline`). `test_CopySessions` is a `matlab.unittest` class, which needs the runner:
 
 ```matlab
-runtests("test_NasSessions")
+runtests("test_CopySessions")
 ```
 
 `run_all_tests` detects the class suites and runs them with `runtests`, so it handles both.
@@ -43,9 +43,9 @@ runtests("test_NasSessions")
 | `test_FieldTripExport` | the raw, spike and event structures, and `validate` as a no-op without FieldTrip |
 | `test_DatasetOutputs` | classification by variables, decoys, newest-wins, merged and per-signal loading, pinning, caching |
 | `test_DatasetTracker` | the filesystem inventory: recordings, probes, `.bin` sidecars, Kilosort4 runs |
-| `test_NasSessions` (`matlab.unittest`) | NAS pairing (ties, clock skew, midnight, malformed names) and copying (dry run, verification, existing destinations, cancel), plus the NAS tab |
+| `test_CopySessions` (`matlab.unittest`) | pairing (ties, clock skew, midnight, short recordings, malformed names); stitching; copying (dry run, verification, existing destinations, resuming a partial copy, the background engine and its progress, cancel); the quiet time and two copies of one session; the scheduled copy (what a run copies and leaves alone, its log, summary and exit code, the settings, the task definition, and a real task that Windows runs and that is removed again); and the Copy tab, including its Scheduled copy panel |
 
-A few checks are skipped when something is missing: signal-processing checks without the Signal Processing Toolbox, FieldTrip validation without FieldTrip, and the NAS copy tests off Windows (they need `robocopy`).
+A few checks are skipped when something is missing: signal-processing checks without the Signal Processing Toolbox, FieldTrip validation without FieldTrip, and the copy and scheduled-copy tests off Windows (they need `robocopy` and Task Scheduler). Two of the scheduled-copy tests create a task under `\ephys_analysis_test` in Task Scheduler and delete it when they end.
 
 ## Writing a suite
 

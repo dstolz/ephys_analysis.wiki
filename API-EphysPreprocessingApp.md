@@ -77,7 +77,7 @@ Controls that are **not** config-bound: the probe folder and phy command (prefer
 | `DatasetsColumnOrder` | Project table column order |
 | `TrialsParamColumns`, `TrialsColumnOrder`, `TrialsLabelParams` | Trials table columns and plot labels |
 | `VizOptions` | Visualize channels, window, filters, reference, detrend and trace spacing |
-| `NasOptions` | NAS subject, roots and copy options (not the dates) |
+| `CopyOptions` | the Copy tab's subject, roots, pairing and copy options (not the dates). The scheduled copy is not a preference: it keeps its own settings file ([CopySchedule](API-CopySchedule)) |
 
 `savePreferences` is called on close and by several actions (opening or saving a config, scanning, generating a script), which is why tests must back the group up.
 
@@ -85,7 +85,7 @@ Controls that are **not** config-bound: the probe folder and phy command (prefer
 
 Blocking dialogs are the one thing that breaks batch use:
 
-- `uiconfirm`: `confirmDiscard` (unsaved changes), `onCreateSyntheticProject`, `onImportProbe`, `onGenerateScript`, `onOptimizeKS4ForProbe`;
+- `uiconfirm`: `confirmDiscard` (unsaved changes), `onCreateSyntheticProject`, `onImportProbe`, `onGenerateScript`, `onOptimizeKS4ForProbe`, `onClose` (while a copy runs), `onCopyScheduleSave` (only for a schedule that runs while signed out, which then also waits for the password window);
 - `uigetdir` / `uigetfile` / `uiputfile`: every **Browse...**, **Associate file...**, **Use folder...**, open/save config, generate script.
 
 Two ways around them: keep the state clean (a saved config never prompts), and use the explicit-choice arguments where they exist — `onOptimizeKS4ForProbe("ask" | "generate" | "derive" | "cancel")`.
@@ -148,17 +148,30 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Global status bar**
 
-`StatusBar`, `StatusHint`, `TabNas`, `TabProject`, `TabTrials`, `TabProbe`, `TabArtifacts`, `TabSorting`, `TabSignals`, `TabSpikes`, `TabExport`, `TabRun`, `TabFlow`, `TabVisualize`, `TabReview`
+`StatusBar`, `StatusHint`, `TabCopy`, `TabProject`, `TabTrials`, `TabProbe`, `TabArtifacts`, `TabSorting`, `TabSignals`, `TabSpikes`, `TabExport`, `TabRun`, `TabFlow`, `TabVisualize`, `TabReview`
 
-**NAS tab (settings are preferences; findNasSessions / copyNasSessions)**
+**Copy tab (settings are preferences; findCopySessions / copySessions)**
 
-`NasSubjectField`, `NasFromDatePicker`, `NasToDatePicker`, `NasFindButton`, `NasEpsychRootField`, `NasIntanRootField`, `NasDestRootField`, `NasVerifyDropDown`, `NasIfExistsDropDown`, `NasPreviewButton`, `NasCopyButton`, `NasSummaryLabel`, `NasScanAfterCheckBox`, `NasTable`, `NasLogArea`
+`CopySubjectField`, `CopyFromDatePicker`, `CopyToDatePicker`, `CopyFindButton`, `CopyEpsychRootField`, `CopyIntanRootField`, `CopyDestRootField`, `CopyVerifyDropDown`, `CopyIfExistsDropDown`, `CopyPreviewButton`, `CopyRunButton`, `CopyStitchButton`, `CopyUnstitchButton`, `CopySummaryLabel`, `CopyScanAfterCheckBox`, `CopyTable`, `CopyLogArea`, `CopyProgressFill`, `CopyProgressRest`, `CopyPercentLabel`, `CopyScheduleSaveButton`, `CopyScheduleRemoveButton`, `CopyScheduleRunNowButton`, `CopyScheduleLogButton`
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `NasMaxLeadField` | `matlab.ui.control.NumericEditField` | minutes |
-| `NasMaxLagField` | `matlab.ui.control.NumericEditField` | minutes |
-| `NasMarginField` | `matlab.ui.control.NumericEditField` | seconds |
+| `CopyMaxLeadField` | `matlab.ui.control.NumericEditField` | minutes |
+| `CopyMaxLagField` | `matlab.ui.control.NumericEditField` | minutes |
+| `CopyMarginField` | `matlab.ui.control.NumericEditField` | seconds |
+| `CopyMinDurationField` | `matlab.ui.control.NumericEditField` | minutes |
+| `CopyGrid` | `matlab.ui.container.GridLayout` | the tab's rows (row 3 is the progress panel) |
+| `CopyProgressPanel` | `matlab.ui.container.Panel` | only open while a copy runs |
+| `CopyProgressHeadline` | `matlab.ui.control.Label` | what is being done to which session |
+| `CopyProgressETA` | `matlab.ui.control.Label` | rate and time left |
+| `CopyProgressTrack` | `matlab.ui.container.GridLayout` | the bar: its column weights are the fraction |
+| `CopyProgressLabel` | `matlab.ui.control.Label` | the file the engine is on |
+| `CopyScheduleSubjectsField` | `matlab.ui.control.EditField` | scheduled copy (CopySchedule) |
+| `CopyScheduleEveryField` | `matlab.ui.control.NumericEditField` | minutes between runs |
+| `CopyScheduleDaysField` | `matlab.ui.control.NumericEditField` | days each run looks back |
+| `CopyScheduleQuietField` | `matlab.ui.control.NumericEditField` | minutes a source must be unchanged |
+| `CopyScheduleRunWhenDropDown` | `matlab.ui.control.DropDown` | ItemsData "signed_in" \| "always" |
+| `CopyScheduleStatusLabel` | `matlab.ui.control.Label` | refreshCopySchedule |
 
 **Project tab**
 
@@ -281,14 +294,27 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `TrialsLabelParams` | `(1,:) string` | Epsych2 parameters shown as trial labels in the Trials plot (a preference) |
 | `TrialsColumnOrder` | `(1,:) string` | Trials-table variables in display order (a preference) |
 
-**NAS tab state (in memory)**
+**Copy tab state (in memory)**
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `NasSessions` |  | the table shown: NasFound after stitching (DestDir updated by a copy) |
-| `NasTicked` | `(:,1) logical` | Copy ticks, one per row |
-| `NasCopyStatus` | `(:,1) string` | last copyNasSessions CopyStatus per row |
-| `NasMessage` | `(:,1) string` | ... and its Message |
+| `CopyFound` |  | findCopySessions table as found (Unstitch restores rows from it) |
+| `CopySessions` |  | the table shown: CopyFound after stitching (DestDir updated by a copy) |
+| `CopyTicked` | `(:,1) logical` | Copy ticks, one per row |
+| `CopyStatus` | `(:,1) string` | last copySessions CopyStatus per row |
+| `CopyMessage` | `(:,1) string` | ... and its Message |
+| `CopyJob` |  | copySessions job while a background copy runs ([] when idle) |
+| `CopyRows` | `(:,1) double` | CopySessions rows that job was made from, in order |
+| `CopyMonitorTimer` |  | timer polling CopyJob (startCopyMonitor) |
+| `CopyCancelRequested` | `(1,1) logical` | Cancel copy was pressed; the engine stops between files |
+| `CopyStarted` |  | tic when the running batch was launched (rate and time left) |
+| `CopyRateHistory` | `(:,2) double` | [seconds, bytes] over the last few seconds |
+| `CopyLiveRow` | `(1,1) double` | CopySessions row the engine is inside (0: none) |
+| `CopyLiveFrac` | `(1,1) double` | how far through that row it is |
+| `CopyLivePos` | `(1,1) double` | its place in the batch: later rows are still waiting |
+| `CopyLivePhase` | `(1,1) string` | "copying" \| "verifying" \| "stitching" \| "done" |
+| `CopyScheduler` | `CopySchedule` | this user's scheduled copy (a test points it elsewhere) |
+| `CopyScheduleTimer` |  | refreshes its state while a scheduled run is under way |
 
 **Review (Kilosort4 output) state**
 
@@ -309,7 +335,7 @@ Every method is public (declared in the class file, defined in its own file unde
 | --- | --- |
 | [`buildUI(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildUI.m) | Create the figure, menus, tabs (workflow order) and the status bar. |
 | [`buildMenus(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildMenus.m) | File / Dataset / Run menus. |
-| [`buildNasTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildNasTab.m) | NAS tab: find one subject's sessions on the NAS, pair each Intan |
+| [`buildCopyTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildCopyTab.m) | Copy tab: find one subject's sessions on the source, pair each Intan |
 | [`buildProjectTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildProjectTab.m) | Config name, project root / output root, dataset table, |
 | [`buildTrialsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildTrialsTab.m) | Review the pairing of Epsych2 trials with the trial digital line. |
 | [`buildProbeTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildProbeTab.m) | Pick a probe .json, channel-count check, assign to datasets, |
@@ -384,16 +410,32 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`runLog(obj, fmt, varargin)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/runLog.m) | Append a timestamped line to the Run-tab log. |
 | [`setRunBar(~, bar, frac)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/setRunBar.m) | Show FRAC (0..1) on a Run-tab progress bar (two weighted columns). |
 
-**NAS tab**
+**Copy tab**
 
 | Method | Description |
 | --- | --- |
-| [`onNasFind(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onNasFind.m) | List and pair the subject's NAS sessions for the chosen days (findNasSessions). |
-| [`onNasCopy(obj, dryRun)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onNasCopy.m) | Preview (DRYRUN true) or copy the ticked NAS sessions (copyNasSessions). |
-| [`refreshNasTable(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshNasTable.m) | Show NasSessions with the Copy ticks, the last copy results and row colours. |
-| [`onNasTableEdited(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onNasTableEdited.m) | A Copy tick changed in the NAS sessions table. |
-| [`onBrowseNasFolder(obj, field)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onBrowseNasFolder.m) | Pick a folder for one of the NAS tab's root fields. |
-| [`nasLog(obj, msg)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/nasLog.m) | Append a timestamped line to the NAS-tab log. |
+| [`onCopyFind(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyFind.m) | List and pair the subject's source sessions for the chosen days (findCopySessions). |
+| [`onCopyRun(obj, dryRun)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyRun.m) | Preview (DRYRUN true) or copy the ticked Copy-tab sessions (copySessions). |
+| [`onCopyCancel(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyCancel.m) | Ask the running copy engine to stop. |
+| [`startCopyMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/startCopyMonitor.m) | Start (or leave running) the timer that follows the copy engine. |
+| [`stopCopyMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/stopCopyMonitor.m) | Stop and delete the copy-polling timer if present. |
+| [`pollCopyJob(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/pollCopyJob.m) | Timer callback: advance the background copy and show where it is. |
+| [`setCopyRunning(obj, running)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/setCopyRunning.m) | Put the Copy tab into (or out of) "a copy is in flight" mode. |
+| [`applyCopyResult(obj, sel, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyCopyResult.m) | Write a copySessions result back into the Copy tab's rows. |
+| [`finishCopyRun(obj, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/finishCopyRun.m) | Report a finished copy batch and, if asked, open what it copied. |
+| [`showCopyProgress(obj, frac, msg, info)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/showCopyProgress.m) | Draw where the background copy has got to. |
+| [`s = copySummaryText(obj, title, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/copySummaryText.m) | One line counting how a copySessions result came out. |
+| [`refreshCopyTable(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshCopyTable.m) | Show CopySessions with the Copy ticks, the last copy results and row colours. |
+| [`onCopyTableEdited(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyTableEdited.m) | A Copy tick changed in the source sessions table. |
+| [`onCopyStitch(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyStitch.m) | Merge the selected source rows into one recording with stitched ePsych files (stitchCopySessions). |
+| [`onCopyUnstitch(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyUnstitch.m) | Put the selected stitched source rows back as findCopySessions found them. |
+| [`onBrowseCopyFolder(obj, field)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onBrowseCopyFolder.m) | Pick a folder for one of the Copy tab's root fields. |
+| [`copyLog(obj, msg)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/copyLog.m) | Append a timestamped line to the Copy-tab log. |
+| [`refreshCopySchedule(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshCopySchedule.m) | Show the scheduled copy's state on the Copy tab. |
+| [`onCopyScheduleSave(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyScheduleSave.m) | Save the scheduled copy and create its Windows task (CopySchedule.save). |
+| [`onCopyScheduleRemove(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyScheduleRemove.m) | Delete the scheduled copy's Windows task (CopySchedule.remove). |
+| [`onCopyScheduleRunNow(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyScheduleRunNow.m) | Start a scheduled run now, in the background (CopySchedule.startNow). |
+| [`onCopyScheduleLog(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyScheduleLog.m) | Open the scheduled copy's log in the system's text editor. |
 
 **Project tab**
 

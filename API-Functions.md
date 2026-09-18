@@ -13,9 +13,12 @@ The standalone functions in [`pipeline/`](https://github.com/dstolz/ephys_analys
 | `matchEpsychSession(T, ds)` | picks the session that belongs to a recording (prefix / time) | |
 | `pairEpsychTrials(trials, events, Fs, ...)` | pairs trials with the trial line's intervals, in order | [Trials tab](Trials-Tab) |
 | `digitalLinePolarity(events, invertedLines, nSamples, Fs)` | re-labels active-low lines: `[events, applied]` | |
-| **Sessions on the NAS** | | |
-| `findNasSessions(subjID, dateSpec, ...)` | lists and pairs a subject's NAS sessions by name | [NAS tab](NAS-Tab) |
-| `copyNasSessions(T, ...)` | copies paired sessions to local folders, verified, with a manifest. **Dry run by default** | |
+| **Copying sessions from the source** | | |
+| `findCopySessions(subjID, dateSpec, ...)` | lists and pairs a subject's sessions on the source by name | [Copy tab](Copy-Tab) |
+| `stitchCopySessions(T, rows)` | merges rows picked by hand into one recording whose ePsych files are stitched | [Copy tab](Copy-Tab#stitching-epsych-files) |
+| `copySessions(T, ...)` | copies sessions to local folders, verified, with a manifest; `Background=true` returns at once. **Dry run by default** | |
+| `stitchEpsychSessions(files, ...)` | joins several Epsych2 session files into one session, in chronological order | |
+| [`CopySchedule`](API-CopySchedule) (a class) | copies the new sessions of chosen subjects at an interval, through Windows Task Scheduler, with no MATLAB open | [Copy tab](Copy-Tab#scheduled-copy) |
 | **Units and names** | | |
 | `unitTable(units \| files, ...)` | one table row per sorted unit, across files | [Loading outputs](Loading-Outputs#all-units-in-one-table) |
 | `parseNameTokens(name, pattern)` | splits a dataset name into tokens | [Project tab](Project-Tab#name-pattern-and-token-columns) |
@@ -38,7 +41,7 @@ The standalone functions in [`pipeline/`](https://github.com/dstolz/ephys_analys
 
 **`extract_trials`** is a general helper, not used by the pipeline itself (`ChronuxDataset.trials` cites it for its indexing rule). Its help text is out of date in two places: it returns `R` as `[nTime x nChannels x nTrials]`, and column 1 of `trl` holds the **onset** sample (`round(onset·Fs)`), with the window offset in column 3, so a trial starts at `trl(i,1) + trl(i,3)`.
 
-**`copyNasSessions`** defaults to `DryRun=true`. It never overwrites, never modifies the source, and refuses ambiguous rows. Unpaired rows are copied only with `IncludeUnpaired=true`.
+**`copySessions`** defaults to `DryRun=true`. It never modifies the source and refuses ambiguous rows; unpaired rows are copied only with `IncludeUnpaired=true`. A destination file is replaced only when it is a partial or mismatched copy of its own source (`IfExists="resume"`, the default). A row whose source changed less than `MinQuietTime` ago, or whose session folder another copy batch is writing at that moment, is `skipped`.
 
 **`unitTable`** identifies a unit by `datasetKey` + `unitId`: the same unit twice raises `unitTable:DuplicateUnit`, while two units sharing a label only warn (`unitTable:DuplicateLabel`).
 
@@ -55,12 +58,12 @@ The standalone functions in [`pipeline/`](https://github.com/dstolz/ephys_analys
 | Function | Description |
 | --- | --- |
 | [`addpath_nogit`](#addpath_nogit) | Add folder and subfolders to MATLAB path, excluding `.git` directories. |
-| [`copyNasSessions`](#copynassessions) | Copy paired NAS sessions (Intan folder + ePsych file) to local session folders. |
+| [`copySessions`](#copysessions) | Copy paired source sessions (Intan folder + ePsych file) to local session folders. |
 | [`digitalLinePolarity`](#digitallinepolarity) | Apply per-line TTL polarity to a digital-input events struct. |
 | [`epsychSessionMeta`](#epsychsessionmeta) | Cheap summary of an Epsych2 session .mat (no trial data read). |
 | [`extract_trials`](#extract_trials) | Epoch a multichannel signal around event onsets. |
+| [`findCopySessions`](#findcopysessions) | Pair ePsych behavior files with Intan RHX recordings on the source by name. |
 | [`findEpsychSessions`](#findepsychsessions) | Inventory Epsych2 session files under one or more folders. |
-| [`findNasSessions`](#findnassessions) | Pair ePsych behavior files with Intan RHX recordings on the NAS by name. |
 | [`intan2matlab`](#intan2matlab) | Read an Intan recording folder; optionally derive LFP, MUA, and/or spike-band signals. |
 | [`makeSyntheticProbe`](#makesyntheticprobe) | A Kilosort4 probe map for a synthetic recording. |
 | [`makeSyntheticProject`](#makesyntheticproject) | Write a synthetic project (recordings + Epsych2 sessions) for testing the pipeline. |
@@ -74,6 +77,8 @@ The standalone functions in [`pipeline/`](https://github.com/dstolz/ephys_analys
 | [`readJsonFile`](#readjsonfile) | Read and decode a JSON file. |
 | [`readNPY`](#readnpy) | Read a little-endian NumPy .npy array (numeric or bool). |
 | [`run_all_tests`](#run_all_tests) | Run every function-style test suite in this folder. |
+| [`stitchCopySessions`](#stitchcopysessions) | Merge source session rows into one recording whose ePsych files are stitched. |
+| [`stitchEpsychSessions`](#stitchepsychsessions) | Join several Epsych2 session files into one session, in chronological order. |
 | [`unitTable`](#unittable) | One row per sorted unit: label, recording, location and notes. |
 | [`writeJsonFile`](#writejsonfile) | Write a struct as pretty-printed JSON, atomically. |
 | [`writeNPY`](#writenpy) | Write a numeric array as a little-endian NumPy .npy file. |
@@ -125,27 +130,30 @@ DJS 2024
 
 </details>
 
-### copyNasSessions
+### copySessions
 
 ```matlab
-R = copyNasSessions(T, opts)
+[R, job] = copySessions(T, opts)
+[R, job] = copySessions(job)          % advance a background job
 ```
 
-Copy paired NAS sessions (Intan folder + ePsych file) to local session folders.
+Copy paired source sessions (Intan folder + ePsych file) to local session folders.
 
-Source: [pipeline/copyNasSessions.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/copyNasSessions.m)
+Source: [pipeline/copySessions.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/copySessions.m)
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `T` | `table` | *(required)* |  |
+| `T` | `table` | *(required)* | a findCopySessions table (or stitchCopySessions), or the job of a background batch |
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `DestRoot` | `(1,1) string` | `"D:/EPHYS"` | `mustBeNonzeroLengthText` |
 | `DryRun` | `(1,1) logical` | `true` |  |
-| `IfExists` | `(1,1) string` | `"skip"` | one of `"skip"`, `"error"` |
+| `IfExists` | `(1,1) string` | `"resume"` | one of `"resume"`, `"skip"`, `"error"` |
 | `IncludeUnpaired` | `(1,1) logical` | `false` |  |
 | `Verify` | `(1,1) string` | `"size"` | one of `"size"`, `"hash"` |
+| `MinQuietTime` | `(1,1) duration` | `seconds(0)` |  |
+| `Background` | `(1,1) logical` | `false` |  |
 | `ProgressFcn` |  | `[]` |  |
 | `LogFcn` |  | `[]` |  |
 | `CancelFcn` |  | `[]` |  |
@@ -154,85 +162,159 @@ Source: [pipeline/copyNasSessions.m](https://github.com/dstolz/ephys_analysis/bl
 <details><summary>Help text</summary>
 
 ```text
-  R = copyNasSessions(T) takes a findNasSessions table and, for each row
+  R = copySessions(T) takes a findCopySessions table and, for each row
   it is allowed to copy, copies the Intan recording folder's contents and
   the ePsych .mat (original file name kept) into
     <DestRoot>/<Subject>/<Intan folder name>/
   then verifies every file and writes session_manifest.json there. The
-  source is only ever read: nothing on the NAS is modified, renamed, moved
-  or deleted, and nothing already in a destination is overwritten.
+  source is only ever read: nothing in the source tree is modified, renamed,
+  moved or deleted, and no file already in a destination is overwritten
+  unless it is a partial or mismatched copy of its own source (see IfExists).
 
   THE DEFAULT IS A DRY RUN: pass DryRun=false to copy.
 
   Which rows are copied
     paired                     always
+    stitched                   always (see stitchCopySessions and below)
     intan_only / epsych_only   only with IncludeUnpaired=true (an ePsych-only
                                row goes to <DestRoot>/<Subject>/<file name without .mat>)
     ambiguous                  never
   Pass only the rows you want (e.g. T(sel, :)).
 
-  Destination checks. A destination folder that exists and is not empty
-  is compared with the source: when every source file is there with the
-  same size (and SHA-256 with Verify="hash"; a dry run compares sizes
-  only) the row is "already_present" and left untouched. Otherwise
-  IfExists decides: "skip" (default) reports "skipped", "error" reports
-  "failed". There is no overwrite option. Before copying, the free space
-  under DestRoot is checked against the total size of the rows to copy;
-  too little space throws copyNasSessions:InsufficientSpace before any
+  Stitched rows. The Intan folder is copied as usual, but the row's ePsych
+  files (StitchFiles) are not: they are joined, in chronological order,
+  into one Epsych2 session written as <earliest file name>_stitched.mat
+  (stitchEpsychSessions), so the session folder holds a single behavior
+  file, as for a paired row. Planning (a dry run too) stitches the files in
+  memory, so files that cannot be stitched fail the row before anything is
+  copied. The file is checked right after it is
+  written: it must list the same source file names and sizes and hold as
+  many trials as they do; with Verify="hash" its Data and Info must also
+  equal a fresh stitch of the sources, and the SHA-256 of each source and
+  of the file are recorded. A stitched file that is already there and passes
+  those checks is left as it is rather than written again.
+
+  The copy engine. The copying and the checksumming do not run in MATLAB.
+  copySessions plans the batch, writes it as a job file and launches
+  copy_engine.ps1 (Windows PowerShell, detached), which runs robocopy once
+  per source folder rather than once per file:
+    robocopy <src> <dest> [files] /E /Z /MT:8 /R:3 /W:5 /NP /LOG+:<log>
+  Never /MIR, /MOV or /PURGE, so a file in the destination that is not in
+  the source is left alone; /E keeps empty source subfolders; /Z resumes a
+  partially transferred file; robocopy skips a file that is already there
+  with the same size and timestamp. Exit codes 0-7 are success, 8 and above
+  failure. The robocopy log is session_copy_robocopy.log in the destination.
+  Because the whole folder is handed to robocopy, a file that appears in the
+  source between planning and copying is copied but is not verified or
+  listed in the manifest.
+
+  Background. Copying blocks by default. With Background=true the call
+  returns as soon as the engine is launched, with the rows it is copying
+  marked "copying" and JOB describing the batch; pass JOB back to advance it:
+
+    [R, job] = copySessions(T, DryRun=false, Background=true);
+    while ~job.Done
+        [R, job] = copySessions(job);       % poll: reports progress, no waiting
+    end
+
+  A background job survives this MATLAB session: the engine keeps copying if
+  MATLAB closes, and the partial copy can be completed later (IfExists
+  "resume"). copySessions(job, ...) takes no options: they were fixed when
+  the job was made. Cancel a background job with copySessions(job) after
+  its CancelFcn starts returning true, or by creating job.CancelFile.
+
+  Destination checks. A destination folder that exists and is not empty is
+  compared with the source by size (a checksum is never read at planning
+  time). When every source file is there with the same size, and a stitched
+  row's file passes the checks above, the row is "already_present" and left
+  untouched. Otherwise IfExists decides what happens to the files that are
+  missing or differ:
+    "resume" (default)  complete the copy: robocopy copies the missing files
+                        and finishes or replaces the ones whose size differs,
+                        and everything already correct is left untouched.
+                        The row reports "copied" with how many files it
+                        already held. Files in the destination that are not
+                        in the source are never touched or removed.
+    "skip"              report "skipped" and write nothing
+    "error"             report "failed" and write nothing
+  There is no overwrite option: no destination file is replaced except one
+  whose own source says it is incomplete or different. Before copying, the
+  free space under DestRoot is checked against the total size of the rows to
+  copy; too little space throws copySessions:InsufficientSpace before any
   file is written (a dry run reports it in the log and Message instead).
 
-  Copying uses robocopy (Windows) once per file:
-    robocopy <src folder> <dest folder> <file> /Z /R:3 /W:5 /NP /LOG+:<log>
-  (restartable mode, 3 retries, never /MIR, /MOV or /PURGE; /E is not
-  used because each file is named and every source subfolder is created
-  explicitly), so progress and cancellation happen between files. Exit
-  codes 0-7 are success, 8 and above failure. The robocopy log is
-  session_copy_robocopy.log in the destination folder.
+  Sessions that are still changing. With MinQuietTime, a row whose source
+  changed more recently than that (any file or folder of the Intan
+  recording, or its ePsych file) is "skipped": it may still be being
+  recorded, or synced to the source, and a later copy takes it. A row
+  whose session folder another batch is writing at that moment (a copy
+  running in this MATLAB, in another one, or a scheduled copy) is "skipped"
+  too, so two copies never write one folder at once. Batches in flight
+  keep a job folder under %LOCALAPPDATA%\ephys_analysis\copy_jobs, which
+  is how they see each other.
 
-  Verification after the copy: every source file must have a destination
-  file of identical size (plus identical SHA-256 with Verify="hash",
-  streamed in 64 MB chunks) and must not have changed size since it was
-  listed. Any mismatch marks the row "failed"; the partial copy is kept
-  and the manifest records what did not match.
+  Verification. Once the engine has copied a session, MATLAB checks every
+  file itself: the destination file must have the source's size, and the
+  source must not have changed size since it was listed. With Verify="hash"
+  the engine is then run a second time to take the SHA-256 of every source
+  and destination file, which reads each of them once more, and the two must
+  match. Every file of a session is copied before any of them is checked, so
+  a session that fails verification keeps its whole partial copy and is
+  marked "failed"; the manifest records the sizes and checksums seen.
 
-  Each row is handled in its own try/catch so one failure does not stop
-  the batch.
+  Each row is handled on its own so one failure does not stop the batch.
 
   Options
     DestRoot         (default "D:/EPHYS")
     DryRun           (default true) report what would happen, write nothing
-    IfExists         "skip" (default) | "error"
+    IfExists         "resume" (default) | "skip" | "error"
     IncludeUnpaired  (default false)
-    Verify           "size" (default) | "hash"
-    ProgressFcn      @(fraction, message), called between files
+    Verify           "size" (default) | "hash" (SHA-256 checksum of each file)
+    MinQuietTime     duration (default 0: off). Skip a row whose source
+                     changed less than this long ago (see above)
+    Background       (default false) return as soon as the engine is launched
+    ProgressFcn      @(fraction, message, info), called as the engine reports
+                     its progress. INFO says what the fraction is made of, so
+                     a caller can show it as more than a percentage: Phase
+                     ("copying" | "verifying" | "stitching" | "done"), Session
+                     (the row of R being worked on, 0 for none), Sessions
+                     ([done total]) and Bytes ([done total] of the batch, each
+                     file counted once)
     LogFcn           @(message) (default: print it)
-    CancelFcn        @() logical, polled between files; true stops the batch
-                     (the current session is kept as copied so far and marked
+    CancelFcn        @() logical, polled while copying; true stops the batch
+                     (a session being copied keeps what it has and is marked
                      "cancelled", the rest "cancelled")
-    BeforeVerifyFcn  @(destDir), called after a session's files are copied
-                     and before they are verified (for tests)
+    BeforeVerifyFcn  @(destFile), called for each copied file after its
+                     session is copied and before it is verified (for tests)
 
   R is T with DestDir recomputed from DestRoot and these columns added:
-    CopyStatus    "planned" (dry run) | "copied" | "already_present" |
-                  "skipped" | "failed" | "cancelled"
+    CopyStatus    "planned" (dry run) | "copying" (in flight) | "copied" |
+                  "already_present" | "skipped" | "failed" | "cancelled"
     Message       what happened, or why not
-    NumFiles      source files in the session
-    TotalBytes    their total size
+    NumFiles      files the session folder receives (a stitched row's
+                  ePsych files count as its one stitched file)
+    TotalBytes    the size of their sources
     ManifestFile  session_manifest.json written ("" when none)
+
+  JOB describes a batch in flight: Done, State, CancelFile, Result (R) and
+  the plan the engine was given. It is only useful for Background=true.
 
   session_manifest.json holds the source and destination paths, the
   session times, DeltaT, the pairing status, every file's size (and
-  hashes when computed), the copy start / finish times, host name, user
-  name, this function's version and the git commit of this code when git
-  can tell.
+  hashes when computed), for a stitched row the stitched file and each
+  source ePsych file (epsych.stitch), the copy start / finish times, host
+  name, user name, this function's version and the git commit of this
+  code when git can tell.
 
   Examples
-    T = findNasSessions("SUBJ-ID-1255", "260916");
-    R = copyNasSessions(T);                                    % dry run
-    R = copyNasSessions(T, DryRun=false, Verify="hash");       % copy
-    R = copyNasSessions(T(3, :), DryRun=false, IncludeUnpaired=true);
+    T = findCopySessions("SUBJ-ID-1255", "260916");
+    R = copySessions(T);                                    % dry run
+    R = copySessions(T, DryRun=false, Verify="hash");       % copy
+    R = copySessions(T(3, :), DryRun=false, IncludeUnpaired=true);
+    R = copySessions(stitchCopySessions(T, [1 2]), DryRun=false);
 
-  See also findNasSessions.
+  See also findCopySessions, stitchCopySessions, stitchEpsychSessions,
+  CopySchedule, copy_engine.ps1.
 ```
 
 </details>
@@ -358,6 +440,132 @@ Source: [extract_trials.m](https://github.com/dstolz/ephys_analysis/blob/main/ex
 
 </details>
 
+### findCopySessions
+
+```matlab
+[T, skipped] = findCopySessions(subjID, dateSpec, opts)
+```
+
+Pair ePsych behavior files with Intan RHX recordings on the source by name.
+
+Source: [pipeline/findCopySessions.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/findCopySessions.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `subjID` | `(1,1) string` | *(required)* | `mustBeNonzeroLengthText` |
+| `dateSpec` |  | *(required)* | `mustBeDateSpec` |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `EpsychRoot` | `(1,1) string` | `"S:/RIG3_Backup_2025/epsych_files/Data"` |  |
+| `IntanRoot` | `(1,1) string` | `"S:/RIG3_Backup_2025/intan_files/Data"` |  |
+| `DestRoot` | `(1,1) string` | `"D:/EPHYS"` |  |
+| `MaxLeadTime` | `(1,1) duration` | `minutes(10)` | `mustBeNonnegativeDuration` |
+| `MaxLagTime` | `(1,1) duration` | `minutes(2)` | `mustBeNonnegativeDuration` |
+| `AmbiguityMargin` | `(1,1) duration` | `seconds(30)` | `mustBeNonnegativeDuration` |
+| `MinIntanDuration` | `(1,1) duration` | `minutes(2)` | `mustBeNonnegativeDuration` |
+| `LogFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  T = findCopySessions(subjID, dateSpec) lists one subject's sessions on the
+  source tree for a day (or a range of days) and pairs each Intan recording folder
+  with its ePsych behavior file from the timestamps in their names. Nothing
+  is written to either tree; of the files, only headers are read: the
+  Intan headers of every folder taking part in the pairing (for
+  MinIntanDuration and the IntanDuration column) and the ePsych files of
+  the listed sessions (for the EpsychTrials column).
+
+  Names are matched with strict regular expressions anchored to the whole
+  name, and the subject ID must match exactly (SUBJ-ID-125 never matches
+  SUBJ-ID-1255_...):
+    ePsych  <EpsychRoot>/<SUBJ>/<SUBJ>_<yyMMdd>T<HHmmss>.mat     (file)
+    Intan   <IntanRoot>/<SUBJ>/<SUBJ>_<yyMMdd>_<HHmmss>          (folder)
+  Anything else in the two subject folders is logged and skipped (never
+  guessed at); it is also returned in SKIPPED.
+
+  Pairing. An ePsych file is a candidate for an Intan folder when its time
+  lies in [IntanTime - MaxLeadTime, IntanTime + MaxLagTime] (ePsych usually
+  starts 1-3 min before Intan; the lag allows for clock skew). Candidates
+  are grouped into connected sets; within a set every candidate pair is
+  sorted by |DeltaT| and assigned greedily one-to-one, so a conflict is
+  resolved globally rather than by whichever file comes first. When, at an
+  assignment, the Intan folder or the ePsych file has another unassigned
+  candidate whose |DeltaT| is within AmbiguityMargin, the whole set is
+  marked ambiguous: none of its files are paired, and copySessions never
+  copies them.
+
+  An Intan recording shorter than MinIntanDuration (from its headers) takes
+  no part in the pairing: it is never a candidate, so it can neither claim
+  an ePsych file nor make a set ambiguous. It is listed as intan_only with
+  a Note. A recording whose headers cannot be read has no known duration
+  and is paired as usual.
+
+  dateSpec
+    datetime                one day (the time of day is ignored)
+    [datetime datetime]     an inclusive range of days
+    "yyMMdd"                one day, e.g. "260916"
+    ["yyMMdd" "yyMMdd"]     an inclusive range of days
+  A row is listed when its Intan or its ePsych time falls on one of those
+  days, so a session that crosses midnight appears under either day.
+  Files up to MaxLeadTime + MaxLagTime outside the range take part in the
+  pairing so that edge sessions pair the same way whatever range is asked.
+
+  Options
+    EpsychRoot       (default "S:/RIG3_Backup_2025/epsych_files/Data")
+    IntanRoot        (default "S:/RIG3_Backup_2025/intan_files/Data")
+    DestRoot         (default "D:/EPHYS") only fills the DestDir column
+    MaxLeadTime      duration, how long ePsych may start before Intan (default minutes(10))
+    MaxLagTime       duration, how long ePsych may start after Intan (default minutes(2))
+    AmbiguityMargin  duration (default seconds(30))
+    MinIntanDuration duration, shorter recordings are not paired (default
+                     minutes(2); 0 pairs every recording)
+    LogFcn          function handle taking one string (default: print it)
+
+  T has one row per Intan folder plus one per ePsych file left unpaired,
+  sorted by time:
+    Subject     string
+    IntanDir    string, full path ("" for an ePsych-only row)
+    IntanTime   datetime (NaT for an ePsych-only row)
+    EpsychFile  string, full path ("" when not paired)
+    EpsychTime  datetime (NaT when not paired)
+    DeltaT      duration EpsychTime - IntanTime (negative: ePsych started first)
+    Status      "paired" | "intan_only" | "epsych_only" | "ambiguous"
+    DestDir     string, <DestRoot>/<SUBJ>/<Intan folder name>; an unpaired
+                ePsych row uses the ePsych file name without .mat
+    Note        string, why a row is ambiguous (its candidates) or unpaired
+                (including a recording shorter than MinIntanDuration)
+    IntanDuration  duration of the recording from its Intan headers
+                (IntanReader metadata; NaN without a folder or when the
+                headers cannot be read)
+    EpsychTrials   double, trials in the ePsych file (epsychSessionMeta;
+                NaN without a file or when it cannot be read)
+    StitchFiles    cell, strings(0, 1) on every row: stitchCopySessions
+                merges rows picked by hand into a "stitched" row that lists
+                its ePsych files here
+  A header that cannot be read is logged and leaves NaN.
+  For an ambiguous ePsych file the row carries EpsychFile / EpsychTime and
+  no Intan folder.
+
+  SKIPPED is a table (Path, Reason) of names that did not parse.
+
+  Errors with findCopySessions:RootNotFound when EpsychRoot or IntanRoot
+  is not a folder (e.g. the source drive is not mounted). A missing subject
+  folder under an existing root is logged and treated as empty.
+
+  Examples
+    T = findCopySessions("SUBJ-ID-1255", "260916");
+    T = findCopySessions("SUBJ-ID-1255", datetime(2026,9,14) + [0 3], ...
+            MaxLeadTime=minutes(5));
+    R = copySessions(T(T.Status == "paired", :), DryRun=true);
+
+  See also copySessions, stitchCopySessions, findEpsychSessions,
+  matchEpsychSession.
+```
+
+</details>
+
 ### findEpsychSessions
 
 ```matlab
@@ -388,117 +596,6 @@ Source: [pipeline/findEpsychSessions.m](https://github.com/dstolz/ephys_analysis
   Options: Recursive (default true).
 
   See also epsychSessionMeta, matchEpsychSession, readEpsychSession.
-```
-
-</details>
-
-### findNasSessions
-
-```matlab
-[T, skipped] = findNasSessions(subjID, dateSpec, opts)
-```
-
-Pair ePsych behavior files with Intan RHX recordings on the NAS by name.
-
-Source: [pipeline/findNasSessions.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/findNasSessions.m)
-
-| Argument | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `subjID` | `(1,1) string` | *(required)* | `mustBeNonzeroLengthText` |
-| `dateSpec` |  | *(required)* | `mustBeDateSpec` |
-
-| Name-value option | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `EpsychRoot` | `(1,1) string` | `"S:/RIG3_Backup_2025/epsych_files/Data"` |  |
-| `IntanRoot` | `(1,1) string` | `"S:/RIG3_Backup_2025/intan_files/Data"` |  |
-| `DestRoot` | `(1,1) string` | `"D:/EPHYS"` |  |
-| `MaxLeadTime` | `(1,1) duration` | `minutes(10)` | `mustBeNonnegativeDuration` |
-| `MaxLagTime` | `(1,1) duration` | `minutes(2)` | `mustBeNonnegativeDuration` |
-| `AmbiguityMargin` | `(1,1) duration` | `seconds(30)` | `mustBeNonnegativeDuration` |
-| `LogFcn` |  | `[]` |  |
-
-<details><summary>Help text</summary>
-
-```text
-  T = findNasSessions(subjID, dateSpec) lists one subject's sessions on the
-  NAS for a day (or a range of days) and pairs each Intan recording folder
-  with its ePsych behavior file from the timestamps in their names. Nothing
-  is written to either tree; of the files, only the headers of the listed
-  sessions are read, for the IntanDuration and EpsychTrials columns.
-
-  Names are matched with strict regular expressions anchored to the whole
-  name, and the subject ID must match exactly (SUBJ-ID-125 never matches
-  SUBJ-ID-1255_...):
-    ePsych  <EpsychRoot>/<SUBJ>/<SUBJ>_<yyMMdd>T<HHmmss>.mat     (file)
-    Intan   <IntanRoot>/<SUBJ>/<SUBJ>_<yyMMdd>_<HHmmss>          (folder)
-  Anything else in the two subject folders is logged and skipped (never
-  guessed at); it is also returned in SKIPPED.
-
-  Pairing. An ePsych file is a candidate for an Intan folder when its time
-  lies in [IntanTime - MaxLeadTime, IntanTime + MaxLagTime] (ePsych usually
-  starts 1-3 min before Intan; the lag allows for clock skew). Candidates
-  are grouped into connected sets; within a set every candidate pair is
-  sorted by |DeltaT| and assigned greedily one-to-one, so a conflict is
-  resolved globally rather than by whichever file comes first. When, at an
-  assignment, the Intan folder or the ePsych file has another unassigned
-  candidate whose |DeltaT| is within AmbiguityMargin, the whole set is
-  marked ambiguous: none of its files are paired, and copyNasSessions never
-  copies them.
-
-  dateSpec
-    datetime                one day (the time of day is ignored)
-    [datetime datetime]     an inclusive range of days
-    "yyMMdd"                one day, e.g. "260916"
-    ["yyMMdd" "yyMMdd"]     an inclusive range of days
-  A row is listed when its Intan or its ePsych time falls on one of those
-  days, so a session that crosses midnight appears under either day.
-  Files up to MaxLeadTime + MaxLagTime outside the range take part in the
-  pairing so that edge sessions pair the same way whatever range is asked.
-
-  Options
-    EpsychRoot       (default "S:/RIG3_Backup_2025/epsych_files/Data")
-    IntanRoot        (default "S:/RIG3_Backup_2025/intan_files/Data")
-    DestRoot         (default "D:/EPHYS") only fills the DestDir column
-    MaxLeadTime      duration, how long ePsych may start before Intan (default minutes(10))
-    MaxLagTime       duration, how long ePsych may start after Intan (default minutes(2))
-    AmbiguityMargin  duration (default seconds(30))
-    LogFcn           function handle taking one string (default: print it)
-
-  T has one row per Intan folder plus one per ePsych file left unpaired,
-  sorted by time:
-    Subject     string
-    IntanDir    string, full path ("" for an ePsych-only row)
-    IntanTime   datetime (NaT for an ePsych-only row)
-    EpsychFile  string, full path ("" when not paired)
-    EpsychTime  datetime (NaT when not paired)
-    DeltaT      duration EpsychTime - IntanTime (negative: ePsych started first)
-    Status      "paired" | "intan_only" | "epsych_only" | "ambiguous"
-    DestDir     string, <DestRoot>/<SUBJ>/<Intan folder name>; an unpaired
-                ePsych row uses the ePsych file name without .mat
-    Note        string, why a row is ambiguous (its candidates) or unpaired
-    IntanDuration  duration of the recording from its Intan headers
-                (IntanReader metadata; NaN without a folder or when the
-                headers cannot be read)
-    EpsychTrials   double, trials in the ePsych file (epsychSessionMeta;
-                NaN without a file or when it cannot be read)
-  A header that cannot be read is logged and leaves NaN; it does not
-  change the pairing.
-  For an ambiguous ePsych file the row carries EpsychFile / EpsychTime and
-  no Intan folder.
-
-  SKIPPED is a table (Path, Reason) of names that did not parse.
-
-  Errors with findNasSessions:RootNotFound when EpsychRoot or IntanRoot
-  is not a folder (e.g. the NAS drive is not mounted). A missing subject
-  folder under an existing root is logged and treated as empty.
-
-  Examples
-    T = findNasSessions("SUBJ-ID-1255", "260916");
-    T = findNasSessions("SUBJ-ID-1255", datetime(2026,9,14) + [0 3], ...
-            MaxLeadTime=minutes(5));
-    R = copyNasSessions(T(T.Status == "paired", :), DryRun=true);
-
-  See also copyNasSessions, findEpsychSessions, matchEpsychSession.
 ```
 
 </details>
@@ -1456,13 +1553,133 @@ Source: [pipeline/run_all_tests.m](https://github.com/dstolz/ephys_analysis/blob
 
   Each suite prints PASS/FAIL lines and raises an error when any check
   fails. A test_*.m that is a matlab.unittest.TestCase class (e.g.
-  test_NasSessions) is run with runtests and fails when any test fails.
+  test_CopySessions) is run with runtests and fails when any test fails.
   This runner catches per-suite errors, prints a summary, and errors
   at the end when any suite failed, so it can drive `matlab -batch` and CI:
 
     matlab -batch "cd('C:\src\ephys_analysis\pipeline'); run_all_tests"
 
   Returns a table (Suite, Passed, Seconds, Message).
+```
+
+</details>
+
+### stitchCopySessions
+
+```matlab
+[T, row, kept] = stitchCopySessions(T, rows)
+```
+
+Merge source session rows into one recording whose ePsych files are stitched.
+
+Source: [pipeline/stitchCopySessions.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/stitchCopySessions.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `T` | `table` | *(required)* |  |
+| `rows` |  | *(required)* | `mustBeVector` |
+
+<details><summary>Help text</summary>
+
+```text
+  T = stitchCopySessions(T, rows) takes a findCopySessions table and the
+  rows (indices or a logical mask), picked by hand, that hold one Intan
+  recording folder and the ePsych files that belong to it, and replaces
+  them with one "stitched" row. copySessions copies that row's Intan
+  folder and joins its ePsych files, in chronological order, into one
+  Epsych2 session file (stitchEpsychSessions), so the local session folder
+  holds a single behavior file as usual.
+
+  The rows must hold exactly one Intan folder and, between them, at least
+  two ePsych files, all of one subject. Rows of any status can be merged:
+  ambiguous rows (picking the files resolves them) and rows stitched
+  before (their files join the new set).
+
+  The stitched row takes the Intan folder row's place (IntanDir, IntanTime,
+  IntanDuration, DestDir are kept); the other rows are removed. It has
+    Status        "stitched"
+    StitchFiles   every ePsych file, in chronological order (by the time in
+                  its name, as findCopySessions reads it)
+    EpsychFile, EpsychTime, DeltaT   those of the earliest file
+    EpsychTrials  the sum over the files (NaN when a count is unknown)
+    Note          the files in order, each with its start relative to the
+                  Intan recording
+
+  [T, ROW, KEPT] = stitchCopySessions(...) also returns the stitched row's
+  index in the returned T and a logical mask of the input rows that remain
+  (in order), to carry per-row state such as tick boxes along.
+
+  Errors with stitchCopySessions:BadRows when ROWS name fewer than two
+  rows, several subjects, not exactly one Intan folder, fewer than two
+  ePsych files, or an ePsych file whose name holds no time.
+
+  Example
+    T = findCopySessions("SUBJ-ID-1255", "260916");
+    T = stitchCopySessions(T, [2 3]);      % a recording and a second ePsych file
+    R = copySessions(T, DryRun=false);
+
+  See also findCopySessions, copySessions, stitchEpsychSessions.
+```
+
+</details>
+
+### stitchEpsychSessions
+
+```matlab
+[Data, Info] = stitchEpsychSessions(files, opts)
+```
+
+Join several Epsych2 session files into one session, in chronological order.
+
+Source: [pipeline/stitchEpsychSessions.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/stitchEpsychSessions.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `files` | `string` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `OutFile` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [DATA, INFO] = stitchEpsychSessions(files) loads every Epsych2 session
+  file in FILES (variables Data + Info, see readEpsychSession) and joins
+  them into one session, as if Epsych2 had run once: the trials of the
+  earliest session first, then those of the next, and so on. The order is
+  always chronological, whatever order FILES are given in: by
+  Info.StartTime, or by the first trial's computerTimestamp for a session
+  without a StartTime. The source files are only read.
+
+  DATA is one struct element per trial, as Epsych2 writes it, plus
+    StitchPart       the session the trial came from (1 = the earliest)
+    StitchPartTrial  the trial's position in that session's Data
+  TrialIndex, when present, is renumbered 1..N across the sessions. A
+  parameter that some sessions lack is added to their trials as []. TrialID
+  still indexes the TrialTable of the trial's own session
+  (INFO.Stitch.Parts(StitchPart).Info.TrialTable).
+
+  INFO is the earliest session's Info plus Info.Stitch:
+    Tool, Created
+    Parts   struct array, in stitched order: File, Name, Bytes, StartTime
+            (the time the order was taken from), NTrials, Info (that
+            session's own Info)
+
+  stitchEpsychSessions(files, OutFile=f) also saves Data and Info to F
+  (-v7, written to a temporary file and renamed into place).
+
+  Errors
+    stitchEpsychSessions:TooFew           fewer than two different files
+    stitchEpsychSessions:AlreadyStitched  a file is itself a stitched session
+    stitchEpsychSessions:Subject          the sessions name different subjects
+    stitchEpsychSessions:NoStartTime      a session has no StartTime and no trial timestamps
+    stitchEpsychSessions:Overlap          a session starts before the previous one's last trial
+  and readEpsychSession:NotFound / NotEpsych for a file that is not an
+  Epsych2 session.
+
+  See also readEpsychSession, epsychSessionMeta, stitchCopySessions,
+  copySessions.
 ```
 
 </details>

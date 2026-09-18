@@ -341,9 +341,40 @@ With a pairing, `behavior.trials` also has:
 | `event` | event struct array at the recording rate: `type` (line name), `sample` (`round(t_on × Fs)`), `value`, `offset`, `duration` |
 | `export` | `tool`, `created`, `dataset`, `sourceFolder`, `sources`, `signals`, `nUnits`, `nEvents`, `eventFs`, `fieldtripOnPath`, `validation` |
 
-## NAS session folder
+## Copied session folder
 
-`copyNasSessions` writes, into each copied session folder, `session_manifest.json` (source and destination paths, both session times and their difference, the pairing status, every file's size and any checksums, the copy start and finish times, host, user, the function version and the git commit) and `session_copy_robocopy.log`.
+`copySessions` (the [Copy tab](Copy-Tab)) writes two files into each copied session folder: `session_copy_robocopy.log`, robocopy's log, and `session_manifest.json`:
+
+| Field | Contents |
+| --- | --- |
+| `manifestVersion` | 2 |
+| `subject`, `pairingStatus` | the subject, and `paired` \| `stitched` \| `intan_only` \| `epsych_only` |
+| `deltaT_s` | ePsych start − Intan start, in seconds (negative: behavior started first) |
+| `intan` | `sourceDir`, `destDir`, `time` (ISO 8601, from the folder name), `files` |
+| `epsych` | `sourceFile`, `destFile`, `time`, `files`. For a stitched session `sourceFile` is empty and `stitch` has `file`, `sizeBytes`, `nTrials`, `sha256` and `parts`, one per source file: `source`, `name`, `sizeBytes`, `sourceSizeBytes`, `nTrials`, `sha256Source` |
+| `copy` | `status`, `message`, `verify`, `ifExists`, `numFiles`, `totalBytes`, `filesAlreadyPresent`, `startedAt`, `finishedAt`, `host`, `user`, `robocopyLog` |
+| `tool` | `name` (`copySessions`), `version`, `gitCommit` |
+
+Each entry of `files` has `relativePath`, `source`, `destination`, `sizeBytes` (as listed when the copy was planned), `sourceSizeBytes` and `destSizeBytes` (as checked after the copy), and `sha256Source` and `sha256Destination` (with `Verify="hash"`; empty otherwise). A folder that already holds a complete copy keeps its manifest: a later copy that finds it `already_present` does not replace it.
+
+## Scheduled copy
+
+[`CopySchedule`](API-CopySchedule) keeps two JSON files in `%LOCALAPPDATA%\ephys_analysis\copy_schedule`.
+
+`schedule.json` holds the settings: `Subjects`, `EpsychRoot`, `IntanRoot`, `DestRoot`, `MaxLeadMin`, `MaxLagMin`, `MarginSec`, `MinDurationMin`, `Verify`, `IfExists`, `IncludeUnpaired`, `EveryMin`, `LookBackDays`, `QuietMin`, `RunWhen` (see [CopySchedule](API-CopySchedule#settings)). When it is saved, `Start` (the first run), `Code` (the pipeline folder the task runs), `Matlab` (the MATLAB it starts), `Saved` and `SavedBy` are filled in. A single subject comes back from JSON as a string rather than a list; `CopySchedule.normalize` turns it back.
+
+`last_run.json` describes the last run. It is written when the run starts and again when it ends:
+
+| Field | Contents |
+| --- | --- |
+| `State` | `running` while the run is under way; then `done`, or `failed` when a session failed or the run could not do its work |
+| `Started`, `Finished` | local times, `yyyy-MM-ddTHH:mm:ss` |
+| `Host`, `User`, `Pid` | where the run happened |
+| `Days` | the first and last day searched, `yyyy-MM-dd` |
+| `Errors` | what stopped a subject or the whole run (a destination or source that is not there) |
+| `Sessions` | one entry per session found: `Subject`, `Session` (its folder name), `DestDir`, `Status` (one of `CopySchedule.Statuses`), `Message` |
+
+A `last_run.json` that still says `running` after the task has stopped belongs to a run that was killed; `matlab.log` next to it has MATLAB's own output of that run.
 
 ## Which writes are atomic
 
@@ -351,3 +382,4 @@ With a pairing, `behavior.trials` also has:
 | --- | --- |
 | every `.mat` output (`toMat`, `spikesToMat`, `behaviorToMat`, `exportChronux`, `exportFieldTrip`) via `EphysDataset.saveAtomically` | `si_config.json`, `settings.json`, `<probe>_excluded.json`, the `.bin` sidecar |
 | the dataset manifest, the artifact cache, probe parameter files and configs via `writeJsonFile` | `<Name>_events.mat`, generated scripts, and everything Python writes (`ks4_status.json`, `ks4_run.log`, the sorter output) |
+| `session_manifest.json`, and the scheduled copy's `schedule.json` and `last_run.json`, via `writeJsonFile` | the scheduled copy's `copy_schedule.log`, one line appended at a time |

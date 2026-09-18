@@ -132,7 +132,7 @@ T = unitTable(units);    % one table row per unit
 
 ## Next: your own recordings
 
-1. Recordings still on the NAS? Copy them with the [NAS tab](NAS-Tab). Otherwise set **Project root** on the [Project tab](Project-Tab) and press **Scan**.
+1. Recordings still on the NAS? Copy them with the [Copy tab](Copy-Tab), by hand or with a scheduled copy that brings new sessions over on its own. Otherwise set **Project root** on the [Project tab](Project-Tab) and press **Scan**.
 2. Set the **Name pattern** so each dataset name splits into subject, date and time. Sorted units are labelled from it.
 3. Assign a probe map and exclude bad channels on the [Probe tab](Probe-Tab).
 4. Match Epsych2 sessions (Project tab, **Behavior** panel), then review the pairings on the [Trials tab](Trials-Tab).

@@ -3,7 +3,7 @@
 A config-driven preprocessing pipeline for extracellular electrophysiology, written in MATLAB. It takes raw recordings to analysis-ready files:
 
 - reads recordings through an acquisition-agnostic reader layer (Intan RHD out of the box, and any other system through a [universal binary format](Custom-Recording-Formats));
-- copies sessions from a lab NAS and scans a folder tree for recordings;
+- copies sessions from a lab NAS, by hand or on a schedule that runs without MATLAB open, and scans a folder tree for recordings;
 - assigns probe maps and per-recording channel exclusions;
 - pairs **Epsych2** behavior trials with the trial digital line, with a review-and-approve step;
 - detects artifacts automatically and lets you mark them by hand;

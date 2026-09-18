@@ -35,7 +35,7 @@ The tabs are in workflow order:
 
 | Tab | Use it to |
 | --- | --- |
-| [NAS](NAS-Tab) | copy a subject's sessions (Intan recording + Epsych2 file) from the NAS to local folders |
+| [Copy](Copy-Tab) | copy a subject's sessions (Intan recording + Epsych2 file) from the NAS to local folders, by hand or automatically at an interval ([scheduled copy](Copy-Tab#scheduled-copy)) |
 | [Project](Project-Tab) | name the config, scan a folder for recordings, choose datasets, set the output root, match Epsych2 sessions |
 | [Trials](Trials-Tab) | review and approve how Epsych2 trials pair with the trial digital line |
 | [Probe](Probe-Tab) | pick probe maps, assign them, exclude bad channels |
@@ -57,8 +57,8 @@ Each button's colour sums up its tab's state. Hover over a button for the reason
 | amber | needs attention | config warnings for that tab. Project: nothing scanned. Probe: selected datasets without a probe and no default probe. Trials: some pairings not approved yet |
 | red | error | config errors for that tab. A run refuses to start |
 | grey | disabled | Artifacts, Sorting, Signals, Spikes, Export: the step is switched off |
-| blue | busy | Run, while the pipeline is running |
-| white | neutral | NAS, Flow, Visualize and Review always. Probe and Trials when there is nothing to judge |
+| blue | busy | Run, while the pipeline is running. Copy, while a copy runs in the background |
+| white | neutral | Copy (when no copy runs), Flow, Visualize and Review. Probe and Trials when there is nothing to judge |
 
 ## Two kinds of state: the config and the manifests
 
@@ -68,7 +68,7 @@ Everything you set in the app is stored in one of three places. Knowing which ex
 | --- | --- | --- |
 | **The pipeline config** (a `.json` file) | Every step's settings, which steps are enabled, the project root and output root, the name pattern, the dataset selection | **File → Save config**. `*` in the title bar means unsaved changes |
 | **Each dataset's manifest** (`<Name>_manifest.json` in the recording folder) | Things that belong to one recording: its probe map, excluded channels, manual artifact periods, the associated sorted-output folder, the associated Epsych2 session, the approved trial cuts | Immediately, when you change them. A config never holds them |
-| **App preferences** (MATLAB `setpref`, group `EphysPreprocessingApp`) | Window position, probe folder, phy command, recent configs, table column orders, Trials parameter columns and labels, Visualize display options, NAS settings | On close and on several actions |
+| **App preferences** (MATLAB `setpref`, group `EphysPreprocessingApp`) | Window position, probe folder, phy command, recent configs, table column orders, Trials parameter columns and labels, Visualize display options, Copy tab settings | On close and on several actions |
 
 So the same config can run on another project, and per-recording decisions survive a rescan, a new config, or a script that runs the same recordings. The manifest is the only file the pipeline writes into a raw recording folder. Recording files themselves are never modified.
 
@@ -107,7 +107,7 @@ When the active dataset changes, the app clears what it showed for the previous 
 
 ## A typical session
 
-1. **NAS** (if the recordings are still on the NAS): find the subject's sessions, **Preview (dry run)**, **Copy selected**. The copied sessions open as the project.
+1. **Copy** (if the recordings are still on the NAS): find the subject's sessions, **Preview (dry run)**, **Copy selected**. The copy runs in the background, and the copied sessions open as the project. Or save a **scheduled copy** once, and new sessions arrive on their own.
 2. **File → New config** (or open a saved one) and name it on the **Project** tab.
 3. **Project**: set **Project root**, press **Scan**, set **Output root** and **Name pattern**. Tick the datasets to process.
 4. **Project → Behavior** panel: point it at the Epsych2 files and match sessions. **Trials**: review and approve each dataset's pairing.
@@ -143,9 +143,9 @@ Preferences hold only what is not part of a config. They live in the MATLAB pref
 | `DatasetsColumnOrder` | Project table column order |
 | `TrialsParamColumns`, `TrialsColumnOrder`, `TrialsLabelParams` | Trials table parameter columns, column order, plot labels |
 | `VizOptions` | Visualize settings: channels, window, filters, reference, detrend, trace spacing |
-| `NasOptions` | NAS tab settings (subject, roots, pairing and copy options; not the dates) |
+| `CopyOptions` | Copy tab settings (subject, roots, pairing and copy options; not the dates) |
 
-To reset them, close the app and run `rmpref('EphysPreprocessingApp')`.
+To reset them, close the app and run `rmpref('EphysPreprocessingApp')`. The scheduled copy is not a preference: it keeps its own settings file, which its Windows task reads.
 
 ## What the app writes
 
@@ -162,7 +162,8 @@ To reset them, close the app and run `rmpref('EphysPreprocessingApp')`.
 | `cluster_notes.tsv` next to the sorted output | a Review **Notes** edit |
 | probe `.json` / `<probe>.ks4.json` in the probe folder | Import, the probe designer, a Notes edit; **Optimize for probe** |
 | a flow chart `.html` | Flow **Save as HTML...** |
-| `<Destination>/<SUBJ>/<Intan folder>/...` | NAS **Copy selected** |
+| `<Destination>/<SUBJ>/<Intan folder>/...` | Copy **Copy selected**, and each scheduled run |
+| `%LOCALAPPDATA%\ephys_analysis\copy_schedule\...` (the settings, the log, the last run) and the Windows task `\ephys_analysis\Copy sessions (<user>)` | Copy **Save schedule**; each scheduled run |
 | `<parent>/synthetic_ephys/...` | **File → Create synthetic test project...** |
 
 The **output folder** of a dataset is `<Output root>/<Name>` when an output root is set, otherwise the recording folder. Raw recording files, and the NAS, are only ever read.

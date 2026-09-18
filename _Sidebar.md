@@ -5,7 +5,7 @@
 - [Quick start](Quick-Start)
 - [App overview](App-Overview)
 - Tabs, in workflow order
-  - [NAS](NAS-Tab) · copy sessions
+  - [Copy](Copy-Tab) · copy sessions, by hand or on a schedule
   - [Project](Project-Tab) · scan recordings
   - [Trials](Trials-Tab) · pair behavior trials
   - [Probe](Probe-Tab) · probe maps, exclusions
@@ -50,4 +50,5 @@
   - [ChronuxDataset](API-ChronuxDataset)
   - [FieldTripExport](API-FieldTripExport)
   - [ProbeDesignerApp](API-ProbeDesignerApp)
+  - [CopySchedule](API-CopySchedule)
   - [Functions](API-Functions)

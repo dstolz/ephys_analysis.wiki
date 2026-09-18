@@ -133,3 +133,28 @@ It also has the run's details: `fs`, `resultsDir`, `engine`, `groupSource`, `cur
 | `kilosort4/ks4_status.json` | `{"state": "done", ...}` or `{"state": "error", "message": ..., "traceback": ...}` |
 
 You can delete a cache: it is rebuilt when needed. Don't delete the manifest unless you want to lose the dataset's probe assignment, exclusions, manual artifact periods, associations and approved trial cuts.
+
+## Copied sessions and the scheduled copy
+
+The [Copy tab](Copy-Tab) copies each session from the source into a folder of its own, which is then an ordinary recording folder:
+
+```text
+<Destination>/<SUBJ>/<Intan folder name>/
+├─ info.rhd + *.dat | *.rhd              the Intan files, as they are on the source
+├─ <SUBJ>_<yyMMdd>T<HHmmss>.mat          the ePsych file under its own name
+│                                        (<earliest file>_stitched.mat for a stitched session)
+├─ session_manifest.json                 where each file came from, its size and checksums, the copy
+└─ session_copy_robocopy.log             robocopy's log
+```
+
+A [scheduled copy](Copy-Tab#scheduled-copy) keeps its own files in `%LOCALAPPDATA%\ephys_analysis\copy_schedule`:
+
+| File | Contents |
+| --- | --- |
+| `schedule.json` | the settings |
+| `copy_schedule.log` | every run's log, appended (the previous 5 MB in `copy_schedule.1.log`) |
+| `last_run.json` | the last run: when, and what it did with each session |
+| `matlab.log` | MATLAB's own output of the last run |
+| `task.xml`, `startup.m` | the task definition as created, and the empty startup file MATLAB runs there instead of yours |
+
+While a copy batch is in flight (from the app, a script or a scheduled run), its engine keeps a job folder in `%LOCALAPPDATA%\ephys_analysis\copy_jobs`, removed when the batch ends; it is how two copies see each other and never write one session at once. The fields of `session_manifest.json`, `schedule.json` and `last_run.json` are in [File formats](File-Formats#copied-session-folder).

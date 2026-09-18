@@ -56,7 +56,7 @@ These are deliberate constraints. Keep them when you change the code.
 | Path | Contents |
 | --- | --- |
 | `pipeline/@<Class>/` | one folder per class: the classdef plus **one file per method**, and a `private/` folder for helpers |
-| `pipeline/*.m` | standalone functions: Epsych2 readers, NAS helpers, `unitTable`, `parseNameTokens`, JSON and `.npy` I/O, synthetic-data generators, `run_all_tests` |
+| `pipeline/*.m` | standalone functions: Epsych2 readers, the session copy (`findCopySessions`, `copySessions`, `stitchCopySessions`, and the `CopySchedule` class), `unitTable`, `parseNameTokens`, JSON and `.npy` I/O, synthetic-data generators, `run_all_tests` |
 | `pipeline/private/` | fixture builders shared by the tests and the synthetic generators |
 | `pipeline/probes/` | probe maps and their Kilosort4 parameter files |
 | `pipeline/pipeline_configs/` | starting-point configs |
@@ -113,7 +113,7 @@ Steps run in a fixed order: `probe`, `behavior`, `artifacts`, `sorting`, `signal
 | `fcn(i, n, name)` before item *i* | `EphysProject.refresh`, readers' `readData`, `detectSpikes`, `artifactIntervals`, `analyzeArtifacts` | in parallel mode it is called **after** each chunk, as `(nDone, n, name)` |
 | `fcn(nDone, nTotal, message)`, ending with `(nTotal, nTotal, "Done")` | `deriveSignals`, `toMat`, `spikesToMat`, `intan2matlab` | |
 
-`copyNasSessions` and the synthetic generators use `fcn(fraction, message)`. Long operations also take `CancelFcn()` and `LogFcn(msg)`.
+The synthetic generators use `fcn(fraction, message)`, and `copySessions` uses `fcn(fraction, message, info)`, where `info` says what the fraction is made of (phase, session, sessions, bytes). Long operations also take `CancelFcn()` and `LogFcn(msg)`.
 
 **Parallel chunk processing.** Two private helpers under `@EphysDataset/private/`:
 
