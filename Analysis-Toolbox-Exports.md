@@ -1,7 +1,11 @@
-The pipeline prepares data for two analysis toolboxes and never calls them itself. There are two ways to get data into them:
+The pipeline prepares data for external analysis toolboxes and never calls them itself. Each toolbox gets its own export format, written by its own exporter. The formats available today are **Chronux** and **FieldTrip**; more will be added, each in the same way ([Adding an export target](Extending-the-Pipeline#adding-an-export-target)).
 
-- the **Export step** writes `<Name>_chronux.mat` and `<Name>_fieldtrip.mat`, which load on any machine, with or without the recordings ([Export tab](Export-Tab));
-- **`ChronuxDataset`** hands Chronux functions exactly the arrays and `params` they expect, straight from a recording or an extract file.
+There are two ways to get data into a toolbox:
+
+- the **Export step** writes one file per format (`<Name>_chronux.mat`, `<Name>_fieldtrip.mat`), which loads on any machine, with or without the recordings ([Export tab](Export-Tab));
+- a format's own class builds the structures in memory: **`ChronuxDataset`** hands Chronux functions exactly the arrays and `params` they expect, straight from a recording or an extract file, and **`FieldTripExport`** builds FieldTrip structures from an extract struct.
+
+The sections below cover each format in turn.
 
 Chronux is bundled in [`toolboxes/chronux`](https://github.com/dstolz/ephys_analysis/tree/main/toolboxes/chronux) and is on the path after `addpath_nogit`. FieldTrip is not bundled; install it separately to analyze or validate the FieldTrip export.
 
@@ -149,7 +153,7 @@ spk  = FieldTripExport.spike(out.Units);
 
 ## Notes
 
-- The two exporters share no code, and neither output is derived from the other. Changing one never changes the other.
+- The exporters share no code, and no format's output is derived from another's. Changing one never changes the others.
 - Chronux averages the **second dimension** when `params.trialave = 1`: channels for `continuous`, trials for `trials`. Pass one channel at a time when you don't want channels averaged.
 - Point-process grids can get large: `t` has `(t1 − t0) × SpikeFs + 1` points, and Chronux computes tapers over all of it. Lower `SpikeFs` or shorten `TimeRange` for long recordings.
 - `AUX` is in volts, not microvolts.

@@ -1,4 +1,4 @@
-`DatasetOutputs` is a `handle` class that tracks one dataset's processed files — derived signals, spikes, Chronux and FieldTrip exports, sorted units, the Epsych2 behavior session, the manifest and the artifact cache — wherever the pipeline wrote them, and loads each one only when its property is read. It reads nothing from the recording itself, so a folder of processed files copied to another machine is enough.
+`DatasetOutputs` is a `handle` class that tracks one dataset's processed files — derived signals, spikes, analysis-toolbox exports (Chronux, FieldTrip), sorted units, the Epsych2 behavior session, the manifest and the artifact cache — wherever the pipeline wrote them, and loads each one only when its property is read. It reads nothing from the recording itself, so a folder of processed files copied to another machine is enough.
 
 Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@DatasetOutputs/DatasetOutputs.m). For the shape of each file see [Output files](Output-Files) and [File formats](File-Formats); for the scripting walkthrough see [Loading outputs](Loading-Outputs).
 
@@ -265,7 +265,7 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
 
 ```text
   A DatasetOutputs keeps track of every file the pipeline writes for one
-  dataset -- derived signals, spikes, Chronux and FieldTrip exports,
+  dataset -- derived signals, spikes, analysis-toolbox exports,
   sorted units, the Epsych2 behavior session, the manifest and the
   artifact cache -- wherever they live, and loads each one only when its
   property is read:

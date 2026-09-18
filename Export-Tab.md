@@ -1,7 +1,9 @@
-The **Export** tab writes files for two analysis toolboxes:
+The **Export** tab writes files for external analysis toolboxes, one file per format you tick. The formats available today are:
 
 - `<Name>_chronux.mat`, shaped for [Chronux](http://chronux.org);
 - `<Name>_fieldtrip.mat`, shaped for [FieldTrip](https://www.fieldtriptoolbox.org/).
+
+More formats will be added; each gets its own checkbox here and its own file.
 
 The app only writes the files. No spectra or other analysis happen here, and neither toolbox is needed to write them. The two exports are independent: neither is built from the other.
 
@@ -67,4 +69,4 @@ C = load("D:\EPHYS\SUBJ-ID-1255\SUBJ-ID-1255_260908_103949\SUBJ-ID-1255_260908_1
 [S, f] = mtspectrumc(C.LFP.data(:, 1), C.LFP.params);        % needs Chronux on the path
 ```
 
-Worked examples for both toolboxes (trial-aligned spectra, spike–field coherence, FieldTrip trials) are on [Chronux and FieldTrip](Chronux-and-FieldTrip). Every field is listed in [File formats](File-Formats).
+Worked examples for each format (trial-aligned spectra, spike–field coherence, FieldTrip trials) are on [Analysis toolbox exports](Analysis-Toolbox-Exports). Every field is listed in [File formats](File-Formats).

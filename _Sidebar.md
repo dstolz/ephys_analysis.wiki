@@ -13,7 +13,7 @@
   - [Sorting](Sorting-Tab) · Kilosort4
   - [Signals](Signals-Tab) · LFP / MUA / SPIKE
   - [Spikes](Spikes-Tab) · spike times
-  - [Export](Export-Tab) · Chronux, FieldTrip
+  - [Export](Export-Tab) · toolbox formats
   - [Run and Flow](Run-and-Flow-Tabs)
   - [Visualize](Visualize-Tab) · traces
   - [Review](Review-Tab) · sorted units
@@ -27,7 +27,7 @@
 - [Working with datasets](Working-with-Datasets)
 - [Loading outputs](Loading-Outputs)
 - [Behavior and trial pairing](Behavior-and-Trial-Pairing)
-- [Chronux and FieldTrip](Chronux-and-FieldTrip)
+- [Analysis toolbox exports](Analysis-Toolbox-Exports)
 - [Custom recording formats](Custom-Recording-Formats)
 - [Synthetic test data](Synthetic-Test-Data)
 

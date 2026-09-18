@@ -120,7 +120,7 @@ It also has the run's details: `fs`, `resultsDir`, `engine`, `groupSource`, `cur
 
 ## Exports
 
-`<Name>_chronux.mat` and `<Name>_fieldtrip.mat` hold the signals, units, detections and events in the shapes those toolboxes expect. They are described on the [Export tab](Export-Tab#what-is-in-the-files) page, with worked examples on [Chronux and FieldTrip](Chronux-and-FieldTrip).
+The export files, one per format (`<Name>_chronux.mat`, `<Name>_fieldtrip.mat`), hold the signals, units, detections and events in the shapes those toolboxes expect. They are described on the [Export tab](Export-Tab#what-is-in-the-files) page, with worked examples on [Analysis toolbox exports](Analysis-Toolbox-Exports).
 
 ## Caches and bookkeeping
 

@@ -1836,7 +1836,7 @@ Source: [pipeline/writeNPY.m](https://github.com/dstolz/ephys_analysis/blob/main
 | `makePhyFixture(dir0, fs, opts)` | `pipeline/private` | Write a small Kilosort4/phy results folder (test fixture). |
 | `R = mapChunks(fcn, names, opts)` | `pipeline/@EphysDataset/private` | R{i} = fcn(i) for every chunk, serially or on a process pool. |
 | `[pool, nWorkers] = parallelChunkPool(plan, nChan, maxWorkers, copies, who)` | `pipeline/@EphysDataset/private` | Process pool and in-flight cap for mapping PLAN's chunks. |
-| `in = resolveExportInputs(obj, opts, who)` | `pipeline/@EphysDataset/private` | Shared input resolution for exportChronux / exportFieldTrip. |
+| `in = resolveExportInputs(obj, opts, who)` | `pipeline/@EphysDataset/private` | Shared input resolution for the export&lt;Format&gt; methods. |
 | `ok = setFileModifiedTime(file, t)` | `pipeline/private` | Set a file's modification time (best effort, via Java). |
 | `writeDat(ffn, data, prec)` | `pipeline/private` | Write a flat little-endian binary .dat file (split-format fixture). |
 | `writeInfoRHD(ffn, numAmp, Fs, numAux, opts)` | `pipeline/private` | Write a header-only info.rhd for the split layouts (test fixture). |

@@ -160,7 +160,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`reset(obj)`](#ephyspipelinereset) | Clear Results, LaunchedRuns and the cancel flag. |
 | [`R = run(obj, opts)`](#ephyspipelinerun) | Validate, plan, then execute the enabled steps in order. |
 | [`runArtifacts(obj, opts)`](#ephyspipelinerunartifacts) | Compute (and cache) the artifact intervals of each dataset. |
-| [`runExport(obj, opts)`](#ephyspipelinerunexport) | Chronux / FieldTrip files per dataset (exportChronux / exportFieldTrip). |
+| [`runExport(obj, opts)`](#ephyspipelinerunexport) | Analysis-toolbox files per dataset, one per format (export&lt;Format&gt;). |
 | [`runSignals(obj, opts)`](#ephyspipelinerunsignals) | Derived LFP / MUA / SPIKE / AUX .mat for each selected dataset (toMat). |
 | [`runSorting(obj, opts)`](#ephyspipelinerunsorting) | SpikeInterface + Kilosort4 for each selected dataset. |
 | [`runSpikeDetection(obj, opts)`](#ephyspipelinerunspikedetection) | Detected and/or sorted spikes .mat per dataset (spikesToMat). |
@@ -218,7 +218,7 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
     sorting    runSorting         SpikeInterface + Kilosort4 (runSpikeInterface)
     signals    runSignals         derived LFP/MUA/SPIKE/AUX .mat (toMat)
     spikes     runSpikeDetection  detected and/or sorted spikes .mat (spikesToMat)
-    export     runExport          Chronux / FieldTrip files
+    export     runExport          analysis-toolbox files (Export.Formats)
   Each step method can be called directly (it then runs even if the
   step is disabled in the config).
 
@@ -565,7 +565,7 @@ Compute (and cache) the artifact intervals of each dataset.
 runExport(obj, opts)
 ```
 
-Chronux / FieldTrip files per dataset (exportChronux / exportFieldTrip).
+Analysis-toolbox files per dataset, one per format (export&lt;Format&gt;).
 
 Source: [pipeline/@EphysPipeline/runExport.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/runExport.m)
 

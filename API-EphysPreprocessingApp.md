@@ -343,7 +343,7 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`buildSortingTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSortingTab.m) | Sorting step: SpikeInterface preprocessing + Kilosort4. |
 | [`buildSignalsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSignalsTab.m) | Signals step: derived LFP / MUA / SPIKE / AUX -> .mat (toMat). |
 | [`buildSpikesTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSpikesTab.m) | Spikes step: threshold detection and/or sorted units -> .mat. |
-| [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildExportTab.m) | Export step: files for Chronux and FieldTrip. |
+| [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildExportTab.m) | Export step: files for external analysis toolboxes. |
 | [`buildRunTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildRunTab.m) | Run the whole pipeline: step checklist, validate / plan, |
 | [`buildFlowTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildFlowTab.m) | Flow tab: a flow chart of the processing the working config does. |
 | [`buildVisualizeTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildVisualizeTab.m) | Controls + axes for fast, display-only time-domain plots. |

@@ -45,7 +45,7 @@ Errors: `EphysDataset:exportFieldTrip:Exists` (the file exists and `Overwrite` i
 
 ## Using the file in FieldTrip
 
-Build `trl` yourself from the behavior file's sample columns, keeping the two clocks straight: LFP trials in samples of `data_LFP`, spike trials in recording samples. A worked example is on [Chronux and FieldTrip](Chronux-and-FieldTrip#cutting-trials).
+Build `trl` yourself from the behavior file's sample columns, keeping the two clocks straight: LFP trials in samples of `data_LFP`, spike trials in recording samples. A worked example is on [Analysis toolbox exports](Analysis-Toolbox-Exports#cutting-trials).
 
 Tested by [`test_FieldTripExport.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_FieldTripExport.m) (structure shapes, and `validate` as a no-op without FieldTrip); the exported variables are checked in `test_EphysDataset`.
 

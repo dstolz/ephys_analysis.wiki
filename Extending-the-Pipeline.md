@@ -128,9 +128,9 @@ Also keep reader caches `Transient`: a dataset (with its reader) is serialized t
 
 1. **Packaging class.** Write `@<Target>Export/<Target>Export.m` as a static class that builds the structures that toolbox documents. It must not call the other targets' classes: the rule is that export targets share no code.
 2. **Dataset method.** Add `@EphysDataset/export<Target>.m` next to `exportChronux.m` / `exportFieldTrip.m`: the same options, the default file `<outputFolder>/<Name>_<target>.mat`, the `:Exists` error unless `Overwrite`, `in = resolveExportInputs(obj, opts, 'export<Target>')` for the neutral inputs (extract files, signal subset, events, units, detected spikes), an `export` provenance struct, then `EphysDataset.saveAtomically`. Return `file`, `bytes`, `seconds`, `signals`, `nUnits` and `sources` — the runner's message reads `signals` and `nUnits`.
-3. **Config.** Add the format to the allowed list in `validate.m` and handle it in `exportOptions`.
+3. **Config.** Add the format to `EphysPipelineConfig.ExportFormats` (validation checks `Export.Formats` against it) and handle it in `exportOptions`.
 4. **Runner.** `plan.m` already loops over `Export.Formats` and makes `export:<fmt>` rows; add an `outputPathFor` case and a branch in `runExport.m`'s `switch fmt` (its `otherwise` raises `EphysPipeline:BadFormat`).
-5. **Generated scripts.** `EphysPipelineScript`'s export block is an `if fmt == "chronux" … else exportFieldTrip`. **A third format would silently call the FieldTrip exporter**: change it to a `switch` when you add one.
+5. **Generated scripts.** Add a `case` to the `switch fmt` in `EphysPipelineScript`'s export block (its `otherwise` errors on an unknown format).
 6. **GUI.** Add a checkbox in `buildExportTab.m` and handle it in `gatherExportSection.m` / `applyExportSection.m`, plus a branch in `flowChartHTML.m`.
 7. **DatasetOutputs.** Teach `classifyMat` to recognize the new file by a distinctive variable signature, checked **before** the generic kinds, and add the kind to the lists in the step recipe above.
 8. **Tests.** A structure test like `test_FieldTripExport.m`, plus rows in `test_EphysPipeline`, `test_EphysPipelineScript` and `test_DatasetOutputs`.

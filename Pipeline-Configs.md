@@ -288,7 +288,7 @@ Defaults as a new config holds them. `Sorting.KS4` is listed on the [Sorting tab
 | Field | Default | Notes |
 | --- | --- | --- |
 | `Enabled` | `false` |  |
-| `Formats` | `string.empty(1,0)` | subset of ["chronux" "fieldtrip"] |
+| `Formats` | `string.empty(1,0)` | subset of `EphysPipelineConfig.ExportFormats` (today `"chronux"`, `"fieldtrip"`) |
 | `Signals` | `string.empty(1,0)` | [] = every signal in the extract |
 | `IncludeUnits` | `true` |  |
 | `IncludeDetected` | `false` |  |

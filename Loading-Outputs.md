@@ -150,5 +150,5 @@ Every file's variables are listed in [Output files](Output-Files) and [File form
 ## Related
 
 - [API: DatasetOutputs](API-DatasetOutputs) — every property, option and error.
-- [Chronux and FieldTrip](Chronux-and-FieldTrip) — analysis with the exported files.
+- [Analysis toolbox exports](Analysis-Toolbox-Exports) — analysis with the exported files.
 - [Behavior and trial pairing](Behavior-and-Trial-Pairing) — where the trial columns come from.

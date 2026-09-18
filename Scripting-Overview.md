@@ -156,7 +156,7 @@ Throwing from a progress function aborts the operation, which is how **Cancel** 
 | Read recordings, detect spikes, write your own step | [Working with datasets](Working-with-Datasets) |
 | Load what the pipeline wrote; unit tables; trial-aligned analysis | [Loading outputs](Loading-Outputs) |
 | Epsych2 sessions and trial pairing | [Behavior and trial pairing](Behavior-and-Trial-Pairing) |
-| Chronux and FieldTrip | [Chronux and FieldTrip](Chronux-and-FieldTrip) |
+| Analysis toolbox exports | [Analysis toolbox exports](Analysis-Toolbox-Exports) |
 | Data from another acquisition system | [Custom recording formats](Custom-Recording-Formats) |
 | Test data without a rig | [Synthetic test data](Synthetic-Test-Data) |
 | How the code is organized, and how to extend it | [Architecture](Architecture), [Extending the pipeline](Extending-the-Pipeline) |

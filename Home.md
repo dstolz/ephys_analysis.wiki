@@ -10,7 +10,7 @@ A config-driven preprocessing pipeline for extracellular electrophysiology, writ
 - sorts spikes with **Kilosort4** through **SpikeInterface** (optional; runs in a separate Python environment), with **phy** for curation;
 - derives LFP, MUA, spike-band and accelerometer (AUX) signals;
 - detects spikes by threshold and collects sorted units, each labelled with its subject and recording;
-- exports files shaped for the [Chronux](http://chronux.org) and [FieldTrip](https://www.fieldtriptoolbox.org/) toolboxes.
+- exports files shaped for external analysis toolboxes, one file per format: [Chronux](http://chronux.org) and [FieldTrip](https://www.fieldtriptoolbox.org/) so far, with more formats to come.
 
 One JSON config drives the GUI (`EphysPreprocessingApp`), the headless runner (`EphysPipeline`) and generated scripts (`EphysPipelineScript`). A run from the app, from a saved config or from a generated script does the same thing.
 
@@ -39,13 +39,13 @@ flowchart LR
     ART --> SORT["sorting<br/>SpikeInterface +<br/>Kilosort4"]
     SORT --> SIG["signals<br/>LFP / MUA /<br/>SPIKE / AUX"]
     SIG --> SPK["spikes<br/>threshold detection<br/>and/or sorted units"]
-    SPK --> EXP["export<br/>Chronux / FieldTrip"]
+    SPK --> EXP["export<br/>one file per<br/>toolbox format"]
     BEHAV -.-> B1[/"_behavior.mat"/]
     ART -.-> A1[/"_artifacts.json"/]
     SORT -.-> S1[/"kilosort4/si/sorter_output<br/>(phy files)"/]
     SIG -.-> G1[/"_extract_LFP.mat …"/]
     SPK -.-> K1[/"_spikes.mat"/]
-    EXP -.-> E1[/"_chronux.mat<br/>_fieldtrip.mat"/]
+    EXP -.-> E1[/"_chronux.mat<br/>_fieldtrip.mat …"/]
 ```
 
 Every step except `probe` can be switched off. `sorting` needs Python; everything else runs in MATLAB alone.
@@ -72,7 +72,7 @@ Every step except `probe` can be switched off. `sorting` needs Python; everythin
 | Parallel chunk processing (optional) | Parallel Computing Toolbox |
 | Spike sorting and the probe designer | A conda environment with SpikeInterface, Kilosort4, probeinterface, neo and PyTorch (GPU recommended) |
 | Manual curation (optional) | A separate `phy` conda environment |
-| Analysis of the exports (optional) | [Chronux](http://chronux.org) (bundled in `toolboxes/chronux`) or [FieldTrip](https://www.fieldtriptoolbox.org/) |
+| Analysis of the exports (optional) | the toolbox for each format you export: [Chronux](http://chronux.org) (bundled in `toolboxes/chronux`), [FieldTrip](https://www.fieldtriptoolbox.org/) |
 
 See [Installation](Installation) for the step-by-step setup.
 

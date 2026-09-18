@@ -17,7 +17,7 @@ flowchart TD
     FILES[("recording files")]
     OUTS[("outputs: .mat, .json, kilosort4/")]
     PY["Python drivers<br/>run_si_ks4.py · run_ks4.py · probe_tool.py"]
-    EXP["ChronuxDataset · FieldTripExport"]
+    EXP["export formats<br/>ChronuxDataset · FieldTripExport · …"]
     OUT2["DatasetOutputs · DatasetTracker<br/>find and load what exists"]
     APP --> CFG
     USR --> CFG
@@ -44,7 +44,7 @@ flowchart TD
 These are deliberate constraints. Keep them when you change the code.
 
 1. **The core is acquisition-agnostic.** Nothing above the reader layer may depend on Intan. New systems arrive through `EphysReader` subclasses or the universal binary format, and everything above works on the universal data struct.
-2. **Chronux and FieldTrip stay separate.** The two exporters take the same neutral inputs but share no code, and neither output is derived from the other. Add a third target as its own packaging class.
+2. **Export formats stay separate.** Every exporter (Chronux and FieldTrip today) takes the same neutral inputs but shares no code with the others, and no format's output is derived from another's. Add a new format as its own packaging class ([Adding an export target](Extending-the-Pipeline#adding-an-export-target)).
 3. **Source data is read-only.** Recording files are never modified. The only file written into a recording folder is its `<Name>_manifest.json`. Artifacts are silenced in the *copy* that Kilosort4 sorts, never in the source.
 4. **One config drives everything.** The GUI, `EphysPipeline` and generated scripts share `EphysPipelineConfig`, so a run is reproducible from a saved file. Per-recording state that is not a setting (probe, exclusions, manual artifacts, associations, approved cuts) lives in each dataset's manifest instead.
 5. **The app holds no business logic.** Every GUI action calls the same methods a script would.

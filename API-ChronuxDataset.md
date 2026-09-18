@@ -2,7 +2,7 @@
 
 It **selects and repackages; it never changes sample values.** No resampling, rescaling, interpolation or padding happens inside it. Trials that cannot be filled from the recording, or that contain non-finite samples, are dropped and listed in the returned `info` instead of being patched.
 
-Worked examples are on [Chronux and FieldTrip](Chronux-and-FieldTrip).
+Worked examples are on [Analysis toolbox exports](Analysis-Toolbox-Exports).
 
 **Source:** [`pipeline/@ChronuxDataset/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40ChronuxDataset)
 

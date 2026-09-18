@@ -574,7 +574,7 @@ Behavior data is never stored here; it has its own file.
 
 ### exportChronux and exportFieldTrip
 
-Both exporters resolve their inputs through the same private helper, `resolveExportInputs`, so they take the same options and agree on what they export ([Chronux and FieldTrip](Chronux-and-FieldTrip)).
+Both exporters resolve their inputs through the same private helper, `resolveExportInputs`, so they take the same options and agree on what they export ([Analysis toolbox exports](Analysis-Toolbox-Exports)).
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -603,7 +603,7 @@ Shared error identifiers, with `<who>` either `exportChronux` or `exportFieldTri
 | `EphysDataset:<who>:NoSpikes` | the named spikes file does not exist |
 | `EphysDataset:<who>:Exists` | the target exists and `Overwrite` is off |
 
-The two toolboxes are independent: neither export is built from the other, and nothing analysis-related is run.
+The formats are independent: no export is built from another, and nothing analysis-related is run. A new format adds its own `export<Format>` method on the same pattern.
 
 ## Behavior and trials
 
@@ -657,7 +657,7 @@ Nothing else is restored. Header metadata is always re-parsed rather than truste
 | Member | Returns |
 | --- | --- |
 | `ds.outputFolder()` | `OutputDir`, or `Folder` when it is `""` |
-| `ds.outputs(Name=Value)` | a [`DatasetOutputs`](API-DatasetOutputs) over this dataset's extract, spikes, behavior, Chronux and FieldTrip files, sorted units and manifest, each loaded when its property is read. Takes the `DatasetOutputs` options `SearchDirs`, `Recursive`, `CacheData`, `AutoRefresh` |
+| `ds.outputs(Name=Value)` | a [`DatasetOutputs`](API-DatasetOutputs) over this dataset's extract, spikes, behavior and toolbox export files, sorted units and manifest, each loaded when its property is read. Takes the `DatasetOutputs` options `SearchDirs`, `Recursive`, `CacheData`, `AutoRefresh` |
 | `ds.tracker()` | a [`DatasetTracker`](API-DatasetTracker) inventory of `outputFolder()` (an empty tracker when the folder does not exist yet) |
 | `ds.requireReader(what)` | no-op, or `EphysDataset:NoReader` naming the caller |
 | `EphysDataset.detectFormat(folder)` | the `RecordingFormat` of the reader that claims the folder, `"unknown"` when none does |
@@ -729,7 +729,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 - [Readers](API-Readers) — `EphysReader`, `IntanReader`, `BinaryReader` and the registry.
 - [File formats](File-Formats) — every schema this class writes.
 - [Architecture](Architecture) — where the class sits and which conventions it enforces.
-- [Behavior and trial pairing](Behavior-and-Trial-Pairing), [Chronux and FieldTrip](Chronux-and-FieldTrip), [Python drivers](Python-Drivers).
+- [Behavior and trial pairing](Behavior-and-Trial-Pairing), [Analysis toolbox exports](Analysis-Toolbox-Exports), [Python drivers](Python-Drivers).
 
 ## Reference
 
@@ -2403,8 +2403,8 @@ A DatasetOutputs over this dataset's processed files.
 <details><summary>Help text</summary>
 
 ```text
-  OUT = ds.outputs(Name=Value) finds the extract, spikes, behavior,
-  Chronux and FieldTrip files, the sorted units and the manifest
+  OUT = ds.outputs(Name=Value) finds the extract, spikes, behavior
+  and toolbox export files, the sorted units and the manifest
   under outputFolder() and Folder, and loads each one when its
   property is read (FT = OUT.FieldTrip). Options are those of
   DatasetOutputs (SearchDirs, Recursive, CacheData, AutoRefresh).
@@ -2575,7 +2575,7 @@ Source: [pipeline/@EphysDataset/readPhyUnits.m](https://github.com/dstolz/ephys_
   of phy-format sorter output (spike_times.npy, spike_clusters.npy, the
   cluster_*.tsv label tables, templates.npy, ...). It needs no EphysDataset;
   ds.readSortedUnits wraps it with the dataset's own defaults. The Review
-  tab, ChronuxDataset.spikes, spikesToMat and the Chronux / FieldTrip
+  tab, ChronuxDataset.spikes, spikesToMat and the toolbox
   exporters all read through here, so they agree on labels, times and
   channels.
 
@@ -2999,7 +2999,7 @@ save() the fields of S to a temp file, verify, rename.
   complete-looking file behind. (save() reports a variable it could
   not store, e.g. over 2 GB with -v7, as a warning and omits it;
   that is treated as a failure here.) Shared by toMat, spikesToMat
-  and the Chronux / FieldTrip exporters.
+  and the toolbox exporters (export<Format>).
 ```
 
 </details>

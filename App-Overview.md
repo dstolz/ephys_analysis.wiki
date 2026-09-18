@@ -43,7 +43,7 @@ The tabs are in workflow order:
 | [Sorting](Sorting-Tab) | configure SpikeInterface + Kilosort4, associate sorted output, open phy |
 | [Signals](Signals-Tab) | derive LFP / MUA / SPIKE / AUX signals |
 | [Spikes](Spikes-Tab) | detect spikes by threshold and/or collect sorted units |
-| [Export](Export-Tab) | write Chronux and FieldTrip files |
+| [Export](Export-Tab) | write files for analysis toolboxes (Chronux, FieldTrip) |
 | [Run](Run-and-Flow-Tabs) | validate, plan, run, watch progress and results |
 | [Flow](Run-and-Flow-Tabs#flow-tab) | see a flow chart of what the config does |
 | [Visualize](Visualize-Tab) | plot the raw data, mark artifact periods by hand |

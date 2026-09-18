@@ -24,6 +24,7 @@ cfg = cfg.save(file);                 % keep the result: it carries the new File
 | `Sections` | `Project`, `Parallel`, `Probe`, `Behavior`, `Artifacts`, `Sorting`, `Signals`, `Spikes`, `Export` |
 | `StepNames` | `probe`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export` — the execution order |
 | `StepSections` | the section that holds each step's settings, index-aligned with `StepNames` |
+| `ExportFormats` | the export formats the Export step can write, one per analysis toolbox (today `"chronux"`, `"fieldtrip"`); `validate` checks `Export.Formats` against it |
 | `KS4ProbeParams` | the Kilosort4 parameters that depend on the probe layout |
 | `KS4ParamsSuffix`, `KS4ParamsSchema` | `".ks4.json"`, `"ephys-ks4-params/1"` |
 
@@ -135,6 +136,7 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | `Sections` | = `["Project" "Parallel" "Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export"]` | Constant |  |
 | `StepNames` | = `["probe" "behavior" "artifacts" "sorting" "signals" "spikes" "export"]` | Constant | Execution order of the steps (Project is not a step; Probe is a preflight). |
 | `StepSections` | = `["Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export"]` | Constant | Section that holds each step's settings. |
+| `ExportFormats` | = `["chronux" "fieldtrip"]` | Constant | Export formats the Export step can write, one per analysis toolbox. Each has an EphysDataset.export&lt;Format&gt; method. |
 | `KS4ProbeParams` | = `["nblocks" "dmin" "dminx" "nearest_chans" "nearest_templates" "min_template_size" "x_centers"]` | Constant | Kilosort4 parameters that depend on the probe layout: what |
 | `KS4ParamsSuffix` | = `".ks4.json"` | Constant | A probe map &lt;name&gt;.json keeps its Kilosort4 parameters in &lt;name&gt;.ks4.json. |
 | `KS4ParamsSchema` | = `"ephys-ks4-params/1"` | Constant |  |
@@ -166,7 +168,7 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | [`key = datasetKey(root, folder)`](#ephyspipelineconfigdatasetkey) | Root-relative key used in Project.Datasets (see EphysProject.relativeKey). |
 | [`s = defaults(section)`](#ephyspipelineconfigdefaults) | Default settings of one config section (schema v1). |
 | [`d = detectOptions(sp, par)`](#ephyspipelineconfigdetectoptions) | The Spikes section as spikesToMat DetectOptions. |
-| [`o = exportOptions(e, fmt)`](#ephyspipelineconfigexportoptions) | Name-value struct for exportChronux / exportFieldTrip. |
+| [`o = exportOptions(e, fmt)`](#ephyspipelineconfigexportoptions) | Name-value struct for the export&lt;Format&gt; method of FMT. |
 | [`obj = fromStruct(s)`](#ephyspipelineconfigfromstruct) | Build a config from a struct (e.g. decoded JSON). |
 | [`spec = kilosortParamSpec()`](#ephyspipelineconfigkilosortparamspec) | Definition of the Kilosort4 settings the pipeline exposes. |
 | [`[sorting, report] = ks4ForProbe(sorting, probeFile)`](#ephyspipelineconfigks4forprobe) | Load a probe's Kilosort4 parameter file into a Sorting section. |
@@ -226,7 +228,8 @@ Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com
                also used by the trial pairing)
     Spikes     Enabled, Source, detection settings, sorted-unit settings,
                output settings
-    Export     Enabled, Formats ("chronux" / "fieldtrip"), what to include
+    Export     Enabled, Formats (analysis-toolbox formats, a subset of
+               ExportFormats), what to include
 
   Usage
     cfg = EphysPipelineConfig();                 % defaults
@@ -331,7 +334,7 @@ names = enabledSteps(obj)
 o = exportOptions(e, fmt)
 ```
 
-Name-value struct for exportChronux / exportFieldTrip.
+Name-value struct for the export&lt;Format&gt; method of FMT.
 
 ##### EphysPipelineConfig.fromStruct
 

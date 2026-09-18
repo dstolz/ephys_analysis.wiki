@@ -16,7 +16,7 @@ The **Steps (same switches as on each tab)** panel lists the pipeline steps in t
 | `sorting` | **Sorting: SpikeInterface + Kilosort4** | sorts ([Sorting tab](Sorting-Tab)) |
 | `signals` | **Signals: LFP / MUA / SPIKE / AUX .mat** | derives continuous signals ([Signals tab](Signals-Tab)) |
 | `spikes` | **Spikes: detected / sorted .mat** | detects spikes and collects units ([Spikes tab](Spikes-Tab)) |
-| `export` | **Export: Chronux / FieldTrip** | writes toolbox files ([Export tab](Export-Tab)) |
+| `export` | **Export: analysis-toolbox files** | writes toolbox files ([Export tab](Export-Tab)) |
 
 | Control | Meaning | Config field |
 | --- | --- | --- |
