@@ -35,13 +35,41 @@ end
 
 `match` carries `file`, `method`, `candidates`, `ambiguous` and `reason`. In a pipeline run, the `behavior` step does this for every selected dataset ([Project tab](Project-Tab#behavior-epsych2-sessions)).
 
+A session that sits in the recording folder itself needs no matching. `ds.associateFolderBehavior()` sets `BehaviorFile` when none is associated (or its file is gone) and the folder holds exactly one Epsych2 session file at its top level; with none or several it changes nothing. `EphysProject.refresh` calls it for every dataset, so sessions copied by the [Copy tab](Copy-Tab) (which puts the ePsych file in the session folder) are associated by a scan alone.
+
+**Stitched sessions.** When Epsych2 was restarted during one recording, `stitchEpsychSessions` joins the session files into one, in chronological order:
+
+```matlab
+files = ["...\SUBJ-ID-1255_260916T101500.mat" "...\SUBJ-ID-1255_260916T104230.mat"];
+[Data, Info] = stitchEpsychSessions(files, OutFile=fullfile(recFolder, "SUBJ-ID-1255_260916T101500_stitched.mat"));
+```
+
+`Data` gains `StitchPart` and `StitchPartTrial`, `TrialIndex` is renumbered `1..N`, and `Info.Stitch.Parts` lists the source sessions. The result is an ordinary session file: the Copy tab writes it as `<first file name>_stitched.mat` in the session folder, and association, pairing and the behavior file treat it like any other. Overlapping sessions, different subjects and already-stitched files are refused.
+
 ## Digital lines and polarity
 
 ```matlab
-E = ds.digitalEvents();      % E.events (one field per line), E.Fs, E.nSamples, E.digInNames
+E = ds.digitalEvents();      % E.events (one field per line), E.Fs, E.nSamples, E.digInNames, E.digInNativeNames
 ```
 
-Events are the **high runs** of each line, as `[k x 2]` onset/offset seconds with `t = row / Fs`. Reading them can mean reading the recording, so they are cached in `<output folder>/<Name>_events.mat`; `Refresh=true` re-reads, `Cache=false` skips the cache.
+Events are the **high runs** of each line, as `[k x 2]` onset/offset seconds with `t = row / Fs`. Reading them can mean reading the recording, so they are cached in `<output folder>/<Name>_events.mat`; `Refresh=true` re-reads, `Cache=false` skips the cache. The cache holds the lines under their native names and is keyed by the reader, the files and the sample count.
+
+**Line names.** The lines are named after loading: a `LineNames` entry (`"native=name"`) when there is one, else the custom name (`LabelField = "custom"`) or the native one (`"native"`). Both come from `ds.TrialConfig` (the config's `Signals.LabelField` / `Signals.LineNames`) or can be passed:
+
+```matlab
+E = ds.digitalEvents(LineNames=["TTL3=Stim" "TTL4=InTrial"]);   % Open Ephys lines are TTL1..TTLn
+E = ds.digitalEvents(Relabel=false);                            % keyed by the native names
+```
+
+Renaming a line never re-reads the recording. `TrialLine` and `InvertedLines` refer to the final names.
+
+**Prefetching.** Reading the lines of many recordings is slow the first time. Calling `digitalEvents` once per dataset fills the caches, so later pairing, the behavior step and the Trials tab take them from disk; this is what the Trials tab's **Prefetch ticked** button does:
+
+```matlab
+for d = P.Datasets
+    if d.BehaviorFile ~= ""; d.digitalEvents(); end
+end
+```
 
 Lines whose TTL logic is inverted (on while low) are named in `Signals.InvertedLines` / `ds.TrialConfig.InvertedLines`:
 
@@ -82,7 +110,7 @@ P = ds.pairTrials(Cuts=struct('trials', [3 0], 'intervals', [1 0]));   % try the
 P.status, P.recorded, P.stale
 ```
 
-Settings come from `ds.TrialConfig`: the trial line, inverted lines, the label field and the rates of the enabled derived signals. `EphysPipeline` fills it from the config (`EphysPipelineConfig.trialConfig(cfg)`).
+Settings come from `ds.TrialConfig`: the trial line, inverted lines, the label field, the line names and the rates of the enabled derived signals. `EphysPipeline` fills it from the config (`EphysPipelineConfig.trialConfig(cfg)`).
 
 A pairing is **reviewed, not trusted**. Record your decision:
 
@@ -93,6 +121,15 @@ ds.setTrialPairing([]);                % clear the record
 ```
 
 Later calls reuse the recorded cuts while the fingerprint still matches (the session, trial count, trial line, its polarity and the line's intervals). When something changed, the cuts are dropped and the result comes back with `stale = true`.
+
+**Automatic approval.** The easy case need not wait for a review:
+
+```matlab
+[P, tf] = ds.autoApproveTrialPairing(P);   % tf: whether it approved
+P.status, P.autoApproved
+```
+
+It approves and records `P`, marked automatic (`auto_approved` in the manifest, `autoApproved` in the result), only when it is not approved yet, cuts nothing, and the session has as many trials as the trial line has intervals. A count mismatch, and any pairing that needed cuts, is left for review. With `Behavior.AutoApprove` in the config, the behavior step and the Trials tab call it for you; the result row then reads `auto-approved`.
 
 ## Writing the behavior file
 
@@ -118,17 +155,17 @@ for d = P.Datasets
         d.BehaviorFile = m.file;  d.writeManifest();
     end
     pr = d.pairTrials(Warn=false);
-    if pr.countMismatch
+    pr = d.autoApproveTrialPairing(pr);     % approves matching counts without cuts
+    if pr.status ~= "approved"
         fprintf("%s: %d trials vs %d intervals - review on the Trials tab\n", ...
             d.Name, pr.nTrials, pr.nIntervals);
         continue
     end
-    d.setTrialPairing(pr, "approved");
     d.behaviorToMat(Pairing=pr, Overwrite=true);
 end
 ```
 
-In a pipeline run the `behavior` step does all of this, reusing recorded pairings and reporting mismatches as `count mismatch` result rows ([Running pipelines from scripts](Running-Pipelines-from-Scripts)).
+In a pipeline run the `behavior` step does all of this, reusing recorded pairings, approving matching ones when `Behavior.AutoApprove` is on, and reporting mismatches as `count mismatch` result rows ([Running pipelines from scripts](Running-Pipelines-from-Scripts)).
 
 > The **standalone** generated script loads and saves the session but does not pair trials. Use a pipeline run, or `pairTrials` as above, when you need the pairing columns.
 
@@ -136,4 +173,5 @@ In a pipeline run the `behavior` step does all of this, reusing recorded pairing
 
 - [Trials tab](Trials-Tab) — reviewing and approving pairings.
 - [Loading outputs](Loading-Outputs#trial-aligned-analysis) — using the trial columns.
+- [Analysis toolbox exports](Analysis-Toolbox-Exports#event-organized-epoch-data) — the data cut into one epoch per paired trial.
 - [API: Functions](API-Functions) — every Epsych2 helper's options.

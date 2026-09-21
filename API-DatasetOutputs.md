@@ -1,4 +1,4 @@
-`DatasetOutputs` is a `handle` class that tracks one dataset's processed files — derived signals, spikes, analysis-toolbox exports (Chronux, FieldTrip), sorted units, the Epsych2 behavior session, the manifest and the artifact cache — wherever the pipeline wrote them, and loads each one only when its property is read. It reads nothing from the recording itself, so a folder of processed files copied to another machine is enough.
+`DatasetOutputs` is a `handle` class that tracks one dataset's processed files — derived signals, spikes, analysis-toolbox exports (Chronux, FieldTrip), the event-organized epoch export, sorted units, the Epsych2 behavior session, the manifest and the artifact cache — wherever the pipeline wrote them, and loads each one only when its property is read. It reads nothing from the recording itself, so a folder of processed files copied to another machine is enough.
 
 Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@DatasetOutputs/DatasetOutputs.m). For the shape of each file see [Output files](Output-Files) and [File formats](File-Formats); for the scripting walkthrough see [Loading outputs](Loading-Outputs).
 
@@ -42,6 +42,7 @@ In each root it lists every `*.mat` whose name is `Name` alone or `Name` followe
 
 | Kind | Recognised by | Provenance variable | Written by |
 | --- | --- | --- | --- |
+| `epochs` | `export` + `epochs` | `export` | `exportEpochs` |
 | `chronux` | `export` + (`sp` \| `spDetected`) | `export` | `exportChronux` |
 | `fieldtrip` | `export` + (`event` \| `spike` \| `spikeDetected` \| any `data_*`) | `export` | `exportFieldTrip` |
 | `spikes` | `detected` + `units` + `conversion` | `conversion` | `spikesToMat` |
@@ -50,7 +51,7 @@ In each root it lists every `*.mat` whose name is `Name` alone or `Name` followe
 | `manifest` | the file `<Name>_manifest.json` | — | `writeManifest` |
 | `artifacts` | the file `<Name>_artifacts.json` | — | the pipeline's artifact cache |
 
-The tests run in that order, so a Chronux export is never mistaken for a FieldTrip one. A file whose provenance struct has a non-empty `dataset` field naming a different dataset is dropped, which is what separates `SUBJ-ID-1255_260908_103949` from `SUBJ-ID-1255_260908_103949_b` in a shared folder.
+The tests run in that order, so an epoch export is never mistaken for a Chronux or FieldTrip one, nor a Chronux export for a FieldTrip one. A file whose provenance struct has a non-empty `dataset` field naming a different dataset is dropped, which is what separates `SUBJ-ID-1255_260908_103949` from `SUBJ-ID-1255_260908_103949_b` in a shared folder.
 
 Everything kept is listed in `Candidates` (`Kind`, `File`, `Signal`, `Modified`, `Bytes`), de-duplicated by path and sorted newest first. When a kind has several files, the newest wins. `Signal` is `LFP`, `MUA`, `SPIKE` or `AUX` for a per-type extract file, and `""` for a combined one.
 
@@ -69,6 +70,7 @@ The scan is a snapshot: call `refresh()` after writing new outputs. Reading any 
 | `SpikesFile` | `spikes` | one file |
 | `ChronuxFile` | `chronux` | one file |
 | `FieldTripFile` | `fieldtrip` | one file |
+| `EpochsFile` | `epochs` | one file |
 | `SortingDir` | `sorting` | a phy results folder |
 | `BehaviorFile` | `behavior` | one file |
 | `ManifestFile` | `manifest` | one file |
@@ -90,7 +92,7 @@ out.pathSource("fieldtrip")   % "manual" | "discovered" | "dataset" | "manifest"
 | --- | --- |
 | `Extract` | every `ExtractFiles` file merged into one `toMat`-shaped struct; where two files hold the same signal, the newer wins |
 | `LFP`, `MUA`, `SPIKE`, `AUX` | the `toMat`-shaped struct of the newest file holding that signal, with `Y` and `info` reduced to it |
-| `Spikes`, `Chronux`, `FieldTrip` | the file's variables as a struct |
+| `Spikes`, `Chronux`, `FieldTrip`, `Epochs` | the file's variables as a struct (`Epochs`: `epochs` and `export`, see [`exportEpochs`](API-EphysDataset#eventepochs-and-exportepochs)) |
 | `Units` | the sorted units (below) |
 | `Behavior` | the behavior struct (below) |
 | `Manifest`, `Artifacts` | the decoded JSON |
@@ -106,7 +108,7 @@ Each read loads from disk again unless `CacheData` is on. A kind with no file ra
 | `inventory()` | one row per kind |
 | `refresh()`, `clearCache()` | re-scan; free cached data |
 
-`kind` is one of `Kinds` (`extract`, `spikes`, `chronux`, `fieldtrip`, `sorting`, `behavior`, `manifest`, `artifacts`) or one of `SignalTypes` (`LFP`, `MUA`, `SPIKE`, `AUX`); anything else errors `DatasetOutputs:Kind`. `inventory()` returns `Kind`, `Property`, `Path` (several joined with `"; "`), `Source`, `Exists`, `Bytes`, `Modified` and `NumCandidates`; `Bytes` and `Modified` stay `NaN` / `NaT` for `sorting`, which is a folder.
+`kind` is one of `Kinds` (`extract`, `spikes`, `chronux`, `fieldtrip`, `epochs`, `sorting`, `behavior`, `manifest`, `artifacts`) or one of `SignalTypes` (`LFP`, `MUA`, `SPIKE`, `AUX`); anything else errors `DatasetOutputs:Kind`. `inventory()` returns `Kind`, `Property`, `Path` (several joined with `"; "`), `Source`, `Exists`, `Bytes`, `Modified` and `NumCandidates`; `Bytes` and `Modified` stay `NaN` / `NaT` for `sorting`, which is a folder.
 
 Displaying the object shows the paths only. It never loads data.
 
@@ -169,12 +171,13 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 | `Recursive` | `(1,1) logical` = `true` |  | search sub-folders of every root |
 | `CacheData` | `(1,1) logical` = `false` |  | keep loaded data in memory |
 | `Dataset` | = `[]` | SetAccess=protected | the EphysDataset, when built from one |
-| `Candidates` | `table` = `table [0 5]` | SetAccess=protected | every file found |
-| `LastRefreshed` | `datetime` = `datetime [1 1]` | SetAccess=protected |  |
-| `ExtractFiles` |  | Dependent | Paths in effect. Assign to pin; assign "" to use discovery again. |
+| `Candidates` | `table` = `DatasetOutputs.emptyCandidates()` | SetAccess=protected | every file found |
+| `LastRefreshed` | `datetime` = `NaT` | SetAccess=protected |  |
+| `ExtractFiles` |  | Dependent | derived-signal .mat file(s), newest first |
 | `SpikesFile` |  | Dependent | spikesToMat output |
 | `ChronuxFile` |  | Dependent | exportChronux output |
 | `FieldTripFile` |  | Dependent | exportFieldTrip output |
+| `EpochsFile` |  | Dependent | exportEpochs output (event-organized data) |
 | `SortingDir` |  | Dependent | Kilosort4 / phy results folder |
 | `BehaviorFile` |  | Dependent | &lt;Name&gt;_behavior.mat, else the Epsych2 session .mat |
 | `ManifestFile` |  | Dependent | &lt;Name&gt;_manifest.json |
@@ -188,15 +191,16 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 | `Units` |  | Dependent, SetAccess=private |  |
 | `Chronux` |  | Dependent, SetAccess=private |  |
 | `FieldTrip` |  | Dependent, SetAccess=private |  |
+| `Epochs` |  | Dependent, SetAccess=private |  |
 | `Behavior` |  | Dependent, SetAccess=private |  |
 | `Manifest` |  | Dependent, SetAccess=private |  |
 | `Artifacts` |  | Dependent, SetAccess=private |  |
 | `Roots` |  | Dependent, SetAccess=private | folders searched by refresh() |
-| `Kinds` | = `["extract" "spikes" "chronux" "fieldtrip" "sorting" "behavior" "manifest" "artifacts"]` | Constant |  |
+| `Kinds` | = `["extract" "spikes" "chronux" "fieldtrip" "epochs" "sorting" "behavior" "manifest" "artifacts"]` | Constant |  |
 | `SignalTypes` | = `["LFP" "MUA" "SPIKE" "AUX"]` | Constant |  |
-| `PathProps` | = `["ExtractFiles" "SpikesFile" "ChronuxFile" "FieldTripFile" "SortingDir" "BehaviorFile" "ManifestFile" "ArtifactsFile"]` | Constant, GetAccess=private |  |
-| `Pinned` | = `struct [1 1]` | GetAccess=private, SetAccess=private |  |
-| `Cache` | = `[]` | GetAccess=private, SetAccess=private |  |
+| `PathProps` | = `["ExtractFiles" "SpikesFile" "ChronuxFile" "FieldTripFile" "EpochsFile" "SortingDir" "BehaviorFile" "ManifestFile" "Arti …` | Constant, Access=private |  |
+| `Pinned` | = `struct('extract', string.empty(1,0), 'spikes', string.empty(1,0), 'chronux', string.empty(1,0), 'fieldtrip', string.empt …` | Access=private |  |
+| `Cache` | = `[]` | Access=private |  |
 
 #### Constructor
 
@@ -232,7 +236,7 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 | `s = getFooter(obj)` | protected |  |
 | `groups = getPropertyGroups(obj)` | protected | Show paths only; data properties load files. |
 | `m = manifestStruct(obj)` | private | The decoded manifest, or struct() (never errors). |
-| `missing(obj, kind)` | private | - Create missing values |
+| `missing(obj, kind)` | private |  |
 | `f = newest(obj, kind)` | private |  |
 | `pin(obj, kind, f)` | private |  |
 | `[f, src] = resolve(obj, kind)` | private | Path(s) in effect for KIND and where they came from. |
@@ -265,9 +269,9 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
 
 ```text
   A DatasetOutputs keeps track of every file the pipeline writes for one
-  dataset -- derived signals, spikes, analysis-toolbox exports,
-  sorted units, the Epsych2 behavior session, the manifest and the
-  artifact cache -- wherever they live, and loads each one only when its
+  dataset -- derived signals, spikes, analysis-toolbox and epoch
+  exports, sorted units, the Epsych2 behavior session, the manifest and
+  the artifact cache -- wherever they live, and loads each one only when its
   property is read:
 
     out = ds.outputs();                  % from an EphysDataset
@@ -289,6 +293,7 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
     spikes     detected + units + conversion (spikesToMat)
     chronux    export + sp                   (exportChronux)
     fieldtrip  export + event / spike / data_* (exportFieldTrip)
+    epochs     export + epochs               (exportEpochs)
     behavior   behavior + conversion         (behaviorToMat)
   A file whose provenance struct (conversion / export) names another
   dataset is skipped. <Name>_manifest.json and <Name>_artifacts.json are
@@ -307,7 +312,8 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
   Manual paths
   ------------
   The path properties (ExtractFiles, SpikesFile, ChronuxFile,
-  FieldTripFile, SortingDir, BehaviorFile, ManifestFile, ArtifactsFile)
+  FieldTripFile, EpochsFile, SortingDir, BehaviorFile, ManifestFile,
+  ArtifactsFile)
   always return the path in effect. Assigning one pins it; assigning ""
   returns it to discovery. pathSource(kind) says which applies.
 
@@ -320,7 +326,8 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
                  (Y, info, events, behavior, conversion); newer files win
     LFP, MUA, SPIKE, AUX   the toMat-shaped struct of the file holding
                  that signal, with Y / info trimmed to it
-    Spikes, Chronux, FieldTrip   the file's variables as a struct
+    Spikes, Chronux, FieldTrip, Epochs   the file's variables as a struct
+                 (Epochs: epochs + export, see EphysDataset.exportEpochs)
     Units        readSortedUnits (with a dataset) / readPhyUnits defaults
     Behavior     trials, info, meta, file, subject, startTime, nTrials
                  (the EphysDataset.behaviorStruct shape), from
@@ -333,7 +340,16 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
 
   See also EphysDataset.outputs, EphysPipeline.outputsFor, DatasetTracker,
   EphysDataset.toMat, EphysDataset.spikesToMat, EphysDataset.behaviorToMat,
-  EphysDataset.exportChronux, EphysDataset.exportFieldTrip.
+  EphysDataset.exportChronux, EphysDataset.exportFieldTrip,
+  EphysDataset.exportEpochs.
+
+Constructor:
+  Track the processed files of a dataset or a folder.
+    out = DatasetOutputs(ds)        an EphysDataset
+    out = DatasetOutputs(folder)    a folder holding the outputs
+    out = DatasetOutputs()          empty; set Name/Folder, then refresh
+    Options: Name (default ds.Name or the folder leaf), SearchDirs,
+    Recursive, CacheData, AutoRefresh (default true).
 ```
 
 </details>
@@ -365,9 +381,9 @@ True when the file (or folder) for KIND exists.
 <details><summary>Help text</summary>
 
 ```text
-  KIND: "extract" | "spikes" | "chronux" | "fieldtrip" | "sorting"
-  | "behavior" | "manifest" | "artifacts" | "LFP" | "MUA" |
-  "SPIKE" | "AUX".
+  KIND: "extract" | "spikes" | "chronux" | "fieldtrip" |
+  "epochs" | "sorting" | "behavior" | "manifest" | "artifacts" |
+  "LFP" | "MUA" | "SPIKE" | "AUX".
 ```
 
 </details>
@@ -391,6 +407,9 @@ Load a kind's data, optionally only some variables.
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `kind` | `(1,1) string` | *(required)* |  |
+
+| Repeating argument | Type | Default | Notes |
+| --- | --- | --- | --- |
 | `vars` | `(1,1) string` | *(required)* |  |
 
 <details><summary>Help text</summary>

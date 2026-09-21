@@ -5,7 +5,7 @@ S = makeSyntheticProject("D:\scratch\synthetic_ephys");            % about 250 M
 S = makeSyntheticProject("D:\scratch\synth_small", Preset="small"); % about 40 MB
 ```
 
-In the app: **File → Create synthetic test project...**, which writes the project, opens its config and scans it ([Quick start](Quick-Start)).
+In the app: **File → Create synthetic test project...**, which asks for the recording format (Intan RHX, or an Open Ephys session in the Binary, Open Ephys or NWB format), writes the project, opens its config and scans it ([Quick start](Quick-Start)). From a script, `makeSyntheticProject(root, Format="openephys-binary")` does the same for Open Ephys.
 
 ## What a project contains
 
@@ -21,6 +21,8 @@ In the app: **File → Create synthetic test project...**, which writes the proj
       ├─ SYNTH-01_..._manifest.json        probe and session already associated
       └─ kilosort4/si/sorter_output/       ground-truth units as Kilosort4 / phy output
 ```
+
+With an Open Ephys `Format`, each recording is an Open Ephys GUI session instead: the folder is named as the GUI names it (`SYNTH-01_<yyyy-MM-dd>_<HH-mm-ss>`) and holds `Record Node 101/` in the chosen record engine, with channels `CH1`… and lines `TTL1`…`TTL6`. The config then sets `Project.NamePattern` to `OpenEphysReader.DefaultNamePattern` and names the lines with `Signals.LineNames` (`TTL1=Trough`, `TTL2=Platform`, `TTL3=Stim`, `TTL4=InTrial`, …).
 
 Each recording holds:
 
@@ -55,7 +57,8 @@ The recordings differ in how they cover their session, so the [Trials tab](Trial
 | `Preset` | `"standard"` | `"standard"` or `"small"` |
 | `Subject` | `"SYNTH-01"` | subject name used in folder and file names |
 | `Scenarios` | all four | any subset, in any order |
-| `Format` | `"traditional"` | `"traditional"`, `"one-file-per-signal"` or `"binary"` |
+| `Format` | `"traditional"` | `"traditional"`, `"one-file-per-signal"`, `"binary"`, `"openephys-binary"`, `"openephys-legacy"` or `"openephys-nwb"` |
+| `Parts` | `1` | Open Ephys formats only: recordings per session (recording stopped and restarted, 2 s apart, each boundary between trials) |
 | `Fs`, `NumChannels`, `NumTrials`, `FileSeconds` | from the preset | override it |
 | `Seed` | `1` | dataset *k* uses `Seed + k − 1` |
 | `SortedOutput` | `true` | write the ground-truth units as Kilosort4 / phy output |
@@ -80,7 +83,7 @@ T.trials                    % the trial onsets and offsets that were written
 T.expectedCuts              % cuts that make the pairing come out clean
 ```
 
-`Format="one-file-per-signal"` and `Format="binary"` write the same data in the other layouts, which is how the readers are tested against each other. `makeSyntheticProbe(nChan, ...)` builds a matching probe map (multi-shank linear, sites staggered in x).
+`Format="one-file-per-signal"`, `Format="binary"` and the three Open Ephys formats write the same data in the other layouts, which is how the readers are tested against each other. For Open Ephys, `Parts=k` splits the session into *k* recordings, and `T.events` is then what an Open Ephys reader sees: intervals split at the boundaries, and a line already high when a recording starts is lost where the format cannot know it. The Open Ephys sample count is a multiple of 1024. `makeSyntheticProbe(nChan, ...)` builds a matching probe map (multi-shank linear, sites staggered in x).
 
 ## Running the generated project
 

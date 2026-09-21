@@ -1,18 +1,19 @@
 # ephys_analysis
 
-A config-driven preprocessing pipeline for extracellular electrophysiology, written in MATLAB. It takes raw recordings to analysis-ready files:
+A config-driven preprocessing pipeline for extracellular electrophysiology, written in MATLAB, plus a quick-look analysis app for its outputs. It takes raw recordings to analysis-ready files:
 
-- reads recordings through an acquisition-agnostic reader layer (Intan RHD out of the box, and any other system through a [universal binary format](Custom-Recording-Formats));
-- copies sessions from a lab NAS, by hand or on a schedule that runs without MATLAB open, and scans a folder tree for recordings;
+- reads recordings through an acquisition-agnostic reader layer (Intan RHD and Open Ephys GUI sessions (binary, legacy and NWB) out of the box, and any other system through a [universal binary format](Custom-Recording-Formats));
+- copies sessions from a lab NAS, by hand or on a schedule that runs without MATLAB open, stitches split ePsych sessions, and scans a folder tree for recordings;
 - assigns probe maps and per-recording channel exclusions;
-- pairs **Epsych2** behavior trials with the trial digital line, with a review-and-approve step;
+- pairs **Epsych2** behavior trials with the trial digital line, with a review-and-approve step (or automatic approval when the counts match);
 - detects artifacts automatically and lets you mark them by hand;
-- sorts spikes with **Kilosort4** through **SpikeInterface** (optional; runs in a separate Python environment), with **phy** for curation;
+- sorts spikes with **Kilosort4**, through **SpikeInterface** or natively (optional; runs in a separate Python environment), with **phy** for curation;
 - derives LFP, MUA, spike-band and accelerometer (AUX) signals;
 - detects spikes by threshold and collects sorted units, each labelled with its subject and recording;
-- exports files shaped for external analysis toolboxes, one file per format: [Chronux](http://chronux.org) and [FieldTrip](https://www.fieldtriptoolbox.org/) so far, with more formats to come.
+- exports files shaped for external analysis toolboxes, one file per format: [Chronux](http://chronux.org), [FieldTrip](https://www.fieldtriptoolbox.org/) and an event-organized epoch file so far, with more formats to come;
+- plots PSTHs, rasters, evoked potentials, firing rates, tuning curves, heatmaps, probe maps and unit correlations from those outputs in a separate [analysis app](Analysis-App) (`EphysAnalysisApp`), with HTML / PDF reports.
 
-One JSON config drives the GUI (`EphysPreprocessingApp`), the headless runner (`EphysPipeline`) and generated scripts (`EphysPipelineScript`). A run from the app, from a saved config or from a generated script does the same thing.
+One JSON config drives the preprocessing GUI (`EphysPreprocessingApp`), the headless runner (`EphysPipeline`) and generated scripts (`EphysPipelineScript`). A run from the app, from a saved config or from a generated script does the same thing.
 
 ![The preprocessing app, Project tab, with a scanned synthetic project](images/app-project-tab.png)
 
@@ -22,6 +23,7 @@ One JSON config drives the GUI (`EphysPreprocessingApp`), the headless runner (`
 | --- | --- |
 | **Preprocess your recordings with the app** | [Installation](Installation) → [Quick start](Quick-Start) (a 15-minute tour on synthetic data) → [App overview](App-Overview), then the page for each tab as you use it |
 | **Write scripts or build your own pipelines** (batch many subjects, customize steps, analyze the outputs) | [Scripting overview](Scripting-Overview) → [Pipeline configs](Pipeline-Configs) → [Running pipelines from scripts](Running-Pipelines-from-Scripts) → [Loading outputs](Loading-Outputs) |
+| **Look at the results** (PSTHs, rasters, tuning, reports) | [Analysis app](Analysis-App) → [Analysis configs](Analysis-Configs) → [Analysis scripting](Analysis-Scripting) |
 | **Work on the code** (fix bugs, add a reader, a step, an export, a tab) | [Architecture](Architecture) → [Extending the pipeline](Extending-the-Pipeline) → [Testing](Testing) and the API pages, starting with [EphysDataset](API-EphysDataset) |
 
 ## The pipeline at a glance
@@ -30,13 +32,13 @@ A run executes the enabled **steps** in a fixed order over the selected **datase
 
 ```mermaid
 flowchart LR
-    RAW[("Recording folder<br/>Intan *.rhd, info.rhd + *.dat,<br/>or recording.json + binary")]
+    RAW[("Recording folder<br/>Intan *.rhd / info.rhd + *.dat,<br/>Open Ephys session,<br/>or recording.json + binary")]
     BEH[("Epsych2 session .mat")]
     RAW --> PROBE["probe<br/>assign default probe,<br/>check channel counts"]
     PROBE --> BEHAV["behavior<br/>match session,<br/>pair trials"]
     BEH --> BEHAV
     BEHAV --> ART["artifacts<br/>detect + cache<br/>artifact periods"]
-    ART --> SORT["sorting<br/>SpikeInterface +<br/>Kilosort4"]
+    ART --> SORT["sorting<br/>Kilosort4 (SpikeInterface<br/>or native)"]
     SORT --> SIG["signals<br/>LFP / MUA /<br/>SPIKE / AUX"]
     SIG --> SPK["spikes<br/>threshold detection<br/>and/or sorted units"]
     SPK --> EXP["export<br/>one file per<br/>toolbox format"]
@@ -45,7 +47,7 @@ flowchart LR
     SORT -.-> S1[/"kilosort4/si/sorter_output<br/>(phy files)"/]
     SIG -.-> G1[/"_extract_LFP.mat …"/]
     SPK -.-> K1[/"_spikes.mat"/]
-    EXP -.-> E1[/"_chronux.mat<br/>_fieldtrip.mat …"/]
+    EXP -.-> E1[/"_chronux.mat<br/>_fieldtrip.mat<br/>_epochs.mat …"/]
 ```
 
 Every step except `probe` can be switched off. `sorting` needs Python; everything else runs in MATLAB alone.
@@ -80,6 +82,7 @@ See [Installation](Installation) for the step-by-step setup.
 
 | Path | Contents |
 | --- | --- |
+| [`analysis/`](https://github.com/dstolz/ephys_analysis/tree/main/analysis) | The quick-look analysis module: `EphysAnalysisConfig`, `EphysAnalysisRunner`, `EphysAnalysisScript`, `EphysAnalysisApp`, compute and render functions, tests |
 | [`pipeline/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline) | All pipeline classes (one `@Class` folder each), helper functions, the Python drivers, probe maps, starting-point configs, tests |
 | [`pipeline/probes/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/probes) | Kilosort4 probe maps (`*.json`) and their Kilosort4 parameter files (`*.ks4.json`) |
 | [`pipeline/pipeline_configs/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/pipeline_configs) | Starting-point pipeline configs, e.g. `H64LP_4x16.json` |
@@ -93,6 +96,7 @@ See [Installation](Installation) for the step-by-step setup.
 ```matlab
 addpath_nogit('C:\src\ephys_analysis')          % once per MATLAB session
 EphysPreprocessingApp                           % the GUI
+EphysAnalysisApp                                % quick-look plots of the outputs
 
 cfg  = EphysPipelineConfig.load("D:\EPHYS\my_pipeline.json");   % a config saved from the GUI
 pipe = EphysPipeline(cfg);  disp(pipe.plan());  pipe.run();     % the same run, headless

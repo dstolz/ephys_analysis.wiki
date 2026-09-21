@@ -1,4 +1,4 @@
-A pipeline config holds every setting of every step, which steps are enabled, the project root and output root, the dataset selection and the dataset-name pattern. It is a MATLAB value object (`EphysPipelineConfig`) that round-trips through JSON exactly, and it is the only thing the GUI, the headless runner and generated scripts share.
+A pipeline config holds every setting of every step, which steps are enabled, the project root and output root, the dataset selection, the dataset-name pattern and the reader options. It is a MATLAB value object (`EphysPipelineConfig`) that round-trips through JSON exactly, and it is the only thing the GUI, the headless runner and generated scripts share.
 
 Per-recording state (probe, excluded channels, manual artifact periods, sorted-output folder, Epsych2 session, approved trial cuts) is **not** in the config. It lives in each dataset's manifest.
 
@@ -46,11 +46,12 @@ issues(issues.Severity == "error", :)       % these stop a run
 issues = cfg.validate(CheckPaths=false);    % skip file/folder existence checks
 ```
 
-- `Project`, `Parallel` and `Probe` are always checked. A step's section is checked only when that step is enabled.
+- `Project`, `Acquisition`, `Parallel` and `Probe` are always checked. A step's section is checked only when that step is enabled, except that `Signals.LabelField` and `Signals.LineNames` are also checked when Behavior is on, because they name the trial line.
 - Severity `"error"` stops `run()`; `"warning"` does not.
 - Cross-step rules:
   - when Spikes (`Source` other than `"detect"`) or Export (`IncludeUnits`) will read sorted units, `Project.NamePattern` must be able to label units (a `SubjectID` token plus `Date` and `Time` tokens with date/time formats);
-  - sorting in the background cannot feed those consumers in the same run (unless `Sorting.DryRun` is on): set `Sorting.Execution = "blocking"` or run them afterwards.
+  - sorting in the background cannot feed those consumers in the same run (unless `Sorting.DryRun` is on): set `Sorting.Execution = "blocking"` or run them afterwards;
+  - the `epochs` export format needs a valid `EpochWindow` (`tPre < tPost`), the digital events (`IncludeEvents`) when `EpochSource = "line"`, and warns when `EpochSource = "behavior"` but the behavior step does not pair trials.
 
 ## Choosing datasets
 
@@ -62,6 +63,32 @@ cfg.Project.Datasets  = ["SUBJ-ID-1255/SUBJ-ID-1255_260908_103949"
 
 Datasets are named by **key**: the folder relative to `Project.Root`, with forward slashes. `Selection = "all"` (the default) processes every dataset found under the root. `EphysProject.datasetKeys()` lists the keys of a scanned project.
 
+`Project.Recursive` (default `true`) searches every sub-folder of the root for recordings. With `false` only the root itself and the folders directly in it can be recordings, so `Root/mouse1/sess1` is not found.
+
+## Reader options (`Acquisition`)
+
+The `Acquisition` section holds the reader options. It is pushed to every dataset as `ReaderOptions`, and each reader reads its own sub-struct. Intan and universal-binary recordings need none; Open Ephys sessions use `Acquisition.OpenEphys`:
+
+```matlab
+cfg.Acquisition.OpenEphys.Recordings = "separate";   % one dataset per recording of a session
+cfg.Acquisition.OpenEphys.RecordNode = "101";         % "" = the only node (the lowest id when several)
+cfg.Acquisition.OpenEphys.Stream     = "";            % "" = the stream with the most headstage channels
+cfg.Project.NamePattern = OpenEphysReader.DefaultNamePattern;   % "{SubjectID}_{Date:yyyy-MM-dd}_{Time:HH-mm-ss}*"
+```
+
+`Recordings` decides what a dataset is when a session holds several recordings: `"concatenate"` (one dataset, recordings end to end), `"separate"` (one dataset per recording, each in a part folder the scan creates inside the session folder) or `"single"` (refused). Because the mode decides which folders are datasets, changing it needs a rescan. See [Custom recording formats](Custom-Recording-Formats#open-ephys-sessions).
+
+## Naming digital lines
+
+Readers name digital lines natively (`DIGITAL-IN-04` on Intan, `TTL4` on Open Ephys). `Signals.LabelField` picks the default name (`"custom"`: Intan's custom names such as `InTrial`; `"native"`), and `Signals.LineNames` names individual lines:
+
+```matlab
+cfg.Signals.LineNames = ["TTL1=Trough" "TTL3=Stim" "TTL4=InTrial"];   % "native=name"
+cfg.Behavior.TrialLine = "InTrial";                                    % uses the final name
+```
+
+`Behavior.TrialLine`, `Signals.InvertedLines` and every events output use the final names. `validate` checks the `native=name` form, that names are valid identifiers, and that no native line or name appears twice. The digital-events cache stores the native names, so renaming a line never re-reads a recording.
+
 ## Turning a config into method options
 
 The config also builds the name-value options its steps pass to `EphysDataset` methods. Generated standalone scripts and custom scripts use the same helpers:
@@ -71,11 +98,11 @@ The config also builds the name-value options its steps pass to `EphysDataset` m
 | `artifactConfig(cfg.Artifacts)` | the `ArtifactConfig` struct for a dataset |
 | `detectOptions(cfg.Spikes, cfg.Parallel)` | `detectSpikes` options (with the parallel options when a `Parallel` section is given) |
 | `spikeChannels(cfg.Spikes, ds)` | the channel list for one dataset |
-| `signalOptions(cfg.Signals, ExcludeChannels=, NumChannels=)` | `deriveSignals` options, with the manifest exclusions applied |
-| `exportOptions(cfg.Export, "fieldtrip")` | options shared by the exporters (`Validate` only for FieldTrip) |
+| `signalOptions(cfg.Signals, ExcludeChannels=, NumChannels=)` | `deriveSignals` options, with the manifest exclusions and the line names applied |
+| `exportOptions(cfg.Export, fmt)` | the options of `export<Format>` for one format: the shared ones, plus `Validate` for `"fieldtrip"` or the `Epoch*` settings under the exporter's own names (`EventSource`, `EventLine`, `Window`, …) for `"epochs"` |
 | `parallelOptions(cfg.Parallel)` | `UseParallel` / `MaxWorkers` |
 | `ks4Settings(cfg.Sorting)` | the Kilosort4 settings struct (blank and `Inf` fields left out, `KS4ExtraJSON` merged last) |
-| `trialConfig(cfg)` | the trial-pairing settings for a dataset |
+| `trialConfig(cfg)` | the trial-pairing and line-naming settings for a dataset (`TrialLine`, `InvertedLines`, `LabelField`, `LineNames`, the derived-signal rates) |
 
 ```matlab
 opts = EphysPipelineConfig.signalOptions(cfg.Signals, ExcludeChannels=ds.ExcludeChannels, NumChannels=ds.NumChannels);
@@ -83,6 +110,8 @@ out  = ds.toMat(SignalOptions=opts, SeparateFiles=cfg.Signals.SeparateFiles);
 ```
 
 ## Kilosort4 parameters
+
+`cfg.Sorting.Engine` picks how Kilosort4 runs: `"spikeinterface"` (the default: SpikeInterface reads the raw recording, applies the `Sorting.SI` preprocessing and runs Kilosort4) or `"kilosort"` (the recording is written to a `.bin` with the artifact periods zeroed, and Kilosort4 runs natively on it, without SpikeInterface). Both take the same Kilosort4 settings.
 
 `cfg.Sorting.KS4` has one typed field per Kilosort4 parameter the pipeline exposes, and `cfg.Sorting.KS4ExtraJSON` takes any other setting as JSON text, merged last. Blank (`[]`) and `Inf` values are left out of the settings sent to Kilosort4, so it uses its own defaults.
 
@@ -147,11 +176,20 @@ Defaults as a new config holds them. `Sorting.KS4` is listed on the [Sorting tab
 | Field | Default | Notes |
 | --- | --- | --- |
 | `Root` | `""` | folder scanned for recordings |
+| `Recursive` | `true` | search every sub-folder; false = Root and the folders directly in it |
 | `OutputRoot` | `""` | "" = outputs next to each recording |
 | `Selection` | `"all"` | "all" \| "list" |
 | `Datasets` | `string.empty(1,0)` | root-relative keys when "list" |
 | `NamePattern` | `"{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}"` | see parseNameTokens; labels sorted units |
 | `TokenColumns` | `"SubjectID"` | list text: tokens shown as dataset-table columns |
+
+### `Acquisition`
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `OpenEphys.Recordings` | `"concatenate"` | "concatenate" \| "separate" \| "single": several recordings in one session |
+| `OpenEphys.RecordNode` | `""` | Record Node id ("" = the only one; the lowest id when several) |
+| `OpenEphys.Stream` | `""` | continuous stream ("" = the one with the most headstage channels) |
 
 ### `Parallel`
 
@@ -178,6 +216,7 @@ Defaults as a new config holds them. `Sorting.KS4` is listed on the [Sorting tab
 | `Overwrite` | `false` | re-match datasets that already have a file |
 | `WriteFile` | `true` | save &lt;Name&gt;_behavior.mat for associated datasets |
 | `PairTrials` | `true` | pair trials in order with TrialLine intervals (needs review) |
+| `AutoApprove` | `false` | approve a pairing whose trial / interval counts match without cuts |
 | `TrialLine` | `"InTrial"` | digital line that is on during each trial |
 
 ### `Artifacts`
@@ -204,6 +243,7 @@ Defaults as a new config holds them. `Sorting.KS4` is listed on the [Sorting tab
 | Field | Default | Notes |
 | --- | --- | --- |
 | `Enabled` | `false` |  |
+| `Engine` | `"spikeinterface"` | "spikeinterface" \| "kilosort" (native, via a .bin) |
 | `PythonExe` | `""` |  |
 | `CondaEnv` | `""` |  |
 | `Execution` | `"background"` | "background" \| "blocking" |
@@ -241,7 +281,8 @@ Defaults as a new config holds them. `Sorting.KS4` is listed on the [Sorting tab
 | `SPIKE_KeepOriginal` | `true` |  |
 | `SPIKE_Fs` | `20000` | used only when KeepOriginal is off |
 | `SPIKE_bpLoHi` | `[300 5000]` |  |
-| `LabelField` | `"custom_channel_name"` |  |
+| `LabelField` | `"custom"` | "custom" \| "native": channel, aux and digital-line names |
+| `LineNames` | `string.empty(1,0)` | "native=name" digital-line names, e.g. "TTL4=InTrial" |
 | `InvertedLines` | `string.empty(1,0)` | digital lines on while low (onset = falling edge) |
 | `KeepChannels` | `""` |  |
 | `BadMode` | `"none"` | "none" \| "manual" \| "auto" |
@@ -288,13 +329,21 @@ Defaults as a new config holds them. `Sorting.KS4` is listed on the [Sorting tab
 | Field | Default | Notes |
 | --- | --- | --- |
 | `Enabled` | `false` |  |
-| `Formats` | `string.empty(1,0)` | subset of `EphysPipelineConfig.ExportFormats` (today `"chronux"`, `"fieldtrip"`) |
+| `Formats` | `string.empty(1,0)` | subset of `EphysPipelineConfig.ExportFormats` (so far `"chronux"`, `"fieldtrip"`, `"epochs"`) |
 | `Signals` | `string.empty(1,0)` | [] = every signal in the extract |
 | `IncludeUnits` | `true` |  |
 | `IncludeDetected` | `false` |  |
 | `IncludeEvents` | `true` |  |
 | `Groups` | `["good" "mua"]` |  |
 | `Validate` | `true` |  |
+| `EpochSource` | `"line"` | "line" (dig-in events) \| "behavior" (paired trials) |
+| `EpochLine` | `""` | dig-in line ("" = Behavior.TrialLine, else the only line) |
+| `EpochWindow` | `[-0.2 0.5]` | [tPre tPost] seconds around each onset |
+| `EpochOnsetRule` | `"event"` | "event" \| "sample" (ChronuxDataset.trials) |
+| `EpochIncomplete` | `"nan"` | window past the recording: "nan" \| "drop" \| "error" |
+| `EpochNonFinite` | `"keep"` | epoch with NaN/Inf samples: "keep" \| "drop" \| "error" |
+| `EpochSpikeTimeBase` | `"onset"` | "onset" \| "window" \| "absolute" |
+| `EpochClass` | `"double"` | "double" \| "single" \| "asis" |
 | `OutputDir` | `""` |  |
 | `MatVersion` | `"-v7.3"` |  |
 | `Overwrite` | `false` |  |

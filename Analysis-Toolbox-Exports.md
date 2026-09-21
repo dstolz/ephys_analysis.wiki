@@ -1,9 +1,13 @@
-The pipeline prepares data for external analysis toolboxes and never calls them itself. Each toolbox gets its own export format, written by its own exporter. The formats available today are **Chronux** and **FieldTrip**; more will be added, each in the same way ([Adding an export target](Extending-the-Pipeline#adding-an-export-target)).
+The pipeline prepares data for external analysis toolboxes and never calls them itself. Each toolbox gets its own export format, written by its own exporter. The formats are listed in one place, `EphysPipelineConfig.ExportFormats`, and each has an `EphysDataset.export<Format>` method. The toolbox formats available so far are **Chronux** and **FieldTrip**; alongside them, the **`epochs`** format writes the same data organized by event, for an analysis of your own. More formats will be added, each in the same way ([Adding an export target](Extending-the-Pipeline#adding-an-export-target)).
+
+```matlab
+EphysPipelineConfig.ExportFormats   % ["chronux" "fieldtrip" "epochs"]
+```
 
 There are two ways to get data into a toolbox:
 
-- the **Export step** writes one file per format (`<Name>_chronux.mat`, `<Name>_fieldtrip.mat`), which loads on any machine, with or without the recordings ([Export tab](Export-Tab));
-- a format's own class builds the structures in memory: **`ChronuxDataset`** hands Chronux functions exactly the arrays and `params` they expect, straight from a recording or an extract file, and **`FieldTripExport`** builds FieldTrip structures from an extract struct.
+- the **Export step** writes one file per format (`<Name>_chronux.mat`, `<Name>_fieldtrip.mat`, `<Name>_epochs.mat`), which loads on any machine, with or without the recordings ([Export tab](Export-Tab));
+- a format's own class or method builds the structures in memory: **`ChronuxDataset`** hands Chronux functions exactly the arrays and `params` they expect, straight from a recording or an extract file, **`FieldTripExport`** builds FieldTrip structures from an extract struct, and **`EphysDataset.eventEpochs`** returns the epoch struct.
 
 The sections below cover each format in turn.
 
@@ -151,11 +155,54 @@ spk  = FieldTripExport.spike(out.Units);
 [ok, msg] = FieldTripExport.validate(data, "raw");   % a no-op without FieldTrip
 ```
 
+## Event-organized (epoch) data
+
+`ds.eventEpochs` cuts the derived signals, the sorted units and the detected spikes into one epoch per event and returns them as one struct, aligned trial by trial. `ds.exportEpochs` saves that struct as `<Name>_epochs.mat` (the Export step's `epochs` format), and the Export tab's **Epochs to workspace** button puts it in the base workspace as `epochs_<Name>` without writing a file. Nothing is averaged, smoothed or resampled.
+
+```matlab
+E = ds.eventEpochs(EventSource="behavior", Window=[-0.2 0.5]);   % one epoch per paired trial
+E = ds.eventEpochs(EventSource="line", EventLine="Stim");        % one epoch per Stim pulse
+E = ds.eventEpochs(EventSource="times", Times=[12.5 30.1 47.8]);  % your own onsets, in that order
+out = ds.exportEpochs(EventSource="behavior", Overwrite=true);  % <output folder>/<Name>_epochs.mat
+
+lfp = E.signals.LFP.data(:, E.trials.EpochComplete, 1);   % [nTime x nEpochs] of channel 1
+raster = E.units(3).times;                                % spike times per epoch, 0 at the onset
+```
+
+The epochs are cut by `ChronuxDataset.trials` (continuous data) and `ChronuxDataset.spikeTrials` (spike times), so the sample alignment and the half-open spike window are exactly the documented ones: epoch *i* holds rows `round(onset·Fs) + round(tPre·Fs) … + round(tPost·Fs)`, and a spike belongs to it when `onset + tPre < t ≤ onset + tPost`.
+
+| Field of `E` | Contents |
+| --- | --- |
+| `event` | the events: `source`, `name`, `window`, `onsetRule`, `nEpochs`, `onsets` / `offsets` / `durations`, the recording range, what the selection dropped, and the pairing status for the behavior source |
+| `trials` | table, one row per epoch: `EpochIndex`, `EpochOnset`, `EpochOffset`, `EpochDuration`, `EpochComplete`, plus `EventIndex` (row in the line's event list) or `BehaviorRow` and every behavior trial column |
+| `signals` | per signal (`LFP`, `MUA`, `SPIKE`, `AUX`): `data` `[nTime x nEpochs x nChan]`, `t` (seconds from the onset), `fs`, `labels`, `units`, `nIncomplete`, `nNonFinite`, `info` |
+| `units` | per unit: `id`, `label`, `class`, `group`, `channel`, `channelName`, `times` (`{1 x nEpochs}`), `counts` |
+| `detected` | the same per detected channel, or `[]` |
+| `spikes`, `behavior`, `meta` | how spike times are stamped; the session and pairing the events came from; provenance |
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `EventSource` | `"line"` | `"line"` (a digital line), `"behavior"` (the paired Epsych2 trials, whose columns ride along), `"times"` (`Times=`) |
+| `EventLine` | `""` | the line; blank uses the trial line when the extract has it, else the only line |
+| `Behavior` | the behavior file, else the associated session with its recorded pairing | a pairing that is not approved warns (`EphysDataset:eventEpochs:PairingNotApproved`) |
+| `Window` | `[-0.2 0.5]` | `[tPre tPost]` seconds around each onset |
+| `OnsetRule` | `"event"` | `"event"` or `"sample"`, as in `ChronuxDataset.trials` |
+| `Incomplete` | `"nan"` | a window past the recording: pad with `NaN` (and `EpochComplete` false), `"drop"` or `"error"` |
+| `NonFinite` | `"keep"` | an epoch holding `NaN`/`Inf` (blanked artifacts): keep, `"drop"` or `"error"` |
+| `SpikeTimeBase` | `"onset"` | spike stamps: `"onset"` (0 at the event), `"window"` (0 at the window start) or `"absolute"` |
+| `Class` | `"double"` | `"single"` or `"asis"` for the epoched samples |
+| `MinDurationSec`, `MaxDurationSec` | `0`, `Inf` | pulse-length filter for the `"line"` source |
+| `Extract`, `Signals`, `Units`, `Groups`, `Detected`, `Events` | as for the other exporters | |
+
+No epoch is dropped by default. With `Incomplete="drop"` or `NonFinite="drop"` a signal holds fewer epochs than `trials` has rows, and its `info.keptTrials` names the rows it kept; the spike epochs always cover every row. In a config these options are the `Export.Epoch*` fields ([Pipeline configs](Pipeline-Configs#export)); the file's variables are in [File formats](File-Formats#epoch-export).
+
+For quick-look figures from the same alignment (PSTHs, evoked potentials, tuning curves, with trial filtering and grouping), use the `analysis/` module instead ([Analysis scripting](Analysis-Scripting)).
+
 ## Notes
 
-- The exporters share no code, and no format's output is derived from another's. Changing one never changes the others.
+- The Chronux and FieldTrip exporters share no code, and neither output is derived from the other's. Changing one never changes the other. The epoch format reuses `ChronuxDataset`'s trial cutting (not the Chronux export file), so its alignment is the one documented above.
 - Chronux averages the **second dimension** when `params.trialave = 1`: channels for `continuous`, trials for `trials`. Pass one channel at a time when you don't want channels averaged.
 - Point-process grids can get large: `t` has `(t1 − t0) × SpikeFs + 1` points, and Chronux computes tapers over all of it. Lower `SpikeFs` or shorten `TimeRange` for long recordings.
 - `AUX` is in volts, not microvolts.
 
-Full APIs: [ChronuxDataset](API-ChronuxDataset), [FieldTripExport](API-FieldTripExport). File contents: [File formats](File-Formats).
+Full APIs: [ChronuxDataset](API-ChronuxDataset), [FieldTripExport](API-FieldTripExport), [EphysDataset](API-EphysDataset) (`eventEpochs`, `exportEpochs`). File contents: [File formats](File-Formats).

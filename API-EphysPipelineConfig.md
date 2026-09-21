@@ -21,14 +21,26 @@ cfg = cfg.save(file);                 % keep the result: it carries the new File
 | --- | --- |
 | `Schema` | `"ephys-pipeline-config"` |
 | `Version` | `1` |
-| `Sections` | `Project`, `Parallel`, `Probe`, `Behavior`, `Artifacts`, `Sorting`, `Signals`, `Spikes`, `Export` |
+| `Sections` | `Project`, `Acquisition`, `Parallel`, `Probe`, `Behavior`, `Artifacts`, `Sorting`, `Signals`, `Spikes`, `Export` |
 | `StepNames` | `probe`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export` — the execution order |
 | `StepSections` | the section that holds each step's settings, index-aligned with `StepNames` |
-| `ExportFormats` | the export formats the Export step can write, one per analysis toolbox (today `"chronux"`, `"fieldtrip"`); `validate` checks `Export.Formats` against it |
+| `ExportFormats` | the export formats the Export step can write: one per analysis toolbox plus the event-organized epochs (today `"chronux"`, `"fieldtrip"`, `"epochs"`), each written by an `EphysDataset.export<Format>` method; `validate` checks `Export.Formats` against it |
 | `KS4ProbeParams` | the Kilosort4 parameters that depend on the probe layout |
 | `KS4ParamsSuffix`, `KS4ParamsSchema` | `".ks4.json"`, `"ephys-ks4-params/1"` |
 
-`stepSection(step)` and `stepEnabled(step)` pair a step with its section by index; a section without an `Enabled` field (only `Probe`) counts as always on, which is why `enabledSteps()` always includes `probe`.
+`stepSection(step)` and `stepEnabled(step)` pair a step with its section by index; a section without an `Enabled` field (only `Probe`) counts as always on, which is why `enabledSteps()` always includes `probe`. `Project`, `Acquisition` and `Parallel` are not steps.
+
+## Sections without a step
+
+- `Project.Recursive` (default `true`) searches every sub-folder of `Root` for recordings; `false` looks only at `Root` and the folders directly in it. It is passed to [`EphysProject`](API-EphysProject) as `Recursive`.
+- `Acquisition` holds the reader options, one sub-struct per reader; today only `OpenEphys` (`Recordings` `"concatenate"` / `"separate"` / `"single"`, `RecordNode`, `Stream`, see [API: Readers](API-Readers#reader-options)). The whole section is passed as `ReaderOptions` to the project and every dataset. A changed `Acquisition` section can change which folders are recordings, so rescan the project after changing it.
+
+## Step settings worth knowing
+
+- `Behavior.AutoApprove` (default `false`) approves a trial pairing whose trial and interval counts match without cuts; anything else still needs review on the [Trials tab](Trials-Tab#auto-approval).
+- `Sorting.Engine` is `"spikeinterface"` (default: SpikeInterface loads the recording, preprocesses it and runs Kilosort4) or `"kilosort"` (the recording is written to a `.bin` and Kilosort4 runs natively on it). The `SI` settings apply to the SpikeInterface engine only.
+- `Signals.LabelField` is `"custom"` or `"native"` (which channel, aux and digital-line names to use) and `Signals.LineNames` renames digital lines (`"native=name"`, e.g. `"TTL4=InTrial"`). With `InvertedLines` they also name the lines the trial pairing uses.
+- `Export.Epoch*` (`EpochSource` `"line"` / `"behavior"`, `EpochLine`, `EpochWindow`, `EpochOnsetRule`, `EpochIncomplete`, `EpochNonFinite`, `EpochSpikeTimeBase`, `EpochClass`) configure the `"epochs"` format only.
 
 ## Normalization
 
@@ -52,12 +64,13 @@ issues = cfg.validate();                  % table: Step, Field, Severity, Messag
 issues = cfg.validate(CheckPaths=false);  % skip existence checks (what the GUI's tab colouring uses)
 ```
 
-- `Project`, `Parallel` and `Probe` are always checked; a step's section only when it is enabled.
+- `Project`, `Acquisition`, `Parallel` and `Probe` are always checked; a step's section only when it is enabled. `Signals.LabelField` and `Signals.LineNames` are also checked when only the Behavior step is enabled, since they name the trial line.
 - `Severity` is `"error"` (stops `run`) or `"warning"`.
-- `Step` must be a step name or `"project"` / `"parallel"`, because the GUI colours each tab from it.
+- `Step` must be a step name or `"project"` / `"acquisition"` / `"parallel"`, because the GUI colours each tab from it.
 - Cross-step rules:
   - when Spikes (`Source ~= "detect"`) or Export (`IncludeUnits`) will read sorted units, `Project.NamePattern` must be able to label units;
-  - background sorting cannot feed those consumers in the same run — **unless `Sorting.DryRun` is on**, in which case the rule does not apply.
+  - background sorting cannot feed those consumers in the same run — **unless `Sorting.DryRun` is on**, in which case the rule does not apply;
+  - with the `"epochs"` format, `EpochWindow` must be `[tPre tPost]` with `tPre < tPost`, `EpochSource = "line"` needs `Export.IncludeEvents`, and `EpochSource = "behavior"` warns unless the Behavior step pairs trials.
 
 ## Option builders
 
@@ -70,9 +83,9 @@ Statics that turn a section into the name-value options a method takes. The pipe
 | `parallelOptions(P)` | `UseParallel` / `MaxWorkers` (`MaxWorkers` omitted when `NaN`) |
 | `spikeChannels(K, ds)` | the channel list for one dataset (`"all"`, `"excludeManifest"`, `"list"`) |
 | `signalOptions(S, ExcludeChannels=, NumChannels=)` | `deriveSignals` options with the manifest exclusions applied (`"none"`, `"drop"`, `"interpolate"`). Errors are `EphysPipelineConfig:Signals*` |
-| `exportOptions(E, fmt)` | the options shared by the exporters; `Validate` is added only for `"fieldtrip"` |
+| `exportOptions(E, fmt)` | the options shared by the exporters; `Validate` is added only for `"fieldtrip"`, and the `Epoch*` settings (as `EventSource`, `EventLine`, `Window`, `OnsetRule`, `Incomplete`, `NonFinite`, `SpikeTimeBase`, `Class`) only for `"epochs"` |
 | `ks4Settings(S)` | `[ks4, errMsg]`: the Kilosort4 settings struct, blank and `Inf` fields left out, `KS4ExtraJSON` merged last |
-| `trialConfig(cfg)` | the trial-pairing settings pushed onto a dataset |
+| `trialConfig(cfg)` | the trial-pairing settings pushed onto a dataset, including `Signals.LabelField` / `LineNames` / `InvertedLines` |
 | `parseTokenColumns(txt)` | the token names shown as table columns |
 
 List text is parsed by `parseOrderedList(txt, what)` and `parseFreqList(txt, what)`, which keep order and repeats and raise `EphysPipelineConfig:SignalsIndexList` / `:SignalsFreqList` naming the field.
@@ -120,24 +133,25 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | --- | --- | --- | --- |
 | `Name` | `(1,1) string` = `"Untitled"` |  |  |
 | `Description` | `(1,1) string` = `""` |  |  |
-| `Project` | `struct` = `struct [1 1]` |  |  |
-| `Parallel` | `struct` = `struct('Enabled', false, 'MaxWorkers', NaN)` |  |  |
-| `Probe` | `struct` = `struct('DefaultProbeFile', "", 'WriteDefaultToManifest', false)` |  |  |
-| `Behavior` | `struct` = `struct [1 1]` |  |  |
-| `Artifacts` | `struct` = `struct [1 1]` |  |  |
-| `Sorting` | `struct` = `struct [1 1]` |  |  |
-| `Signals` | `struct` = `struct [1 1]` |  |  |
-| `Spikes` | `struct` = `struct [1 1]` |  |  |
-| `Export` | `struct` = `struct [1 1]` |  |  |
+| `Project` | `struct` = `EphysPipelineConfig.defaults("Project")` |  |  |
+| `Acquisition` | `struct` = `EphysPipelineConfig.defaults("Acquisition")` |  |  |
+| `Parallel` | `struct` = `EphysPipelineConfig.defaults("Parallel")` |  |  |
+| `Probe` | `struct` = `EphysPipelineConfig.defaults("Probe")` |  |  |
+| `Behavior` | `struct` = `EphysPipelineConfig.defaults("Behavior")` |  |  |
+| `Artifacts` | `struct` = `EphysPipelineConfig.defaults("Artifacts")` |  |  |
+| `Sorting` | `struct` = `EphysPipelineConfig.defaults("Sorting")` |  |  |
+| `Signals` | `struct` = `EphysPipelineConfig.defaults("Signals")` |  |  |
+| `Spikes` | `struct` = `EphysPipelineConfig.defaults("Spikes")` |  |  |
+| `Export` | `struct` = `EphysPipelineConfig.defaults("Export")` |  |  |
 | `File` | `(1,1) string` = `""` | Transient | where it was loaded from / saved to |
 | `LoadWarnings` | `(1,:) string` = `string.empty(1,0)` | Transient |  |
 | `Schema` | = `"ephys-pipeline-config"` | Constant |  |
 | `Version` | = `1` | Constant |  |
-| `Sections` | = `["Project" "Parallel" "Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export"]` | Constant |  |
-| `StepNames` | = `["probe" "behavior" "artifacts" "sorting" "signals" "spikes" "export"]` | Constant | Execution order of the steps (Project is not a step; Probe is a preflight). |
+| `Sections` | = `["Project" "Acquisition" "Parallel" "Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export"]` | Constant |  |
+| `StepNames` | = `["probe" "behavior" "artifacts" "sorting" "signals" "spikes" "export"]` | Constant | Execution order of the steps (Project, Acquisition and Parallel are not steps; |
 | `StepSections` | = `["Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export"]` | Constant | Section that holds each step's settings. |
-| `ExportFormats` | = `["chronux" "fieldtrip"]` | Constant | Export formats the Export step can write, one per analysis toolbox. Each has an EphysDataset.export&lt;Format&gt; method. |
-| `KS4ProbeParams` | = `["nblocks" "dmin" "dminx" "nearest_chans" "nearest_templates" "min_template_size" "x_centers"]` | Constant | Kilosort4 parameters that depend on the probe layout: what |
+| `ExportFormats` | = `["chronux" "fieldtrip" "epochs"]` | Constant | Export formats the Export step can write: one per analysis toolbox, plus "epochs", the same data organized by event. |
+| `KS4ProbeParams` | = `["nblocks" "dmin" "dminx" "nearest_chans" "nearest_templates" "min_template_size" "x_centers"]` | Constant | Kilosort4 parameters that depend on the probe layout: what ks4ProbeDefaults derives and what a probe's parameter file holds when it is created from the Sorting tab. |
 | `KS4ParamsSuffix` | = `".ks4.json"` | Constant | A probe map &lt;name&gt;.json keeps its Kilosort4 parameters in &lt;name&gt;.ks4.json. |
 | `KS4ParamsSchema` | = `"ephys-ks4-params/1"` | Constant |  |
 
@@ -156,7 +170,7 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | [`tf = isStep(~, name)`](#ephyspipelineconfigisstep) |  |
 | [`obj = save(obj, file)`](#ephyspipelineconfigsave) | Write the config as pretty JSON (atomic; Inf/NaN as strings). |
 | [`tf = stepEnabled(obj, step)`](#ephyspipelineconfigstepenabled) | Whether a step runs (probe is always on). |
-| [`s = stepSection(obj, step)`](#ephyspipelineconfigstepsection) | The settings struct of a step ("sorting" -> Sorting). |
+| [`s = stepSection(obj, step)`](#ephyspipelineconfigstepsection) | The settings struct of a step ("sorting" -&gt; Sorting). |
 | [`s = toStruct(obj)`](#ephyspipelineconfigtostruct) | Plain struct (schema, version, name, description, sections). |
 | [`issues = validate(obj, opts)`](#ephyspipelineconfigvalidate) | Check the config for problems, enabled steps only. |
 
@@ -172,18 +186,18 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | [`obj = fromStruct(s)`](#ephyspipelineconfigfromstruct) | Build a config from a struct (e.g. decoded JSON). |
 | [`spec = kilosortParamSpec()`](#ephyspipelineconfigkilosortparamspec) | Definition of the Kilosort4 settings the pipeline exposes. |
 | [`[sorting, report] = ks4ForProbe(sorting, probeFile)`](#ephyspipelineconfigks4forprobe) | Load a probe's Kilosort4 parameter file into a Sorting section. |
-| [`[value, ok] = ks4ParamFromText(kind, txt)`](#ephyspipelineconfigks4paramfromtext) | Edit-field text -> typed KS4 value ([] / Inf / row). |
+| [`[value, ok] = ks4ParamFromText(kind, txt)`](#ephyspipelineconfigks4paramfromtext) | Edit-field text -&gt; typed KS4 value ([] / Inf / row). |
 | [`file = ks4ParamsFile(probeFile)`](#ephyspipelineconfigks4paramsfile) | The Kilosort4 parameter file that belongs to a probe map. |
-| [`txt = ks4ParamText(kind, value)`](#ephyspipelineconfigks4paramtext) | Typed KS4 value -> text for an edit field. |
+| [`txt = ks4ParamText(kind, value)`](#ephyspipelineconfigks4paramtext) | Typed KS4 value -&gt; text for an edit field. |
 | [`[values, report] = ks4ProbeDefaults(probe, opts)`](#ephyspipelineconfigks4probedefaults) | Good defaults for the probe-dependent Kilosort4 parameters. |
 | [`[ks4, errMsg] = ks4Settings(sorting)`](#ephyspipelineconfigks4settings) | Kilosort4 settings struct from the Sorting section. |
 | [`obj = load(file)`](#ephyspipelineconfigload) | Read a config JSON; errors on a wrong schema or version. |
 | [`[s, unknown] = normalizeSection(section, in)`](#ephyspipelineconfignormalizesection) | Coerce a section struct to the type/shape of its defaults. |
 | [`p = parallelOptions(par)`](#ephyspipelineconfigparalleloptions) | The Parallel section as UseParallel / MaxWorkers options. |
-| [`v = parseFreqList(txt, what)`](#ephyspipelineconfigparsefreqlist) | "60, 120 180" -> [60 120 180]. Positive finite numbers only; |
-| [`v = parseOrderedList(txt, what)`](#ephyspipelineconfigparseorderedlist) | "1-4, 8, 12-10" -> [1 2 3 4 8 12 11 10]. |
-| [`names = parseTokenColumns(txt)`](#ephyspipelineconfigparsetokencolumns) | Project.TokenColumns list text -> string row of token names. |
-| [`s = signalOptions(cfg, opts)`](#ephyspipelineconfigsignaloptions) | Signals section -> EphysDataset.deriveSignals / toMat options. |
+| [`v = parseFreqList(txt, what)`](#ephyspipelineconfigparsefreqlist) | "60, 120 180" -&gt; [60 120 180]. Positive finite numbers only; |
+| [`v = parseOrderedList(txt, what)`](#ephyspipelineconfigparseorderedlist) | "1-4, 8, 12-10" -&gt; [1 2 3 4 8 12 11 10]. |
+| [`names = parseTokenColumns(txt)`](#ephyspipelineconfigparsetokencolumns) | Project.TokenColumns list text -&gt; string row of token names. |
+| [`s = signalOptions(cfg, opts)`](#ephyspipelineconfigsignaloptions) | Signals section -&gt; EphysDataset.deriveSignals / toMat options. |
 | [`ch = spikeChannels(sp, ds)`](#ephyspipelineconfigspikechannels) | 1-based channels to detect on for dataset DS ([] = all). |
 | [`tc = trialConfig(cfg)`](#ephyspipelineconfigtrialconfig) | EphysDataset.TrialConfig from the Behavior section |
 | [`validateSuffix(sfx)`](#ephyspipelineconfigvalidatesuffix) | Error (EphysPipelineConfig:SignalsBadSuffix) on file-name characters. |
@@ -214,22 +228,29 @@ Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com
     Project    Root, OutputRoot, Selection "all"|"list", Datasets (keys),
                NamePattern (dataset-name tokens, see parseNameTokens),
                TokenColumns (tokens shown as dataset-table columns)
+    Acquisition  reader options: OpenEphys.Recordings ("concatenate" |
+               "separate" | "single"), OpenEphys.RecordNode,
+               OpenEphys.Stream (see OpenEphysReader)
     Parallel   Enabled, MaxWorkers (NaN = automatic): run the chunks of
                the artifacts and spike-detection steps on a process pool
     Probe      DefaultProbeFile, WriteDefaultToManifest
     Behavior   Enabled, SearchDirs, Match, MaxStartOffsetMin, Overwrite,
-               WriteFile, PairTrials, TrialLine
+               WriteFile, PairTrials, AutoApprove, TrialLine
     Artifacts  Enabled + detector / filter settings, ApplyTo*, CacheIntervals
-    Sorting    Enabled, PythonExe, CondaEnv, Execution, DryRun,
+    Sorting    Enabled, Engine (spikeinterface | kilosort), PythonExe,
+               CondaEnv, Execution, DryRun,
                SkipExisting, SI (SpikeInterface), KS4 (typed per
                kilosortParamSpec), KS4ExtraJSON
     Signals    Enabled + the derived-signal (toMat) settings,
-               ExcludeHandling, InvertedLines (digital-line polarity,
-               also used by the trial pairing)
+               ExcludeHandling, LabelField ("custom" | "native" names),
+               LineNames ("native=name" digital-line names) and
+               InvertedLines (digital-line polarity); the line naming
+               and polarity are also used by the trial pairing
     Spikes     Enabled, Source, detection settings, sorted-unit settings,
                output settings
-    Export     Enabled, Formats (analysis-toolbox formats, a subset of
-               ExportFormats), what to include
+    Export     Enabled, Formats (a subset of ExportFormats: the
+               analysis-toolbox files and the event-organized epochs),
+               what to include, the Epoch* settings of the epoch format
 
   Usage
     cfg = EphysPipelineConfig();                 % defaults
@@ -247,6 +268,9 @@ Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com
 
   See also EphysPipeline, EphysPipelineScript, EphysPipelineConfig.defaults,
   EphysPipelineConfig.validate.
+
+Constructor:
+  Defaults, or from a struct (see fromStruct).
 ```
 
 </details>
@@ -320,14 +344,6 @@ The Spikes section as spikesToMat DetectOptions.
 names = enabledSteps(obj)
 ```
 
-<details><summary>Help text</summary>
-
-```text
-    names = enabledSteps(obj)
-```
-
-</details>
-
 ##### EphysPipelineConfig.exportOptions
 
 ```matlab
@@ -335,6 +351,15 @@ o = exportOptions(e, fmt)
 ```
 
 Name-value struct for the export&lt;Format&gt; method of FMT.
+
+<details><summary>Help text</summary>
+
+```text
+  The shared options, plus Validate (fieldtrip) or the Epoch*
+  settings under the epoch exporter's own names (epochs).
+```
+
+</details>
 
 ##### EphysPipelineConfig.fromStruct
 
@@ -370,14 +395,6 @@ True when two configs hold the same values (NaN == NaN).
 ```matlab
 tf = isStep(~, name)
 ```
-
-<details><summary>Help text</summary>
-
-```text
-    tf = isStep(~, name)
-```
-
-</details>
 
 ##### EphysPipelineConfig.kilosortParamSpec
 
@@ -474,7 +491,7 @@ Source: [pipeline/@EphysPipelineConfig/ks4ForProbe.m](https://github.com/dstolz/
 [value, ok] = ks4ParamFromText(kind, txt)
 ```
 
-Edit-field text -> typed KS4 value ([] / Inf / row).
+Edit-field text -&gt; typed KS4 value ([] / Inf / row).
 
 ##### EphysPipelineConfig.ks4ParamsFile
 
@@ -508,7 +525,7 @@ Source: [pipeline/@EphysPipelineConfig/ks4ParamsFile.m](https://github.com/dstol
 txt = ks4ParamText(kind, value)
 ```
 
-Typed KS4 value -> text for an edit field.
+Typed KS4 value -&gt; text for an edit field.
 
 ##### EphysPipelineConfig.ks4ProbeDefaults
 
@@ -691,7 +708,7 @@ The Parallel section as UseParallel / MaxWorkers options.
 v = parseFreqList(txt, what)
 ```
 
-"60, 120 180" -> [60 120 180]. Positive finite numbers only;
+"60, 120 180" -&gt; [60 120 180]. Positive finite numbers only;
 
 Source: [pipeline/@EphysPipelineConfig/parseFreqList.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/parseFreqList.m)
 
@@ -714,7 +731,7 @@ Source: [pipeline/@EphysPipelineConfig/parseFreqList.m](https://github.com/dstol
 v = parseOrderedList(txt, what)
 ```
 
-"1-4, 8, 12-10" -> [1 2 3 4 8 12 11 10].
+"1-4, 8, 12-10" -&gt; [1 2 3 4 8 12 11 10].
 
 Source: [pipeline/@EphysPipelineConfig/parseOrderedList.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/parseOrderedList.m)
 
@@ -740,7 +757,7 @@ Source: [pipeline/@EphysPipelineConfig/parseOrderedList.m](https://github.com/ds
 names = parseTokenColumns(txt)
 ```
 
-Project.TokenColumns list text -> string row of token names.
+Project.TokenColumns list text -&gt; string row of token names.
 
 ##### EphysPipelineConfig.save
 
@@ -760,7 +777,7 @@ Write the config as pretty JSON (atomic; Inf/NaN as strings).
 s = signalOptions(cfg, opts)
 ```
 
-Signals section -> EphysDataset.deriveSignals / toMat options.
+Signals section -&gt; EphysDataset.deriveSignals / toMat options.
 
 Source: [pipeline/@EphysPipelineConfig/signalOptions.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineConfig/signalOptions.m)
 
@@ -820,7 +837,7 @@ Whether a step runs (probe is always on).
 s = stepSection(obj, step)
 ```
 
-The settings struct of a step ("sorting" -> Sorting).
+The settings struct of a step ("sorting" -&gt; Sorting).
 
 ##### EphysPipelineConfig.toStruct
 
@@ -841,8 +858,8 @@ EphysDataset.TrialConfig from the Behavior section
 <details><summary>Help text</summary>
 
 ```text
-  (plus Signals.LabelField / InvertedLines, the digital-line
-  naming and polarity every events output shares).
+  (plus Signals.LabelField / LineNames / InvertedLines, the
+  digital-line naming and polarity every events output shares).
   SignalFs holds the rate of every enabled derived signal (LFP,
   MUA, SPIKE; SPIKE only when resampled) so the pairing adds
   sample columns for each.

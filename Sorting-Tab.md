@@ -1,23 +1,31 @@
-The **Sorting** tab configures spike sorting with **Kilosort4** run through **SpikeInterface**, associates each dataset with its sorted output, and opens sorted output in **phy**. Sorting runs in a separate Python environment ([Installation](Installation), steps 3–6). Everything else in the pipeline works without it.
+The **Sorting** tab configures spike sorting with **Kilosort4**, run either through **SpikeInterface** or natively, associates each dataset with its sorted output, and opens sorted output in **phy**. Sorting runs in a separate Python environment ([Installation](Installation), steps 3–6). Everything else in the pipeline works without it.
 
 ![Sorting tab](images/app-sorting-tab.png)
 
 ## What a sorting run does
 
+**Engine** (`Sorting.Engine`) picks one of two ways to run Kilosort4:
+
+| Engine | How the recording reaches Kilosort4 | Use it when |
+| --- | --- | --- |
+| **SpikeInterface + Kilosort4** (default) | SpikeInterface reads the raw recording directly (no copy of the data), applies the optional preprocessing below and silences the artifact periods | you want SpikeInterface's bad-channel detection, common reference or band-pass, or no extra copy of the data on disk |
+| **Kilosort4 only (native, via a .bin)** | MATLAB writes the recording to `<output folder>/<Name>.bin` with the artifact periods zeroed, and Kilosort4 sorts that file, without SpikeInterface | you want Kilosort4 to sort a plain `.bin` file with nothing in between, or a recording SpikeInterface cannot read in your environment (e.g. an Open Ephys NWB session without `h5py`). The SpikeInterface preprocessing controls are greyed out: this engine ignores them |
+
 For each ticked dataset, the Sorting step:
 
-1. works out the artifact periods to silence: manual periods always, automatic ones when enabled on the [Artifacts tab](Artifacts-Tab);
-2. writes `si_config.json` and a copy of the driver script `run_si_ks4.py` into `<output folder>/kilosort4/`;
-3. starts Python with `"<Python exe>" run_si_ks4.py si_config.json`, or through `conda run -n <env>` when **Conda env** is set.
+1. works out the artifact periods to silence: manual periods always, automatic ones when enabled on the [Artifacts tab](Artifacts-Tab). If they cover more than half the recording, the dataset is refused, because Kilosort4 would find no spikes and fail;
+2. with the native engine, writes `<Name>.bin` (and its `<Name>.json` sidecar) with those periods zeroed;
+3. writes the run's settings and a copy of the driver script into `<output folder>/kilosort4/`: `si_config.json` + `run_si_ks4.py` (SpikeInterface engine), or `settings.json` + `run_ks4.py` (native engine);
+4. starts Python with `"<Python exe>" <driver> <settings>`, or through `conda run -n <env>` when **Conda env** is set.
 
-The driver then:
+The SpikeInterface driver then:
 
-- reads the raw recording with SpikeInterface (no intermediate `.bin` file) and attaches the probe map;
+- reads the raw recording with SpikeInterface and attaches the probe map;
 - removes or interpolates the excluded and automatically detected bad channels;
 - applies the optional SpikeInterface preprocessing and zeroes the artifact periods;
 - runs Kilosort4.
 
-The results go to `kilosort4/si/`, with the phy-format output in `kilosort4/si/sorter_output/`. Each run wipes `kilosort4/si/` first. Every run writes `ks4_run.log` and, when it finishes, `ks4_status.json` (`done` or `error`).
+Its results go to `kilosort4/si/`, with the phy-format output in `kilosort4/si/sorter_output/`. Each run wipes `kilosort4/si/` first. The native driver runs Kilosort4 on the `.bin`, and the phy-format output lands directly in `kilosort4/` (a native run first deletes an older SpikeInterface run's `si/` folder there). Every run writes `ks4_run.log` and, when it finishes, `ks4_status.json` (`done` or `error`).
 
 A dataset needs a probe map ([Probe tab](Probe-Tab)) and a Python executable before it can be sorted.
 
@@ -25,17 +33,18 @@ A dataset needs a probe map ([Probe tab](Probe-Tab)) and a Python executable bef
 
 | Control | Meaning | Config field |
 | --- | --- | --- |
-| **Enable the Sorting step (SpikeInterface + Kilosort4)** | include sorting in pipeline runs | `Sorting.Enabled` |
+| **Enable the Sorting step (Kilosort4)** | include sorting in pipeline runs | `Sorting.Enabled` |
 | **Skip datasets already sorted** | leave datasets that already have sorted output alone | `Sorting.SkipExisting` |
-| **Python exe** + **...** | `python.exe` of the environment with SpikeInterface and Kilosort4 | `Sorting.PythonExe` |
+| **Engine** | **SpikeInterface + Kilosort4** or **Kilosort4 only (native, via a .bin)** ([above](#what-a-sorting-run-does)) | `Sorting.Engine` (`spikeinterface` / `kilosort`) |
+| **Python exe** + **...** | `python.exe` of the environment with Kilosort4 (and SpikeInterface) | `Sorting.PythonExe` |
 | **Conda env** | optional; when set, commands run as `conda run -n <env> "<Python exe>" ...` | `Sorting.CondaEnv` |
 | **Execution** | **Non-blocking (background)**: launch and return, then watch progress in the log. **Blocking (wait)**: MATLAB waits for each dataset to finish | `Sorting.Execution` |
-| **Phy command** | how to start phy; blank = `conda run -n phy phy`. An app preference, not part of the config | |
-| **Dry run (write si_config.json + driver only)** | write the config and driver without starting Python | `Sorting.DryRun` |
+| **Phy command** | how to start phy. Blank = the `phy` executable of the `phy` conda environment, found next to the Python exe's conda install (or `CONDA_EXE`, or the usual per-user installs), else `conda run -n phy phy`. An app preference, not part of the config | |
+| **Dry run (write the run files only)** | write the settings and the driver (and, for the native engine, not the `.bin`) without starting Python | `Sorting.DryRun` |
 
 ### SpikeInterface preprocessing
 
-Kilosort4 still high-passes and whitens the data itself, so this preprocessing is optional.
+These controls apply to the SpikeInterface engine only; the native engine greys them out. Kilosort4 still high-passes and whitens the data itself, so this preprocessing is optional.
 
 | Control | Meaning | Default |
 | --- | --- | --- |
@@ -47,6 +56,8 @@ Kilosort4 still high-passes and whitens the data itself, so this preprocessing i
 
 **Excluded channels** from the [Probe tab](Probe-Tab#excluding-channels) are added to the automatically detected bad channels. Both then follow **Action**: with `interpolate`, your excluded channels are interpolated rather than removed. If the list covers every channel, nothing is removed and the log says so. Bad channels are detected on the band-passed recording when the SpikeInterface filter is on, otherwise on a 300 Hz high-passed copy.
 
+With the native engine, excluded channels stay in the `.bin`; their sites are taken out of a copy of the probe map, `<probe>_excluded.json`, written into the results folder. The original map is never changed.
+
 ## Kilosort4 parameters
 
 The parameters are grouped as in Kilosort4's documentation: **Data**, **Preprocessing**, **Drift correction**, **Spike detection** and **Clustering & postproc**. Field types:
@@ -56,7 +67,7 @@ The parameters are grouped as in Kilosort4's documentation: **Data**, **Preproce
 - **Infinity** (*Infinity = off*) is left out too, which is Kilosort4's "off";
 - **vector** fields (`drift_smoothing`) take comma- or space-separated numbers.
 
-**Extra settings (JSON)** takes any other Kilosort4 setting as a JSON object, e.g. `{"save_preprocessed_copy": false}`. It is merged last and overrides the fields above. Settings that SpikeInterface's Kilosort4 wrapper does not accept are dropped and logged by the driver. `tmin` / `tmax` crop the recording before sorting.
+**Extra settings (JSON)** takes any other Kilosort4 setting as a JSON object, e.g. `{"save_preprocessed_copy": false}`. It is merged last and overrides the fields above. Settings that the engine does not accept (SpikeInterface's Kilosort4 wrapper, or Kilosort4 itself for the native engine) are dropped and logged by the driver. `tmin` / `tmax` crop the recording before sorting.
 
 > A text field that cannot be parsed, such as a letter in a number field, silently falls back to its default. Check the values after typing. **Optimize for probe** reports parse errors.
 
@@ -101,7 +112,7 @@ The **Sorted output** panel shows and changes which sorted-output folder belongs
 | --- | --- |
 | **Dataset** + status text | the active dataset, its association (`auto` or `manual`), the folder, the cluster count and whether it is curated (phy's `cluster_group.tsv` exists) |
 | **Use folder...** | pick any folder that holds Kilosort4 / phy output (`params.py`). Saved as `manual` and restored on the next scan while `params.py` is still there |
-| **Use auto** | go back to automatic discovery: the first of `kilosort4/si/sorter_output`, `kilosort4/sorter_output`, `kilosort4` that has `params.py` |
+| **Use auto** | go back to automatic discovery: the first of `kilosort4/si/sorter_output` (SpikeInterface engine), `kilosort4/sorter_output`, `kilosort4` (native engine) that has `params.py` |
 | **Open in phy** | open the associated output in phy with the **Phy command** |
 | **Run this step** | run the Sorting step on the ticked datasets (switches to the Run tab) |
 
@@ -119,11 +130,13 @@ A background run cannot feed the Spikes step (sorted units) or the Export step (
 
 ## Dry runs and checking the environment
 
-With **Dry run** ticked, the step writes `si_config.json` and `run_si_ks4.py` and stops. Run the driver in check mode in a terminal. It loads the recording, attaches the probe and builds the preprocessing chain without sorting, then prints `CHECK OK: ...`:
+With **Dry run** ticked, the step writes the settings and the driver (`si_config.json` + `run_si_ks4.py`, or `settings.json` + `run_ks4.py` for the native engine, without the `.bin`) and stops. For the SpikeInterface engine, run the driver in check mode in a terminal. It loads the recording, attaches the probe and builds the preprocessing chain without sorting, then prints `CHECK OK: ...`:
 
 ```bat
 "<Python exe>" "<output folder>\kilosort4\run_si_ks4.py" "<output folder>\kilosort4\si_config.json" --check
 ```
+
+The native driver has no check mode.
 
 ## Curating in phy
 
@@ -133,9 +146,10 @@ With **Dry run** ticked, the step writes `si_config.json` and `run_si_ks4.py` an
 
 ## Things to know
 
-- **Channel mapping.** The SpikeInterface engine matches each probe `chanMap` entry to the recording channel whose ID **ends in that number** (`A-016` → 16). This agrees with channel positions when channel numbers have no gaps. It can go wrong when channels were disabled at acquisition, or when a recording spans two ports (`A-000` and `B-000` both end in 0). See [Python drivers](Python-Drivers).
+- **Channel mapping.** The SpikeInterface engine matches each probe `chanMap` entry to the recording channel with **that number** (Intan `A-016` → 16, Open Ephys `CH17` → 16). The native engine uses `chanMap` as the row of the `.bin`, a position. The two agree when channel numbers have no gaps. They differ when channels were disabled at acquisition: then the probe map must already allow for the gap with the native engine. A recording spanning two Intan ports (`A-000` and `B-000`) has its channels numbered by position. See [Python drivers](Python-Drivers).
 - **Artifact scan before launch.** With automatic artifact detection on and no cached intervals, the recording is scanned in MATLAB before Python starts, even for a background run. Running the `artifacts` step first fills the cache.
-- **`.bin` engine.** Scripts can also write a Kilosort4 `.bin` and sort that (`toBin` + `runKilosort`); see [Working with datasets](Working-with-Datasets#spike-sorting-from-a-script).
+- **Disk space.** The native engine's `<Name>.bin` is as large as the raw recording, and Kilosort4 may leave its own filtered copy (`recording.dat`, `temp_wh.dat`). Neither is needed by the sorted units; the [Clean up tab](Clean-Up-Tab) removes them.
+- **From a script.** Both engines are `EphysDataset` methods (`runSpikeInterface`, and `toBin` + `runKilosort`); see [Working with datasets](Working-with-Datasets#spike-sorting-from-a-script).
 
 ## All Kilosort4 parameters
 
@@ -156,7 +170,7 @@ The defaults below are what a new config holds. `kind` shows how the field is pa
 | --- | --- | --- | --- |
 | `highpass_cutoff` | float | `300` | KS4 high-pass cutoff, Hz (KS4 filters internally). |
 | `whitening_range` | int | `32` | Number of nearby channels for whitening. |
-| `artifact_threshold` | floatinf | `Infinity` | Zero out any batch with an absolute value at or above this amplitude (Infinity = off). Units are raw ADC counts, not volts: KS4 applies it after its own high-pass filter and CAR, before whitening. For Intan data 1 count = 0.195 uV, so 5000 is about 1 mV. |
+| `artifact_threshold` | floatinf | `Infinity` | Zero out any batch with an absolute value at or above this amplitude (Infinity = off). Units are raw ADC counts, not volts: KS4 applies it after its own high-pass filter and CAR, before whitening. For Intan and Open Ephys headstage data 1 count = 0.195 uV, so 5000 is about 1 mV. |
 | `nskip` | int | `25` | Batch stride for computing whitening/drift. |
 | `batch_size` | int | `120000` | Samples per processing batch. |
 | `batch_downsampling` | int | `1` | Downsampling factor across batches for drift. |

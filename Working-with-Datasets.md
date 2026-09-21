@@ -4,12 +4,16 @@
 
 ```matlab
 P = EphysProject("D:\EPHYS\SUBJ-ID-1255");   % finds every recording folder below, recursively
+P = EphysProject(root, Recursive=false);      % only root and the folders directly in it
+P = EphysProject(root, ReaderOptions=cfg.Acquisition);   % Open Ephys recording mode, node, stream
 P.refresh();                                  % read headers, restore each manifest, rewrite it
 P.NumDatasets
 T = P.gatherMetadata();                       % one table row per dataset
 ```
 
-`refresh` is what the GUI's **Scan** does, so a script sees the same state as the app: probe assignments, excluded channels, manual artifact periods, sorted-output folders, behavior associations and approved trial cuts all come back from the manifests.
+`refresh` is what the GUI's **Scan** does, so a script sees the same state as the app: probe assignments, excluded channels, manual artifact periods, sorted-output folders, behavior associations and approved trial cuts all come back from the manifests. A dataset with no behavior file also takes the one Epsych2 session file at the top of its own folder (`associateFolderBehavior`), which is where the Copy tab puts it, so copied sessions are associated without any `Behavior.SearchDirs`.
+
+Recordings are found through the reader registry: folders holding `*.rhd` files (Intan), a `recording.json` (the universal binary format), or an Open Ephys GUI session (the folder holding `Record Node <id>`). The Record Node, experiment and recording folders inside a session are never datasets.
 
 ```matlab
 P.datasetKeys()                        % "SUBJ-ID-1255_260908_103949", or "sub/dir/name"
@@ -18,7 +22,7 @@ ds = P.dataset(i);                      % by index or by Name
 ds = P.Datasets(1);                     % the array of datasets
 ```
 
-Shared settings (`ProbeFile`, `PythonExe`, `CondaEnv`, `OutputRoot`, `NamePattern`, …) can be given to the constructor and are pushed into datasets as they are discovered. Changing them later does not update existing datasets by itself; `P.pushConfig(d)` does, but it also overwrites that dataset's probe.
+Shared settings (`ProbeFile`, `PythonExe`, `CondaEnv`, `OutputRoot`, `NamePattern`, `ReaderOptions`, …) can be given to the constructor and are pushed into datasets as they are discovered. Changing them later does not update existing datasets by itself; `P.pushConfig(d)` does, but it also overwrites that dataset's probe.
 
 ## One recording
 
@@ -26,12 +30,14 @@ Shared settings (`ProbeFile`, `PythonExe`, `CondaEnv`, `OutputRoot`, `NamePatter
 ds = EphysDataset("D:\EPHYS\SUBJ-ID-1255\SUBJ-ID-1255_260908_103949");
 ds.Fs, ds.NumChannels, ds.Duration, ds.NumSamples
 ds.RecordingFormat        % "traditional" | "one-file-per-signal" | "one-file-per-channel" | "binary"
+                          % | "openephys-binary" | "openephys-legacy" | "openephys-nwb"
+ds.ChannelNumbers         % 0-based hardware numbers: what a probe chanMap refers to
 ds.Files                  % the recording's files
 ds.PerFile                % per-file header summary
 ds.outputFolder()         % where outputs go (OutputDir, or the recording folder)
 ```
 
-Useful properties to set: `ProbeFile`, `ExcludeChannels`, `OutputDir`, `PythonExe`, `CondaEnv`, `ManualArtifacts`, `ArtifactConfig`, `SIConfig`, `BehaviorFile`, `NamePattern`. `ds.writeManifest()` saves the per-recording ones.
+Useful properties to set: `ProbeFile`, `ExcludeChannels`, `OutputDir`, `PythonExe`, `CondaEnv`, `ManualArtifacts`, `ArtifactConfig`, `SIConfig`, `BehaviorFile`, `TrialConfig`, `NamePattern`, `ReaderOptions`. `ds.writeManifest()` saves the per-recording ones. `EphysDataset(folder, ReaderOptions=cfg.Acquisition)` passes the reader options at construction; assigning a different `ReaderOptions` later drops the reader, so the next access rebuilds it.
 
 ### Reading data
 
@@ -41,6 +47,7 @@ d.amplifier                                          % [nSamples x nChannels] mi
 d.t                                                  % (0:n-1)'/Fs seconds
 d.events                                             % struct: one field per digital line, [k x 2] s
 d = ds.readData(KeepChannels=1:16, Precision="single", IncludeAux=true);
+d = ds.readData(LineNames="TTL4=InTrial");           % name digital lines ("native=name")
 ```
 
 For long recordings, stream instead of loading everything:
@@ -53,7 +60,9 @@ for k = 1:numel(plan)
 end
 ```
 
-`ds.readWindowUV(sampleOffset, nSamp)` reads an arbitrary window when the reader supports random access (`ds.supportsRandomAccess()`: split Intan layouts and the binary format).
+The digital lines are named after reading: a `LineNames` entry when there is one, else the custom name (`LabelField = "custom"`) or the native one (`"native"`). Both default to `ds.TrialConfig`, which the pipeline fills from `Signals.LabelField` / `Signals.LineNames`. Open Ephys lines have only native names (`TTL1`…), so name them with `LineNames` ([Pipeline configs](Pipeline-Configs#naming-digital-lines)).
+
+`ds.readWindowUV(sampleOffset, nSamp)` reads an arbitrary window when the reader supports random access (`ds.supportsRandomAccess()`: split Intan layouts, the binary format and Open Ephys sessions).
 
 ### Filtering
 
@@ -104,12 +113,16 @@ res = ds.runSpikeInterface();                  % run and wait
 res = ds.runSpikeInterface(Wait=false);        % launch in the background
 ```
 
-The `.bin` engine, for batch work or when you need the binary file:
+The native engine (`Sorting.Engine = "kilosort"` in a config) runs Kilosort4 on a `.bin`, without SpikeInterface:
 
 ```matlab
-info = ds.toBin();                             % <output folder>/<Name>.bin + a JSON sidecar
-res  = ds.runKilosort();
+res  = ds.runKilosort(DryRun=true);            % write settings.json + run_ks4.py, don't launch
+res  = ds.runKilosort();                       % write <output folder>/<Name>.bin (artifacts zeroed), then sort
+info = ds.toBin();                             % just the .bin + its JSON sidecar
+res  = ds.runKilosort(BinFile=info.filename);  % sort an existing .bin as it is
 ```
+
+It applies none of the `SIConfig` preprocessing (Kilosort4 still filters and references itself), and the probe's `chanMap` indexes `.bin` rows directly. Both engines take `ExtraSettings`, `ArtifactIntervals`, `DryRun` and `Wait`, and both refuse to run when the artifact intervals cover more than half the recording (`EphysDataset.MaxSilencedFraction`): `runKilosort` checks in MATLAB (`EphysDataset:runKilosort:MostlySilenced`), `runSpikeInterface` in its Python driver.
 
 Then read the units:
 
@@ -126,17 +139,21 @@ out = ds.toMat(SeparateFiles=true, SignalOptions=struct('dataTypeOut', ["LFP" "A
 out = ds.spikesToMat(Source="both");
 out = ds.exportChronux();
 out = ds.exportFieldTrip();
+E   = ds.eventEpochs(EventSource="behavior", Window=[-0.2 0.5]);   % the same data, one epoch per trial
+out = ds.exportEpochs();                                          % E saved as <Name>_epochs.mat
 ```
 
-Each writer returns a struct with the file written, its size and how long it took, and refuses to overwrite unless `Overwrite=true`.
+Each writer returns a struct with the file written, its size and how long it took, and refuses to overwrite unless `Overwrite=true`. The epoch pair is covered in [Analysis toolbox exports](Analysis-Toolbox-Exports#event-organized-epoch-data).
 
 ### Behavior and trials
 
 ```matlab
 ds.BehaviorFile = "D:\EPHYS\SUBJ-ID-1255\SUBJ-ID-1255_260908_103949\SUBJ-ID-1255_260908T103844.mat";
 [trials, info, meta] = ds.readBehavior();
+ds.associateFolderBehavior();            % or: take the one session file in the recording folder
 P = ds.pairTrials();                     % pair trials with the trial line
 ds.setTrialPairing(P, "approved");       % record the cuts in the manifest
+[P, tf] = ds.autoApproveTrialPairing(P); % or: approve only when the counts match without cuts
 out = ds.behaviorToMat(Pairing=P);
 ```
 
@@ -175,11 +192,23 @@ To make it a real pipeline step (its own config section, plan rows, a tab), see 
 
 ```matlab
 infos   = P.toBinAll(Filter=false);          % .bin for every dataset (errors are warnings)
-results = P.runKilosortAll();                % the .bin engine over every dataset
+results = P.runKilosortAll();                % the native (.bin) engine over every dataset
 T       = P.unitIdentities();                % how each dataset's units will be labelled
 ```
 
 For everything else (SpikeInterface sorting, signals, spikes, exports) use [`EphysPipeline`](Running-Pipelines-from-Scripts), or loop over `P.Datasets` yourself.
+
+## Freeing local disk space
+
+The functions behind the app's [Clean up tab](Clean-Up-Tab) work on any dataset array. `planLocalCleanup` is the preview; `runLocalCleanup` deletes what the plan marks `remove`:
+
+```matlab
+T = planLocalCleanup(P.Datasets);                              % one row per local file: Action, Category, Reason, ...
+T = planLocalCleanup(P.Datasets, Remove=["sorter_copy" "bin"]); % keep the raw recordings
+R = runLocalCleanup(T, LogFcn=@disp);                          % Status: removed | skipped | failed
+```
+
+Three kinds of file can go: `raw` (recording files the Copy tab copied, and only while their source still holds a file of the same size), `sorter_copy` (Kilosort4's `recording.dat` / `temp_wh.dat`) and `bin` (the `.bin` and sidecar `toBin` wrote). Pipeline outputs, sorted output, manifests and Epsych2 files are always kept. Each file is checked again just before it is deleted, and each dataset gets a `<Name>_cleanup.json` record ([File formats](File-Formats#clean-up-record)).
 
 ## Related
 

@@ -15,7 +15,7 @@ pipe = EphysPipeline(cfg, Project=P);               % reuse a project you alread
 pipe = EphysPipeline(cfg, Project=P, Refresh=false) % ... and skip the refresh
 ```
 
-Construction pushes the config's shared settings onto every dataset (Python, SpikeInterface and artifact settings, trial-pairing settings, the output folder, the name pattern and the dataset key) and works out the selected datasets. It never touches per-recording state from the manifest: probe, excluded channels, manual artifact periods, sorted-output folder or behavior file. Assigning `pipe.Config = cfg2` redoes both.
+Construction scans `Project.Root` (every sub-folder, or only one level with `Project.Recursive = false`, using the `Acquisition` reader options), pushes the config's shared settings onto every dataset (Python, SpikeInterface and artifact settings, trial-pairing and line-naming settings, the reader options, the output folder, the name pattern and the dataset key) and works out the selected datasets. It never touches per-recording state from the manifest: probe, excluded channels, manual artifact periods, sorted-output folder or behavior file. Assigning `pipe.Config = cfg2` redoes the push and the selection, but not the scan: a changed `Acquisition` section can change which folders are datasets (Open Ephys recording modes), so build a new pipeline after changing it.
 
 | Property | Contents |
 | --- | --- |
@@ -71,7 +71,7 @@ failed = R(R.Status == "error", :);
 disp(failed(:, ["Step" "Dataset" "Message"]))
 ```
 
-Statuses are `done`, `skipped`, `dry run`, `launched`, `error` and `cancelled`, plus the step-specific ones for `probe`, `behavior` and `behavior:pairing` listed on the [Run tab](Run-and-Flow-Tabs#progress-and-results) page. Signals gives one row per file written, Export one per format (`export:chronux`, `export:fieldtrip`).
+Statuses are `done`, `skipped`, `dry run`, `launched`, `error` and `cancelled`, plus the step-specific ones for `probe`, `behavior` and `behavior:pairing` listed on the [Run tab](Run-and-Flow-Tabs#progress-and-results) page (`behavior:pairing` rows are `approved`, `auto-approved`, `needs review`, `count mismatch` or `no trial line`). Signals gives one row per file written, Export one per format (`export:chronux`, `export:fieldtrip`, `export:epochs`).
 
 Where a step writes for a dataset:
 
@@ -79,6 +79,7 @@ Where a step writes for a dataset:
 d = pipe.Project.Datasets(1);
 pipe.outputPathFor("signals", d)          % one path per output file
 pipe.outputPathFor("export:chronux", d)
+pipe.outputPathFor("export:epochs", d)
 out = pipe.outputsFor(d);                 % a DatasetOutputs that also searches the config's step folders
 ```
 
@@ -90,7 +91,18 @@ pipe.ProgressFcn = @(evt) fprintf("%s %s %d/%d\n", evt.step, evt.dataset, evt.do
 R = pipe.run();
 ```
 
-The progress event has `step`, `dataset`, `index`, `count`, `done`, `total` and `message`. Throwing from `ProgressFcn` stops the run, which is how the GUI's **Cancel** button works:
+The progress event has `step`, `dataset`, `index`, `count`, `done`, `total` and `message`:
+
+| Field | Meaning |
+| --- | --- |
+| `step` | the step name, `probe` … `export` |
+| `dataset`, `index`, `count` | the dataset and its place in the step's selection; `dataset = ""` and `index = 0` when the step is starting |
+| `done`, `total` | how far that dataset is, as a fraction `done / total` |
+| `message` | what is being done (`starting`, `detecting: <file>`, `fieldtrip: exporting`, …) |
+
+A step is therefore `(max(index, 1) − 1 + done / total) / count` done, and that fraction only grows while the step runs. `run()` sends one `"starting"` event as each step begins, so even a step that reports nothing else is seen to start, and every step reports each dataset as it begins it. Artifact detection that Sorting or Spikes needs (no valid cache) reports as that step, filling the first half of the dataset's share. Export reports as `export`, its formats sharing each dataset's share; the result rows stay `export:<format>`.
+
+Throwing from `ProgressFcn` stops the run, which is how the GUI's **Cancel** button works:
 
 ```matlab
 pipe.ProgressFcn = @(evt) assert(~myStopFlag(), "stop");   % any error stops the run
@@ -119,7 +131,7 @@ end
 writetable(allResults, "D:\EPHYS\run_log.csv");
 ```
 
-**Sort in the background, then finish later.** Sorted units cannot be used in the same run as a background sorting launch. Sort first:
+**Sort in the background, then finish later.** Sorted units cannot be used in the same run as a background sorting launch. Sort first (with either `Sorting.Engine`):
 
 ```matlab
 cfg.Sorting.Enabled = true;  cfg.Sorting.Execution = "background";
@@ -158,9 +170,9 @@ txt = EphysPipelineScript.standalone(cfg, File="run_1255_standalone.m");
 | Form | What it contains | Use it when |
 | --- | --- | --- |
 | **compact** | loads the JSON config, builds an `EphysPipeline`, prints the plan, then one `pipe.<step>()` call per step (disabled steps commented out), with override hints | you want a runnable record of a run and keep the config file next to it |
-| **standalone** | every parameter written out as MATLAB literals, in `%%` sections; builds the project, selects datasets by key and calls `EphysDataset` methods directly. It never mentions `EphysPipeline`, and the config JSON is embedded in the header comment | you want to see exactly what a run does, or a starting point to edit |
+| **standalone** | every parameter written out as MATLAB literals, in `%%` sections; builds the project (with the config's `Recursive` and reader options), selects datasets by key and calls `EphysDataset` methods directly (`runSpikeInterface` or `runKilosort`, by `Sorting.Engine`; one `export<Format>` call per format). It never mentions `EphysPipeline`, and the config JSON is embedded in the header comment | you want to see exactly what a run does, or a starting point to edit |
 
-Both produce the same output files. Two things to know about the standalone form: it still calls `EphysPipelineConfig` helpers to turn settings into method options, and its behavior section loads and saves the Epsych2 session but does **not** pair trials. Use the pipeline, or `ds.pairTrials`, when you need the pairing columns ([Behavior and trial pairing](Behavior-and-Trial-Pairing)).
+Both produce the same output files. Two things to know about the standalone form: it still calls `EphysPipelineConfig` helpers to turn settings into method options, and its behavior section loads and saves the Epsych2 session but does **not** pair trials (nor auto-approve). Use the pipeline, or `ds.pairTrials`, when you need the pairing columns ([Behavior and trial pairing](Behavior-and-Trial-Pairing)).
 
 ## A complete script
 

@@ -42,7 +42,7 @@ Notes:
 
 | Control | Meaning | Config field |
 | --- | --- | --- |
-| **Label field** | `custom name` or `native name`: which channel names label the columns and name the digital-input event fields | `Signals.LabelField` |
+| **Label field** | `custom name` or `native name`: which names label the channel columns, the aux inputs and the digital-input event fields. Lines named on the [Trials tab](Trials-Tab#naming-digital-lines) (`Signals.LineNames`) keep those names either way | `Signals.LabelField` |
 | **Manifest exclusions** | what to do with the dataset's excluded channels ([Probe tab](Probe-Tab#excluding-channels)): `ignore`, `drop` (remove them from the kept channels) or `interpolate` (add them to the bad-channel list) | `Signals.ExcludeHandling` |
 | **Keep amp channels** | 1-based channels to read, in this order (e.g. `1-32, 40`); blank = all | `Signals.KeepChannels` |
 | **Bad channels** | **None**; **Manual list (below)**; or **Auto**: channels whose \|z-score of the LFP RMS\| exceeds **Auto threshold** (default 3; needs LFP ticked) | `Signals.BadMode`, `BadThreshold` |

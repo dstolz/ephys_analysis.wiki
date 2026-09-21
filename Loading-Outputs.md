@@ -16,6 +16,7 @@ out = DatasetOutputs("D:\EPHYS\out\SUBJ-ID-1255_260908_103949");   % or from a f
 | `Spikes` | detected spikes and sorted units | the Spikes step (`spikesToMat`) |
 | `Behavior` | Epsych2 trials and the pairing | the behavior step (`behaviorToMat`) |
 | `Chronux`, `FieldTrip` | toolbox exports | the Export step |
+| `Epochs` | event-organized data (`<Name>_epochs.mat`) | the Export step's `epochs` format |
 | `Units` | sorted units, read from the sort folder | Kilosort4 / phy |
 | `Manifest`, `Artifacts` | the dataset manifest and the artifact cache | scanning, the artifacts step |
 
@@ -41,6 +42,7 @@ U   = out.Units;             % sorted units (labels, channels, times, ...)
 beh = out.Behavior;          % beh.trials, beh.info, beh.pairing
 FT  = out.FieldTrip;         % data_LFP, spike, event, ...
 C   = out.Chronux;           % LFP, sp, events, ...
+EP  = out.Epochs;            % EP.epochs (trials, signals, units, ...), EP.export
 
 ft = out.load("fieldtrip", "data_LFP", "event");   % only these variables
 ```
@@ -121,6 +123,24 @@ xlabel("time from trial onset (s)"); ylabel("µV");
 
 If the pairing has no `TrialOnsetSample_LFP` column, the signal was not enabled when the behavior file was written; rerun the behavior step, or convert the onset yourself with `round(TrialOnset * fs)`.
 
+### Already aligned: the epoch export
+
+`EphysDataset.eventEpochs` does this cutting for you, with the documented sample and spike-window rules, and the Export step's `epochs` format saves the result. Each epoch is one row of `trials`, and the signals and spike times are indexed by the same rows:
+
+```matlab
+E   = out.Epochs.epochs;                                     % or: E = P.Datasets(1).eventEpochs(EventSource="behavior")
+ok  = E.trials.EpochComplete;                                % windows that fit inside the recording
+erp = mean(E.signals.LFP.data(:, ok, 1), 2);                 % [nTime x nEpochs x nChan] -> one channel's mean
+plot(E.signals.LFP.t, erp); xline(0, 'r');
+raster = E.units(1).times;                                   % {1 x nEpochs}, seconds from each onset
+```
+
+With `EventSource = "behavior"` the behavior trial columns ride along in `E.trials`, so a condition is a logical index (`E.trials.TrialType == 1`). The fields are listed in [File formats](File-Formats#epoch-export) and the options in [Analysis toolbox exports](Analysis-Toolbox-Exports#event-organized-epoch-data).
+
+### Quick-look figures
+
+For PSTHs, rasters, evoked potentials, tuning curves and reports over many datasets, without writing the loops above, use the `analysis/` module: it reads the same outputs through `DatasetOutputs` ([Analysis scripting](Analysis-Scripting), [Analysis app](Analysis-App)).
+
 ## Scanning many datasets
 
 ```matlab
@@ -150,5 +170,6 @@ Every file's variables are listed in [Output files](Output-Files) and [File form
 ## Related
 
 - [API: DatasetOutputs](API-DatasetOutputs) — every property, option and error.
-- [Analysis toolbox exports](Analysis-Toolbox-Exports) — analysis with the exported files.
+- [Analysis toolbox exports](Analysis-Toolbox-Exports) — analysis with the exported files, and the epoch export.
+- [Analysis scripting](Analysis-Scripting) — quick-look figures and reports from these outputs.
 - [Behavior and trial pairing](Behavior-and-Trial-Pairing) — where the trial columns come from.

@@ -78,7 +78,7 @@ How exclusions reach each step:
 | Step | Effect of excluded channels |
 | --- | --- |
 | Sorting (SpikeInterface engine) | passed to SpikeInterface together with its automatically detected bad channels. Both are removed or interpolated, following **Action** on the [Sorting tab](Sorting-Tab) |
-| Sorting (`.bin` engine, scripts) | a derived probe map without those sites is written next to the results; the original map is never changed |
+| Sorting (native Kilosort4 engine) | a derived probe map without those sites is written next to the results; the original map is never changed |
 | Signals | follows **Manifest exclusions** on the [Signals tab](Signals-Tab): `ignore`, `drop` or `interpolate` |
 | Spikes (threshold detection) | skipped when **Channels** is *all except manifest exclusions* on the [Spikes tab](Spikes-Tab) |
 

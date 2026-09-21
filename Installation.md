@@ -10,7 +10,8 @@ This page sets up a Windows 11 machine to run `EphysPreprocessingApp` end to end
 | Statistics and Machine Learning Toolbox | `zscore`, for automatic bad-channel detection in derived signals | Optional |
 | Image Processing Toolbox | `bwlabel` for digital events (there is a fallback) | Optional |
 | Miniconda (Windows) | Hosts the Python environments below | For sorting / probe design |
-| `kilosort` conda env: spikeinterface, kilosort, probeinterface, neo, torch | The Sorting step and the probe designer | For sorting / probe design |
+| `kilosort` conda env: spikeinterface, kilosort, probeinterface, neo, torch | The Sorting step (either engine) and the probe designer | For sorting / probe design |
+| `h5py` in the `kilosort` env | Sorting Open Ephys NWB sessions with the SpikeInterface engine | Only for that |
 | NVIDIA GPU and driver | Kilosort4 is much faster on a GPU | Recommended |
 | `phy` conda env | Manual curation of sorting results | Optional |
 | [FieldTrip](https://www.fieldtriptoolbox.org/) | Validating and analyzing the FieldTrip export | Optional |
@@ -31,7 +32,7 @@ This page sets up a Windows 11 machine to run `EphysPreprocessingApp` end to end
    ```matlab
    addpath_nogit('C:\src\ephys_analysis')
    ```
-   This adds the repository and every subfolder (`pipeline/`, `vendor/` and the bundled `toolboxes/chronux`) and skips `.git` folders. Run `savepath` if you want it to persist, or run the line at the start of each session (for example in `startup.m`).
+   This adds the repository and every subfolder (`pipeline/`, `analysis/` for the analysis app, `vendor/` and the bundled `toolboxes/chronux`) and skips `.git` folders. Run `savepath` if you want it to persist, or run the line at the start of each session (for example in `startup.m`).
 
    > **Shadowed functions.** The bundled Chronux brings its own `findpeaks`, and its `locfit` add-on brings `predict`, `residuals` and `aic`. With the whole repository on the path, these come before the MATLAB toolbox functions of the same name. The pipeline calls none of them. If your own code needs the Signal Processing Toolbox `findpeaks`, remove Chronux from the path in that session: `rmpath(genpath('C:\src\ephys_analysis\toolboxes\chronux'))`.
 
@@ -65,6 +66,11 @@ Kilosort4 runs on CPU, but slowly for anything beyond a test. With an NVIDIA GPU
    python -c "import spikeinterface, kilosort, probeinterface, torch; print(torch.cuda.is_available())"
    ```
    It prints `True` with a working GPU build and `False` (no error) on CPU.
+6. Optional, for Open Ephys sessions recorded in the **NWB** format and sorted with the SpikeInterface engine (the default):
+   ```bat
+   conda install -n kilosort h5py
+   ```
+   Open Ephys Binary and Open Ephys format sessions need nothing extra, and the native Kilosort4 engine reads NWB files in MATLAB.
 
 Conda does **not** need to be on the Windows `PATH`: the app calls the environment's `python.exe` by its full path.
 
@@ -89,7 +95,8 @@ Skip this if you won't curate by hand. Kilosort4 writes phy-format output either
 2. On the [Sorting tab](Sorting-Tab):
    - **Python exe**: a new config is filled in with `...\miniconda3\envs\kilosort\python.exe` when that file exists in a standard location. Otherwise browse to it with **...**. The path is part of the pipeline config (`Sorting.PythonExe`), so save the config (**File → Save config**).
    - **Conda env**: leave blank. The Python exe already points inside the environment. When set, commands run through `conda run -n <env>`.
-   - **Phy command**: leave blank for the default, `conda run -n phy phy` (needs `conda` on `PATH`). Use `phy` if phy is on `PATH`, or `conda run -n <name> phy` for another environment name. This is an app preference, not part of the config.
+   - **Engine**: leave **SpikeInterface + Kilosort4** unless you want Kilosort4 to sort a `.bin` copy of the recording natively ([Sorting tab](Sorting-Tab#what-a-sorting-run-does)). Both use the same environment.
+   - **Phy command**: leave blank for the default: the `phy` executable of the `phy` environment from step 5, found next to the Python exe's conda install (also through `CONDA_EXE` or the usual per-user install folders), else `conda run -n phy phy` (which needs `conda` on `PATH`). Use `phy` if phy is on `PATH`, or `conda run -n <name> phy` for another environment name. This is an app preference, not part of the config.
 
 ## 7. Verify
 
@@ -102,7 +109,7 @@ run_all_tests
 
 Then check the sorting environment against a recording without sorting anything:
 
-1. On the Sorting tab, tick **Dry run**. **Run this step** then writes `si_config.json` and a copy of `run_si_ks4.py` into `<output folder>\kilosort4\` without launching Python.
+1. On the Sorting tab, with the SpikeInterface engine, tick **Dry run**. **Run this step** then writes `si_config.json` and a copy of `run_si_ks4.py` into `<output folder>\kilosort4\` without launching Python.
 2. In a terminal, run the driver in check mode:
    ```bat
    "<PythonExe>" "<output folder>\kilosort4\run_si_ks4.py" "<output folder>\kilosort4\si_config.json" --check

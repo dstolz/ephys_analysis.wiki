@@ -57,7 +57,7 @@ Tested by [`test_FieldTripExport.m`](https://github.com/dstolz/ephys_analysis/bl
 
 | Method | Description |
 | --- | --- |
-| [`data = raw(S, sig, opts)`](#fieldtripexportfieldtripexport) | Build FieldTrip data structures from this pipeline's data. |
+| [`obj = FieldTripExport()`](#fieldtripexportfieldtripexport) | Build FieldTrip data structures from this pipeline's data. *(no explicit constructor)* |
 
 #### Static methods
 
@@ -82,21 +82,12 @@ Tested by [`test_FieldTripExport.m`](https://github.com/dstolz/ephys_analysis/bl
 ##### FieldTripExport.FieldTripExport
 
 ```matlab
-data = raw(S, sig, opts)
+obj = FieldTripExport()
 ```
 
 Build FieldTrip data structures from this pipeline's data.
 
 Source: [pipeline/@FieldTripExport/FieldTripExport.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@FieldTripExport/FieldTripExport.m)
-
-| Argument | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `S` | `(1,1) struct` | *(required)* |  |
-| `sig` | `(1,1) string` | *(required)* | one of `"LFP"`, `"MUA"`, `"SPIKE"`, `"AUX"` |
-
-| Name-value option | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `Class` | `(1,1) string` | `"double"` | one of `"double"`, `"single"` |
 
 <details><summary>Help text</summary>
 
@@ -173,11 +164,11 @@ FieldTrip raw structure for one signal of a toMat extract.
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `S` | `(1,1) struct` | *(required)* |  |
-| `sig` | `(1,1) string` | *(required)* | one of `"LFP"`, `"MUA"`, `"SPIKE"`, `"AUX"` |
+| `sig` | `(1,1) string` | *(required)* | `mustBeMember(sig, ["LFP","MUA","SPIKE","AUX"])` |
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `Class` | `(1,1) string` | `"double"` | one of `"double"`, `"single"` |
+| `Class` | `(1,1) string` | `"double"` | `mustBeMember(opts.Class, ["double","single"])` |
 
 <details><summary>Help text</summary>
 
@@ -231,7 +222,7 @@ Run FieldTrip's own datatype check when FieldTrip is present.
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `s` | `(1,1) struct` | *(required)* |  |
-| `kind` | `(1,1) string` | *(required)* | one of `"raw"`, `"spike"` |
+| `kind` | `(1,1) string` | *(required)* | `mustBeMember(kind, ["raw","spike"])` |
 
 <details><summary>Help text</summary>
 

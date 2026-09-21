@@ -17,15 +17,15 @@ Both return the script text and write the file when `File=` is given.
 | Disabled steps | written commented out | left out |
 | Needs the config file | yes, keep it next to the script | no; the config JSON is embedded in the header comment |
 | Mentions the runner | yes | never (`EphysPipeline(`, `EphysPipelineConfig.load(` and `pipe.` are all absent, and a test enforces it) |
-| Calls | pipeline step methods | `EphysProject` + `refresh`, then `EphysDataset` methods directly: `artifactIntervals`, `runSpikeInterface`, `toMat`, `spikesToMat`, `exportChronux`, `exportFieldTrip`, and the Epsych2 functions |
+| Calls | pipeline step methods | `EphysProject` (with `Recursive` and the `Acquisition` section as a `readerOptions` literal passed as `ReaderOptions`) + `refresh`, then `EphysDataset` methods directly: `artifactIntervals`, `runSpikeInterface` or `runKilosort` (by `Sorting.Engine`), `toMat`, `spikesToMat`, `exportChronux`, `exportFieldTrip`, `exportEpochs` (per `Export.Formats`), and the Epsych2 functions |
 | Override hints | output root, selection and execution mode, as comments | the literals themselves |
 
-Both produce the same output files for the same config: `_extract*.mat`, `_spikes.mat`, `_chronux.mat`, `_fieldtrip.mat` and `si_config.json` match, which the test suite checks.
+Both produce the same output files for the same config: `_extract*.mat`, `_spikes.mat`, `_chronux.mat`, `_fieldtrip.mat` and `si_config.json` match, which the test suite checks (the `_epochs.mat` file and the native Kilosort4 engine are not part of that comparison).
 
 Two things to know about the standalone form:
 
 - it still calls `EphysPipelineConfig`'s **option builders** (`signalOptions`, `spikeChannels`, `exportOptions`) to turn settings into method options, so it is not free of the config class, only of the runner;
-- its behavior section loads and saves the Epsych2 session but **does not pair trials**. With `Behavior.PairTrials` on, a pipeline run writes the pairing columns into `<Name>_behavior.mat` and the standalone script does not. Add `ds.pairTrials` / `behaviorToMat(Pairing=…)` yourself if you need them ([Behavior and trial pairing](Behavior-and-Trial-Pairing)).
+- its behavior section loads and saves the Epsych2 session but **does not pair trials** (so `Behavior.AutoApprove` has no effect either). With `Behavior.PairTrials` on, a pipeline run writes the pairing columns into `<Name>_behavior.mat` and the standalone script does not. An `epochs` export with `EpochSource = "behavior"` needs those columns (`TrialOnset`), so it fails on a behavior file the standalone script wrote. Add `ds.pairTrials` / `behaviorToMat(Pairing=…)` yourself if you need them ([Behavior and trial pairing](Behavior-and-Trial-Pairing)).
 
 ## Helpers
 
@@ -53,7 +53,7 @@ Tested by [`test_EphysPipelineScript.m`](https://github.com/dstolz/ephys_analysi
 
 | Method | Description |
 | --- | --- |
-| [`txt = compact(cfg, opts)`](#ephyspipelinescriptephyspipelinescript) | Generate MATLAB scripts that reproduce a config's run. |
+| [`obj = EphysPipelineScript()`](#ephyspipelinescriptephyspipelinescript) | Generate MATLAB scripts that reproduce a config's run. *(no explicit constructor)* |
 
 #### Static methods
 
@@ -79,21 +79,12 @@ Tested by [`test_EphysPipelineScript.m`](https://github.com/dstolz/ephys_analysi
 ##### EphysPipelineScript.EphysPipelineScript
 
 ```matlab
-txt = compact(cfg, opts)
+obj = EphysPipelineScript()
 ```
 
 Generate MATLAB scripts that reproduce a config's run.
 
 Source: [pipeline/@EphysPipelineScript/EphysPipelineScript.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineScript/EphysPipelineScript.m)
-
-| Argument | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `cfg` | `(1,1) EphysPipelineConfig` | *(required)* |  |
-
-| Name-value option | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `ConfigFile` | `(1,1) string` | `""` |  |
-| `File` | `(1,1) string` | `""` |  |
 
 <details><summary>Help text</summary>
 

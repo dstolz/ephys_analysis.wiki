@@ -16,6 +16,7 @@ The window opens on the **Project** tab with a new, *Untitled* config. The strip
 3. Choose a size:
    - **Standard**: 30 kHz, 16 channels, 12 trials per session, about 250 MB;
    - **Small**: 20 kHz, 8 channels, 6 trials per session, about 40 MB.
+4. Choose a recording format: **Intan RHX** (used below), or an Open Ephys GUI session in the **Open Ephys Binary**, **Open Ephys format** or **Open Ephys NWB** format. An Open Ephys project comes with the Open Ephys name pattern and its TTL lines already named (`TTL4=InTrial`, …), so the rest of this tour works the same.
 
 The app writes four recordings, opens the config it wrote (`synthetic_pipeline.json`) and scans the project. Each recording has the pieces a real session would have:
 
@@ -66,15 +67,18 @@ The recording started during trial 3.
 
 The bars under the table show every digital line over the recording. Right-click the table to add Epsych2 parameters as columns (here `TrialType` and `RespCode`), or the plot to label each trial.
 
+With many recordings, two shortcuts save most of this: tick **Auto approve when the counts match** and the first dataset is approved as soon as it is loaded; **Prefetch ticked** reads the digital lines of every ticked dataset in one go (and, with auto approval, approves each one that needs no cuts), so only the mismatches are left to open. See [Trials tab](Trials-Tab#auto-approval).
+
 ## 4. Run the pipeline
 
 1. On the **Project** tab, tick the first two datasets.
-2. Open the **Run** tab. The **Steps** list shows which steps the synthetic config enables:
+2. Open the **Diagram** tab to see what the config will do to the data, step by step. Click any box to jump to its setting.
+3. Open the **Run** tab. The **Steps** list shows which steps the synthetic config enables:
    - behavior, artifacts, signals, spikes and export are on;
    - sorting is off, because it needs Python.
-3. Press **Validate config**. One warning appears (no output root, so outputs go next to each recording). Warnings don't block a run; errors do.
-4. Press **Plan (writes nothing)** to see what each step would do for each dataset.
-5. Press **Run pipeline**.
+4. Press **Validate config**. One warning appears (no output root, so outputs go next to each recording). Warnings don't block a run; errors do.
+5. Press **Plan (writes nothing)** to see what each step would do for each dataset.
+6. Tick **Show the run diagram** if you want to watch the steps go by, then press **Run pipeline**.
 
 ![Run tab after the pipeline finished](images/app-run-results.png)
 
@@ -128,13 +132,14 @@ units = out.Units;       % sorted units: label, class, channel, times, ...
 T = unitTable(units);    % one table row per unit
 ```
 
-[Loading outputs](Loading-Outputs) covers this in depth.
+[Loading outputs](Loading-Outputs) covers this in depth. For quick-look figures instead (PSTHs, evoked potentials, rates, tuning), open **File → Open analysis app...**; see [Analysis app](Analysis-App).
 
 ## Next: your own recordings
 
-1. Recordings still on the NAS? Copy them with the [Copy tab](Copy-Tab), by hand or with a scheduled copy that brings new sessions over on its own. Otherwise set **Project root** on the [Project tab](Project-Tab) and press **Scan**.
+1. Recordings still on the NAS? Copy them with the [Copy tab](Copy-Tab), by hand or with a scheduled copy that brings new sessions over on its own. Otherwise set **Project root** on the [Project tab](Project-Tab) and press **Scan**. Intan RHX and Open Ephys recordings are both read; for Open Ephys, see [Open Ephys sessions](Project-Tab#open-ephys-sessions).
 2. Set the **Name pattern** so each dataset name splits into subject, date and time. Sorted units are labelled from it.
 3. Assign a probe map and exclude bad channels on the [Probe tab](Probe-Tab).
-4. Match Epsych2 sessions (Project tab, **Behavior** panel), then review the pairings on the [Trials tab](Trials-Tab).
-5. Turn on the steps you want on their tabs, check them on the [Run tab](Run-and-Flow-Tabs), and save the config.
+4. Sessions copied by the Copy tab come with their Epsych2 file associated. Otherwise match them (Project tab, **Behavior** panel). Then review the pairings on the [Trials tab](Trials-Tab).
+5. Turn on the steps you want on their tabs, check them on the [Run tab](Run-and-Flow-Tabs#run-tab), and save the config.
 6. For spike sorting, set up Python ([Installation](Installation), steps 3–6) and use the [Sorting tab](Sorting-Tab).
+7. Once the outputs are written, free the disk space the local raw recordings take on the [Clean up tab](Clean-Up-Tab).

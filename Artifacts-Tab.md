@@ -1,6 +1,6 @@
 The **Artifacts** tab sets up automatic artifact detection and lists the artifact periods you marked by hand. Artifact periods are used by two steps:
 
-- **Sorting** zeroes them in the recording that Kilosort4 sorts, using SpikeInterface `silence_periods`;
+- **Sorting** zeroes them in the recording that Kilosort4 sorts: with SpikeInterface `silence_periods`, or in the `.bin` the native engine writes;
 - **Spikes** drops threshold detections inside them.
 
 Recording files are never modified.
@@ -27,7 +27,7 @@ Recording files are never modified.
 | **Pad (ms)** | each period is widened by this much on both sides | `Artifacts.PadMs` |
 | **Min channels** | how many channels must be flagged at the same sample | `Artifacts.MinChannels` |
 | **High-pass before detecting** + **High-pass (Hz)** | detect on a high-passed copy of each chunk (4th-order Butterworth, zero phase) | `Artifacts.Filter`, `FilterCutoff` |
-| **Silence in sorting (SpikeInterface silence_periods)** | automatic periods reach the Sorting step | `Artifacts.ApplyToSorting` |
+| **Silence in sorting (SpikeInterface silence_periods)** | automatic periods reach the Sorting step (whichever engine; the label names the SpikeInterface one) | `Artifacts.ApplyToSorting` |
 | **Reject detected spikes inside the periods** | automatic periods reach the Spikes step | `Artifacts.ApplyToSpikes` |
 | **Cache intervals (&lt;Name&gt;_artifacts.json)** | save the detected periods so later runs reuse them | `Artifacts.CacheIntervals` |
 | **Detect / Preview** | runs the detector over the active dataset and shows what it would flag. Writes nothing | |
@@ -54,7 +54,7 @@ The detector works **chunk by chunk** as it streams the recording: each file, or
 - **Preview summary**: the method and settings, the duration analyzed, the samples blanked and their percentage, the number of intervals, and the worst channel;
 - a per-channel table: **Ch**, **Name**, **#Samples** flagged on that channel, **% of duration**.
 
-The per-channel counts are before the **Min channels** combination, so they show which channels drive the detections. The preview reads the data but writes nothing. It uses the process pool when **Parallel** is ticked on the [Run tab](Run-and-Flow-Tabs); the result is the same either way.
+The per-channel counts are before the **Min channels** combination, so they show which channels drive the detections. The preview reads the data but writes nothing. It uses the process pool when **Parallel** is ticked on the [Run tab](Run-and-Flow-Tabs#run-tab); the result is the same either way.
 
 ## Manual periods
 
@@ -71,12 +71,12 @@ The `artifacts` step computes the automatic periods for each ticked dataset and 
 
 Then:
 
-- **Sorting** silences the manual periods plus the automatic ones (when **Silence in sorting** is on). The list actually used is recorded in `kilosort4/si_config.json`.
+- **Sorting** silences the manual periods plus the automatic ones (when **Silence in sorting** is on). The list actually used is recorded in `kilosort4/si_config.json` (SpikeInterface engine); with the native engine, the `.bin` sidecar `<Name>.json` records what was zeroed. A dataset whose periods cover more than half the recording is not sorted: Kilosort4 would find no spikes.
 - **Spikes** drops detected events inside the manual periods plus the automatic ones (when **Reject detected spikes inside the periods** is on), provided **Reject events inside artifact periods** is on in the [Spikes tab](Spikes-Tab). Sorted units are not filtered.
 
 With automatic detection enabled, a background Sorting run still scans the recording **in MATLAB first**, synchronously, before Python is launched. The cache makes the next launch quick.
 
-The [Flow tab](Run-and-Flow-Tabs#flow-tab) draws this path: the detector stages, the cached intervals, and where the periods go (orange).
+The [Diagram tab](Run-and-Flow-Tabs#flow-tab) draws this path: the detector stages, the cached intervals, and where the periods go (orange). Click a box there to come back to its setting here.
 
 ## Scripting
 

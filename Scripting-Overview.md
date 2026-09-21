@@ -12,12 +12,13 @@ flowchart TD
     PIPE["EphysPipeline<br/>plan / run / cancel"]
     PRJ["EphysProject<br/>many recordings under a root"]
     DS["EphysDataset<br/>one recording"]
-    RD["EphysReader<br/>IntanReader · BinaryReader"]
+    RD["EphysReader<br/>IntanReader · OpenEphysReader · BinaryReader"]
     OUT["DatasetOutputs<br/>the files a dataset produced"]
     CX["ChronuxDataset"]
     FT["FieldTripExport"]
     APP["EphysPreprocessingApp<br/>GUI"]
     SCR["EphysPipelineScript<br/>generated .m scripts"]
+    ANA["analysis/<br/>EphysAnalysisConfig · Runner · App"]
     APP --> CFG
     SCR -.generates.-> PIPE
     CFG --> PIPE
@@ -27,6 +28,7 @@ flowchart TD
     DS --> OUT
     DS --> CX
     DS --> FT
+    OUT --> ANA
 ```
 
 | Class | Kind | Use it for |
@@ -35,12 +37,13 @@ flowchart TD
 | [`EphysPipeline`](API-EphysPipeline) | handle | running a config over a project: `plan`, `run`, per-step methods, progress, cancel |
 | [`EphysProject`](API-EphysProject) | handle | finding recordings under a root, refreshing metadata and manifests, dataset keys |
 | [`EphysDataset`](API-EphysDataset) | handle | one recording: reading, filtering, artifacts, spike detection, sorting, derived signals, exports, its manifest |
-| [`EphysReader`](API-Readers) and its subclasses | handle | the acquisition layer: Intan RHD, the universal binary format, or your own |
+| [`EphysReader`](API-Readers) and its subclasses | handle | the acquisition layer: Intan RHD, Open Ephys GUI sessions (Binary, Open Ephys and NWB formats), the universal binary format, or your own |
 | [`DatasetOutputs`](API-DatasetOutputs) | handle | finding and loading a dataset's processed files |
 | [`DatasetTracker`](API-DatasetTracker) | handle | a read-only inventory of a folder: recordings, probes, `.bin` files, Kilosort4 runs |
 | [`ChronuxDataset`](API-ChronuxDataset) | handle | handing data to Chronux functions |
 | [`FieldTripExport`](API-FieldTripExport) | static | building FieldTrip structures |
 | [`EphysPipelineScript`](API-EphysPipelineScript) | static | generating scripts from a config |
+| [`EphysAnalysisConfig`](API-EphysAnalysisConfig), [`EphysAnalysisRunner`](API-EphysAnalysisRunner), [`EphysAnalysisScript`](API-EphysAnalysisScript) | value / handle / static | quick-look figures and reports drawn from the pipeline's outputs (the `analysis/` folder; [Analysis scripting](Analysis-Scripting)) |
 
 ## Four ways to run the same processing
 
@@ -67,7 +70,7 @@ cfg.Project.Root        = "D:\EPHYS\SUBJ-ID-1255";
 cfg.Project.OutputRoot  = "D:\EPHYS\out";
 cfg.Signals.Enabled     = true;
 cfg.Spikes.Enabled      = true;   cfg.Spikes.Source  = "both";
-cfg.Export.Enabled      = true;   cfg.Export.Formats = ["chronux" "fieldtrip"];
+cfg.Export.Enabled      = true;   cfg.Export.Formats = ["chronux" "fieldtrip" "epochs"];
 cfg = cfg.save("D:\EPHYS\out\lfp_spikes.json");
 R = EphysPipeline(cfg).run();
 ```
@@ -102,7 +105,7 @@ See [Working with datasets](Working-with-Datasets).
 
 | Kind of setting | Lives in | Reached from code by |
 | --- | --- | --- |
-| Step settings, enabled steps, project root and output root, dataset selection, name pattern | the **config** (`.json`) | `EphysPipelineConfig` |
+| Step settings, enabled steps, project root and output root, dataset selection, name pattern, reader options (`Acquisition`), digital-line names | the **config** (`.json`) | `EphysPipelineConfig` |
 | Per-recording state: probe map, excluded channels, manual artifact periods, sorted-output folder, Epsych2 session, approved trial cuts | each dataset's **manifest** (`<Name>_manifest.json`, in the recording folder) | `EphysDataset` properties; restored by `EphysProject.refresh` |
 | GUI-only preferences | MATLAB preferences | not used by scripts |
 
@@ -128,10 +131,11 @@ All times are **recording-relative**: the first sample of the first file is `t =
 | Where | Base |
 | --- | --- |
 | MATLAB channel lists (`ExcludeChannels`, `KeepChannels`, `ChannelOrder`, `units.channel`) | 1-based, in header order |
-| probe `chanMap`, `si_config.json` `exclude_channels` | 0-based |
+| `ChannelNumbers`, `units.channelNumber` (hardware numbers: `A-012` → 12, Open Ephys `CH13` → 12) | 0-based |
+| probe `chanMap` (matched to channel numbers), `si_config.json` `exclude_channels` (positions) | 0-based |
 | `units.ksChannel` | 1-based among the channels that were sorted |
 
-**Files.** Source recordings are never modified. The only file written into a recording folder is its manifest. `.mat` outputs are written to `~<name>.partial.mat` and renamed only after a clean save, so an interrupted run leaves no complete-looking file.
+**Files.** Source recordings are never modified. The pipeline writes into a recording folder only its manifest and, for Open Ephys sessions in `"separate"` mode, the part folders. `.mat` outputs are written to `~<name>.partial.mat` and renamed only after a clean save, so an interrupted run leaves no complete-looking file.
 
 **Errors** use identifiers you can catch: `Class:method:Reason` for methods in their own file (`EphysDataset:detectSpikes:BandAboveNyquist`), `Class:Reason` otherwise (`EphysPipeline:Cancelled`).
 
@@ -139,7 +143,7 @@ All times are **recording-relative**: the first sample of the first file is `t =
 
 | Signature | Used by |
 | --- | --- |
-| `fcn(evt)` with fields `step`, `dataset`, `index`, `count`, `done`, `total`, `message` | `EphysPipeline.ProgressFcn` |
+| `fcn(evt)` with fields `step`, `dataset`, `index`, `count`, `done`, `total`, `message`; one event with `dataset = ""`, `index = 0` as each step starts | `EphysPipeline.ProgressFcn` |
 | `fcn(i, n, name)` before item *i* | `EphysProject.refresh`, `readData`, `detectSpikes`, `artifactIntervals`, `analyzeArtifacts` |
 | `fcn(nDone, nTotal, message)` | `deriveSignals`, `toMat`, `spikesToMat` |
 
@@ -156,7 +160,8 @@ Throwing from a progress function aborts the operation, which is how **Cancel** 
 | Read recordings, detect spikes, write your own step | [Working with datasets](Working-with-Datasets) |
 | Load what the pipeline wrote; unit tables; trial-aligned analysis | [Loading outputs](Loading-Outputs) |
 | Epsych2 sessions and trial pairing | [Behavior and trial pairing](Behavior-and-Trial-Pairing) |
-| Analysis toolbox exports | [Analysis toolbox exports](Analysis-Toolbox-Exports) |
-| Data from another acquisition system | [Custom recording formats](Custom-Recording-Formats) |
+| Analysis-toolbox exports and event-organized (epoch) data | [Analysis toolbox exports](Analysis-Toolbox-Exports) |
+| Open Ephys sessions, or data from another acquisition system | [Custom recording formats](Custom-Recording-Formats) |
 | Test data without a rig | [Synthetic test data](Synthetic-Test-Data) |
+| Quick-look figures and reports from the outputs | [Analysis scripting](Analysis-Scripting), [Analysis configs](Analysis-Configs) |
 | How the code is organized, and how to extend it | [Architecture](Architecture), [Extending the pipeline](Extending-the-Pipeline) |

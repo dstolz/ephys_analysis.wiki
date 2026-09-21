@@ -18,11 +18,12 @@ sch = CopySchedule(Folder="C:\tmp\sched", TaskName="\ephys_analysis_test\t");   
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `Subjects` | none | subject IDs (string array); one string of IDs separated by commas, semicolons or spaces also works |
-| `EpsychRoot`, `IntanRoot`, `DestRoot` | `S:/RIG3_Backup_2025/epsych_files/Data`, `S:/RIG3_Backup_2025/intan_files/Data`, `D:/EPHYS` | the source roots and the destination, as for [`findCopySessions`](API-Functions#findcopysessions) |
+| `EpsychRoot`, `DestRoot` | `S:/RIG3_Backup_2025/epsych_files/Data`, `D:/EPHYS` | the ePsych source root and the destination, as for [`findCopySessions`](API-Functions#findcopysessions) |
+| `RecordingRoots` | `S:/RIG3_Backup_2025/intan_files/Data` | the roots of the recording folders: a string array, or one string of roots separated by semicolons. Folder names are matched with `findCopySessions`' default `NamePatterns` (Intan RHX and Open Ephys GUI) |
 | `MaxLeadMin`, `MaxLagMin`, `MarginSec`, `MinDurationMin` | 10, 2, 30, 2 | the pairing (minutes, minutes, seconds, minutes) |
 | `Verify` | `"size"` | `"size"` \| `"hash"`, as for [`copySessions`](API-Functions#copysessions) |
 | `IfExists` | `"resume"` | `"resume"` \| `"skip"` \| `"error"` |
-| `IncludeUnpaired` | `false` | also copy Intan-only and ePsych-only sessions |
+| `IncludeUnpaired` | `false` | also copy recording-only and ePsych-only sessions |
 | `EveryMin` | 60 | minutes between runs, 5 to 1440. Runs are on the clock: the first is at the next multiple of the interval since midnight |
 | `LookBackDays` | 3 | each run searches the days `[today - LookBackDays + 1, today]` |
 | `QuietMin` | 15 | minutes a session's source must have been unchanged before it is copied (`copySessions` `MinQuietTime`) |
@@ -66,7 +67,7 @@ The work itself is `out = CopySchedule.copyNew(s)`, which a script can call in i
 | `copied`, `already_present`, `failed`, `cancelled` | as `copySessions` reports them |
 | `skipped` | its source changed within `QuietMin`, or another copy batch is writing its folder at that moment |
 | `ambiguous` | an ambiguous pairing: never copied automatically |
-| `unpaired` | Intan only or ePsych only, unless `IncludeUnpaired` |
+| `unpaired` | recording only or ePsych only, unless `IncludeUnpaired` |
 | `needs_stitching` | a paired recording with an ePsych-only file that starts during it (between its start and its start plus its duration), and that file: ePsych was restarted, and the files are to be stitched by hand |
 | `stitched_by_hand` | its destination was copied by hand as a stitched session (`session_manifest.json` has `pairingStatus` `"stitched"`); copying the paired row would add a second behavior file to the folder |
 
@@ -123,13 +124,13 @@ Tested by [`test_CopySessions.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `Folder` | `(1,1) string` | SetAccess=immutable | the settings, the log and the last run's summary |
 | `TaskName` | `(1,1) string` | SetAccess=immutable | the Windows Task Scheduler task, with its folder |
 | `TaskFolder` | = `"\ephys_analysis"` | Constant |  |
-| `Statuses` | = `["copied", "already_present", "skipped", "failed", "cancelled", "ambiguous", "unpaired", "needs_stitching", "stitched_by_hand"]` | Constant | What a run can do with a session: copySessions' CopyStatus values, then the reasons a run leaves one alone. |
+| `Statuses` | = `["copied", "already_present", "skipped", "failed", "cancelled", "ambiguous", "unpaired", "needs_stitching", "stitched_by …` | Constant | What a run can do with a session: copySessions' CopyStatus values, then the reasons a run leaves one alone. |
 
 #### Constructor
 
 | Method | Description |
 | --- | --- |
-| [`obj = CopySchedule(opts)`](#copyschedulecopyschedule) | This Windows user's schedule, or one elsewhere (for tests). |
+| [`obj = CopySchedule(opts)`](#copyschedulecopyschedule) | Copy new sessions from the source at an interval, without MATLAB open. |
 
 #### Public methods
 
@@ -151,7 +152,7 @@ Tested by [`test_CopySessions.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`s = countText(status)`](#copyschedulecounttext) | "2 copied, 1 already present" for a list of session statuses. |
 | [`f = defaultFolder()`](#copyscheduledefaultfolder) | %LOCALAPPDATA%\ephys_analysis\copy_schedule (tempdir without LOCALAPPDATA). |
 | [`s = defaults()`](#copyscheduledefaults) | The settings of a new schedule (see the class help). |
-| [`n = defaultTaskName()`](#copyscheduledefaulttaskname) | "\ephys_analysis\Copy sessions (<user>)": one task per Windows user. |
+| [`n = defaultTaskName()`](#copyscheduledefaulttaskname) | "\ephys_analysis\Copy sessions (&lt;user&gt;)": one task per Windows user. |
 | [`s = normalize(s)`](#copyschedulenormalize) | Settings with the defaults filled in, types fixed and values checked. |
 | [`code = runTask(file)`](#copyscheduleruntask) | One scheduled run, as the task runs it: returns MATLAB's exit code. |
 | [`xml = taskXml(s, taskName, settingsFile)`](#copyscheduletaskxml) | The Task Scheduler definition (XML, schema 1.2) of a schedule. |
@@ -165,7 +166,7 @@ Tested by [`test_CopySessions.m`](https://github.com/dstolz/ephys_analysis/blob/
 obj = CopySchedule(opts)
 ```
 
-This Windows user's schedule, or one elsewhere (for tests).
+Copy new sessions from the source at an interval, without MATLAB open.
 
 Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/CopySchedule.m)
 
@@ -202,7 +203,7 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
   What a run copies. For each subject, the sessions of the days
   [today - LookBackDays + 1, today] are found and paired as Find sessions
   pairs them, and the paired ones are copied (IncludeUnpaired adds the
-  Intan-only and ePsych-only ones) with IfExists and Verify as set: a
+  recording-only and ePsych-only ones) with IfExists and Verify as set: a
   session already copied is recognised by its sizes and left alone, and
   one copied part way is completed. A run leaves alone, and reports:
     ambiguous         a pairing that is ambiguous (never copied
@@ -212,7 +213,7 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
                       files are to be stitched by hand on the Copy tab
     stitched_by_hand  a session whose copy was made by hand, stitched
                       (its session_manifest.json says so)
-    unpaired          an Intan-only or ePsych-only session, unless
+    unpaired          a recording-only or ePsych-only session, unless
                       IncludeUnpaired
     skipped           a session whose source changed within the last
                       QuietMin minutes (still being recorded, or synced
@@ -221,7 +222,11 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
 
   Settings (CopySchedule.defaults)
     Subjects          subject IDs (string array)
-    EpsychRoot, IntanRoot, DestRoot
+    EpsychRoot, DestRoot
+    RecordingRoots    roots of the recording folders (string array, or one
+                      string of them separated by semicolons); the folder
+                      names are matched with findCopySessions' default
+                      NamePatterns (Intan RHX and Open Ephys GUI)
     MaxLeadMin, MaxLagMin, MarginSec, MinDurationMin
                       pairing, as findCopySessions (minutes / seconds)
     Verify            "size" (default) | "hash"
@@ -266,6 +271,9 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
     startup.m           see above
 
   See also findCopySessions, copySessions, EphysPreprocessingApp.
+
+Constructor:
+  This Windows user's schedule, or one elsewhere (for tests).
 ```
 
 </details>
@@ -334,7 +342,7 @@ The settings of a new schedule (see the class help).
 n = defaultTaskName()
 ```
 
-"\ephys_analysis\Copy sessions (<user>)": one task per Windows user.
+"\ephys_analysis\Copy sessions (&lt;user&gt;)": one task per Windows user.
 
 ##### CopySchedule.logFile
 

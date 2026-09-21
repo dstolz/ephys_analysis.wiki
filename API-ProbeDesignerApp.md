@@ -84,7 +84,7 @@ Library and generate results are written to temporary files, which the designer 
 | `StatusLabel` |  |  |  |
 | `SaveButton` |  |  |  |
 | `CancelButton` |  |  |  |
-| `LibList` | = `struct [0 0]` |  | Cached library listing (struct array: manufacturer, probes) |
+| `LibList` | = `struct('manufacturer', {}, 'probes', {})` |  | Cached library listing (struct array: manufacturer, probes) |
 | `Built` | = `struct('xc', [], 'yc', [], 'kcoords', [], 'n_chan', 0, 'n', 0)` |  | Geometry from the last Fetch/Build (contact order) |
 | `Wiring` | `double` = `[]` |  | 1-based device channel per contact |
 
@@ -114,7 +114,7 @@ Library and generate results are written to temporary files, which the designer 
 | `onWiringEdited(obj, evt)` | private |  |
 | `renderPreview(obj)` | private |  |
 | `setStatus(obj, msg, isError)` | private |  |
-| `writeJsonFile(file, s, opts)` | private | Write a struct as pretty-printed JSON, atomically. |
+| `writeJsonFile(~, s, file)` | private |  |
 
 #### Method details
 

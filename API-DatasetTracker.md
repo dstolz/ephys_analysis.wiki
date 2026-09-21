@@ -10,19 +10,21 @@ Source: [pipeline/@DatasetTracker/DatasetTracker.m](https://github.com/dstolz/ep
 dt = DatasetTracker(folder);                       % scan immediately
 dt = DatasetTracker(folder, AutoRefresh=false);    % call dt.refresh() later
 dt = DatasetTracker(folder, Recursive=false);      % top level only
+dt = DatasetTracker(folder, ReaderOptions=cfg.Acquisition);   % reader options, e.g. Open Ephys mode
 dt = DatasetTracker(folder, Name="SUBJ-ID-1255_260908_103949");
 dt = DatasetTracker.fromDataset(ds);               % tracks ds.Folder
 ```
 
 `Name` defaults to the folder leaf. A missing folder errors `DatasetTracker:NoFolder`, from the constructor and from `refresh()`. `DatasetTracker()` with no arguments returns an empty object.
 
-`EphysDataset.tracker()` and `DatasetTracker.fromDataset(ds)` differ when `OutputDir` is set: `ds.tracker()` scans `ds.outputFolder()` (where outputs are written), `fromDataset` scans `ds.Folder` (the recording). `ds.tracker()` also returns an empty tracker, rather than erroring, when the output folder has not been created yet.
+`EphysDataset.tracker()` and `DatasetTracker.fromDataset(ds)` differ when `OutputDir` is set: `ds.tracker()` scans `ds.outputFolder()` (where outputs are written), `fromDataset` scans `ds.Folder` (the recording). `ds.tracker()` also returns an empty tracker, rather than erroring, when the output folder has not been created yet, and passes the dataset's `ReaderOptions`.
 
 ## Properties
 
 | Property | Access | Meaning |
 | --- | --- | --- |
 | `Root`, `Name`, `Recursive` | public | the directory, its display name, whether sub-folders are scanned (default `true`) |
+| `ReaderOptions` | public | the reader options (the pipeline config's `Acquisition` section) passed to the reader registry; default `struct()`, every reader's defaults |
 | `Recordings`, `ProbeFiles`, `BinFiles`, `KilosortRuns` | read-only | inventory struct arrays |
 | `LastRefreshed` | read-only | time of the last successful scan |
 | `NumRecordings`, `NumProbeFiles`, `NumBinFiles`, `NumKilosortRuns`, `NumRecordingFiles` | dependent | counts; the last sums `NumFiles` across recordings |
@@ -33,7 +35,7 @@ The inventory is a snapshot. Call `dt.refresh()` after new outputs are written. 
 
 ### Recordings
 
-A recording is any folder a registered [acquisition reader](API-Readers) claims: `EphysReader.findAllRecordingFolders` finds the candidates and `EphysReader.forFolder` builds the reader for each. Folders whose reader reports `NumFiles == 0` are dropped. This is the single definition of "a recording" shared with `EphysProject.discover`, so the project, the tracker and the GUI always agree.
+A recording is any folder a registered [acquisition reader](API-Readers) claims (Intan, the universal binary format, Open Ephys sessions, plus registered readers): `EphysReader.findAllRecordingFolders` finds the candidates and `EphysReader.forFolder` builds the reader for each, both with `ReaderOptions`. With the Open Ephys `"separate"` mode a session with several recordings is listed as one folder per recording. Folders whose reader reports `NumFiles == 0` are dropped. This is the single definition of "a recording" shared with `EphysProject.discover`, so the project, the tracker and the GUI always agree.
 
 | Field | Meaning |
 | --- | --- |
@@ -41,8 +43,8 @@ A recording is any folder a registered [acquisition reader](API-Readers) claims:
 | `Folder` | full path |
 | `Files` | the reader's `Files` |
 | `NumFiles` | the reader's `NumFiles` |
-| `Format` | `traditional` \| `one-file-per-signal` \| `one-file-per-channel` \| `binary` |
-| `Reader` | the reader's `Kind`: `"intan"` or `"binary"` |
+| `Format` | the reader's `RecordingFormat`: `traditional` \| `one-file-per-signal` \| `one-file-per-channel` \| `binary` \| `openephys-binary` \| `openephys-legacy` \| `openephys-nwb` |
+| `Reader` | the reader's `Kind`: `"intan"`, `"binary"` or `"openephys"` |
 | `AcqDate` | the reader's `AcqDate` |
 | `Bytes` | total bytes of the names in `Files` |
 | `IsRoot` | the folder is the tracker root |
@@ -51,6 +53,7 @@ Two per-format details matter when reading `Bytes` and `NumFiles`:
 
 - Intan split layouts list only `info.rhd`, with `NumFiles = 1`, so `Bytes` does **not** include the `.dat` files that hold the data.
 - A binary recording lists both `recording.json` and its data file, but still has `NumFiles = 1`; `Bytes` covers both, and `AcqDate` comes from the descriptor's `acq_date` (falling back to the data file's timestamp).
+- An Open Ephys recording lists the data files of its recordings (relative to the folder), but `NumFiles` is the number of recordings it joins, not the number of files; `AcqDate` is the first recording's start.
 
 ### Probe files
 
@@ -96,7 +99,7 @@ A SpikeInterface run shows up as two entries: the bookkeeping folder (`kilosort4
 | Method | Returns |
 | --- | --- |
 | `refresh()` | re-scan and rebuild all four inventories |
-| `ds = recording(idxOrName, AutoMetadata=false)` | an `EphysDataset` for one tracked recording |
+| `ds = recording(idxOrName, AutoMetadata=false)` | an `EphysDataset` for one tracked recording (built without the tracker's `ReaderOptions`; set the dataset's own if they matter) |
 | `probeFile(idx)`, `binFile(idx)` | the full path of the idx-th item (default 1) |
 | `kilosortRun(idx)` | the idx-th run struct |
 | `latestKilosortRun()` | the most recently modified run, preferring runs with results; `[]` when there are none |
@@ -115,8 +118,8 @@ These are public so the other classes reuse one implementation of the scans they
 | Helper | Purpose |
 | --- | --- |
 | `listFiles(root, pattern, recursive)` | `dir` matches with directories excluded |
-| `findRecordings(root, recursive)` | the `Recordings` struct array, through the reader registry |
-| `findRecordingFolders(root, recursive)` | the folder paths only, stable order |
+| `findRecordings(root, recursive, options)` | the `Recordings` struct array, through the reader registry; `options` are the reader options (default `struct()`) |
+| `findRecordingFolders(root, recursive, options)` | the folder paths only, stable order |
 | `readJson(path)` | `jsondecode(fileread(path))`, or `[]` on any failure |
 | `classifyJson(s)` | the artifact kind of a decoded JSON struct |
 | `probeMeta(s)` | `nChan`, `nShank`, `depth`, `notes` from a decoded probe |
@@ -180,14 +183,15 @@ Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blo
 | `Root` | `(1,1) string` = `""` |  | the dataset directory being tracked |
 | `Name` | `(1,1) string` = `""` |  | dataset name (defaults to folder leaf) |
 | `Recursive` | `(1,1) logical` = `true` |  | scan sub-folders (false = top level only) |
-| `Recordings` | `struct` = `struct [0 0]` | SetAccess=protected | Inventory, filled by refresh. See the emptyX static templates for the |
-| `ProbeFiles` | `struct` = `struct [0 0]` | SetAccess=protected |  |
-| `BinFiles` | `struct` = `struct [0 0]` | SetAccess=protected |  |
-| `KilosortRuns` | `struct` = `struct [0 0]` | SetAccess=protected |  |
-| `LastRefreshed` | `datetime` = `datetime [1 1]` | SetAccess=protected | time of the last successful scan |
+| `ReaderOptions` | `struct` = `struct()` |  | reader options (config Acquisition section) |
+| `Recordings` | `struct` = `DatasetTracker.emptyRecordings()` | SetAccess=protected | Inventory, filled by refresh. |
+| `ProbeFiles` | `struct` = `DatasetTracker.emptyProbes()` | SetAccess=protected |  |
+| `BinFiles` | `struct` = `DatasetTracker.emptyBins()` | SetAccess=protected |  |
+| `KilosortRuns` | `struct` = `DatasetTracker.emptyKSRuns()` | SetAccess=protected |  |
+| `LastRefreshed` | `datetime` = `NaT` | SetAccess=protected | time of the last successful scan |
 | `NumRecordings` |  | Dependent | number of recording folders found |
 | `NumProbeFiles` |  | Dependent | number of probe .json maps found |
-| `NumBinFiles` |  | Dependent | number of *.bin files found |
+| `NumBinFiles` |  | Dependent | number of \*.bin files found |
 | `NumKilosortRuns` |  | Dependent | number of kilosort4 output folders found |
 | `NumRecordingFiles` |  | Dependent | total recording files across all recordings |
 
@@ -201,11 +205,11 @@ Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blo
 
 | Method | Description |
 | --- | --- |
-| [`p = binFile(obj, idx)`](#datasettrackerbinfile) | Full path to the idx-th discovered *.bin file. |
+| [`p = binFile(obj, idx)`](#datasettrackerbinfile) | Full path to the idx-th discovered \*.bin file. |
 | [`disp(obj)`](#datasettrackerdisp) | Concise inventory summary. |
-| [`tf = hasBin(obj);      tf = obj.NumBinFiles > 0;     end`](#datasettrackerhasbin) |  |
+| [`tf = hasBin(obj)`](#datasettrackerhasbin) |  |
 | [`tf = hasKilosort(obj)`](#datasettrackerhaskilosort) | True when at least one run produced spike output. |
-| [`tf = hasProbe(obj);    tf = obj.NumProbeFiles > 0;   end`](#datasettrackerhasprobe) |  |
+| [`tf = hasProbe(obj)`](#datasettrackerhasprobe) |  |
 | [`r = kilosortRun(obj, idx)`](#datasettrackerkilosortrun) | The idx-th Kilosort4 run struct (see emptyKSRuns). |
 | [`T = kilosortTable(obj)`](#datasettrackerkilosorttable) | One row per Kilosort4 run (State, HasResults, NumUnits, Dir). |
 | [`r = latestKilosortRun(obj)`](#datasettrackerlatestkilosortrun) | Most-recently-modified run, preferring sorts that |
@@ -219,12 +223,12 @@ Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blo
 | Method | Description |
 | --- | --- |
 | [`kind = classifyJson(s)`](#datasettrackerclassifyjson) | Tag a parsed .json by the pipeline artifact it is. |
-| [`s = emptyBins()`](#datasettrackeremptybins) | 0x0 struct array; one element per *.bin file. |
+| [`s = emptyBins()`](#datasettrackeremptybins) | 0x0 struct array; one element per \*.bin file. |
 | [`s = emptyKSRuns()`](#datasettrackeremptyksruns) | 0x0 struct array; one element per kilosort4 folder. |
 | [`s = emptyProbes()`](#datasettrackeremptyprobes) | 0x0 struct array; one element per probe .json. |
 | [`s = emptyRecordings()`](#datasettrackeremptyrecordings) | 0x0 struct array; one element per recording folder. |
-| [`folders = findRecordingFolders(root, recursive)`](#datasettrackerfindrecordingfolders) | Folders holding a recording (any reader). |
-| [`rec = findRecordings(root, recursive)`](#datasettrackerfindrecordings) | One row per recording folder under ROOT. |
+| [`folders = findRecordingFolders(root, recursive, options)`](#datasettrackerfindrecordingfolders) | Folders holding a recording (any reader). |
+| [`rec = findRecordings(root, recursive, options)`](#datasettrackerfindrecordings) | One row per recording folder under ROOT. |
 | [`dt = fromDataset(ds)`](#datasettrackerfromdataset) | Build a tracker for an existing EphysDataset's folder. |
 | [`D = listFiles(root, pattern, recursive)`](#datasettrackerlistfiles) | Files matching PATTERN under ROOT (recursive or top-level). |
 | [`m = probeMeta(s)`](#datasettrackerprobemeta) | Channel/shank/depth/notes from a parsed probe struct. |
@@ -235,7 +239,7 @@ Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blo
 | Method | Access | Description |
 | --- | --- | --- |
 | `assertIndex(arr, idx, what)` | private, Static |  |
-| `bins = discoverBinFiles(obj)` | private | Find *.bin files and read their JSON sidecars. |
+| `bins = discoverBinFiles(obj)` | private | Find \*.bin files and read their JSON sidecars. |
 | `runs = discoverKilosortRuns(obj)` | private | Find kilosort4 output folders and their state. |
 | `probes = discoverProbeFiles(obj)` | private | Find and classify probe .json maps. |
 | `rec = discoverRecordings(obj)` | private | Recording folders under Root (any reader). |
@@ -262,6 +266,7 @@ Source: [pipeline/@DatasetTracker/DatasetTracker.m](https://github.com/dstolz/ep
 | --- | --- | --- | --- |
 | `Name` | `(1,1) string` | `""` |  |
 | `Recursive` | `(1,1) logical` | `true` |  |
+| `ReaderOptions` | `struct` | `struct()` |  |
 | `AutoRefresh` | `(1,1) logical` | `true` |  |
 
 <details><summary>Help text</summary>
@@ -309,6 +314,9 @@ Source: [pipeline/@DatasetTracker/DatasetTracker.m](https://github.com/dstolz/ep
   field schemas are documented on each emptyX template below.
 
   See also EPHYSDATASET, EPHYSPROJECT, EPHYSPREPROCESSINGAPP.
+
+Constructor:
+  Construct a tracker for one dataset directory.
 ```
 
 </details>
@@ -319,7 +327,7 @@ Source: [pipeline/@DatasetTracker/DatasetTracker.m](https://github.com/dstolz/ep
 p = binFile(obj, idx)
 ```
 
-Full path to the idx-th discovered *.bin file.
+Full path to the idx-th discovered \*.bin file.
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -358,7 +366,7 @@ Concise inventory summary.
 s = emptyBins()
 ```
 
-0x0 struct array; one element per *.bin file.
+0x0 struct array; one element per \*.bin file.
 
 ##### DatasetTracker.emptyKSRuns
 
@@ -387,7 +395,7 @@ s = emptyRecordings()
 ##### DatasetTracker.findRecordingFolders
 
 ```matlab
-folders = findRecordingFolders(root, recursive)
+folders = findRecordingFolders(root, recursive, options)
 ```
 
 Folders holding a recording (any reader).
@@ -396,12 +404,13 @@ Folders holding a recording (any reader).
 | --- | --- | --- | --- |
 | `root` | `(1,1) string` | *(required)* |  |
 | `recursive` | `(1,1) logical` | `true` |  |
+| `options` | `struct` | `struct()` |  |
 
 <details><summary>Help text</summary>
 
 ```text
-  Stable order. Convenience over findRecordings for callers (e.g.
-  EphysProject.discover) that only need the folder paths.
+  Stable order. Convenience over findRecordings for callers that
+  only need the folder paths.
 ```
 
 </details>
@@ -409,7 +418,7 @@ Folders holding a recording (any reader).
 ##### DatasetTracker.findRecordings
 
 ```matlab
-rec = findRecordings(root, recursive)
+rec = findRecordings(root, recursive, options)
 ```
 
 One row per recording folder under ROOT.
@@ -418,15 +427,17 @@ One row per recording folder under ROOT.
 | --- | --- | --- | --- |
 | `root` | `(1,1) string` | *(required)* |  |
 | `recursive` | `(1,1) logical` | `true` |  |
+| `options` | `struct` | `struct()` |  |
 
 <details><summary>Help text</summary>
 
 ```text
   A recording is any folder claimed by a registered EphysReader
   (Intan *.rhd / info.rhd layouts, the universal recording.json
-  format, ...); see EphysReader.findAllRecordingFolders. This is
-  the single definition of "a recording" shared by
-  DatasetTracker.refresh and EphysProject.discover.
+  format, Open Ephys sessions, ...); see
+  EphysReader.findAllRecordingFolders. This is the single
+  definition of "a recording" shared by DatasetTracker.refresh
+  and EphysProject.discover. OPTIONS are the reader options.
 ```
 
 </details>
@@ -446,16 +457,8 @@ Build a tracker for an existing EphysDataset's folder.
 ##### DatasetTracker.hasBin
 
 ```matlab
-tf = hasBin(obj);      tf = obj.NumBinFiles > 0;     end
+tf = hasBin(obj)
 ```
-
-<details><summary>Help text</summary>
-
-```text
-    tf = hasBin(obj)
-```
-
-</details>
 
 ##### DatasetTracker.hasKilosort
 
@@ -468,16 +471,8 @@ True when at least one run produced spike output.
 ##### DatasetTracker.hasProbe
 
 ```matlab
-tf = hasProbe(obj);    tf = obj.NumProbeFiles > 0;   end
+tf = hasProbe(obj)
 ```
-
-<details><summary>Help text</summary>
-
-```text
-    tf = hasProbe(obj)
-```
-
-</details>
 
 ##### DatasetTracker.kilosortRun
 

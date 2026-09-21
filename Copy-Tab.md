@@ -5,9 +5,10 @@ A session is two files written by different programs, possibly on different comp
 | Part | Where it is on the source |
 | --- | --- |
 | Epsych2 (ePsych) behavior file | `<ePsych root>/<SUBJ>/<SUBJ>_<yyMMdd>T<HHmmss>.mat` |
-| Intan RHX recording folder | `<Intan root>/<SUBJ>/<SUBJ>_<yyMMdd>_<HHmmss>/` |
+| the recording: an Intan RHX recording folder | `<recording root>/<SUBJ>/<SUBJ>_<yyMMdd>_<HHmmss>/` |
+| or an Open Ephys GUI session folder (holding `Record Node <id>`) | `<recording root>/<SUBJ>/<SUBJ>_<yyyy-MM-dd>_<HH-mm-ss>[<appended text>]/` |
 
-The tab finds both parts from their names, pairs each recording with its behavior file, and copies each pair to `<Destination>/<SUBJ>/<Intan folder name>/`. Nothing on the source is ever modified, renamed, moved or deleted.
+The tab finds both parts from their names, pairs each recording with its behavior file, and copies each pair to `<Destination>/<SUBJ>/<recording folder name>/`. Nothing on the source is ever modified, renamed, moved or deleted.
 
 ![Copy tab: a scheduled copy that has run, then Find sessions and Preview](images/app-copy-tab.png)
 
@@ -20,22 +21,26 @@ The tab finds both parts from their names, pairs each recording with its behavio
    | Field | Default |
    | --- | --- |
    | **ePsych root** | `S:/RIG3_Backup_2025/epsych_files/Data` |
-   | **Intan root** | `S:/RIG3_Backup_2025/intan_files/Data` |
+   | **Recording roots** | `S:/RIG3_Backup_2025/intan_files/Data`. Several roots are separated by `;` (e.g. an Intan share and an Open Ephys share); **Browse...** adds one to the list |
    | **Destination** | `D:/EPHYS` |
 
-4. Press **Find sessions**. It pairs by name, reads each Intan recording's **Duration** from its headers (for **Min duration**), then the **Trials** of the listed ePsych files. A header that cannot be read is logged and leaves the cell blank.
+4. Press **Find sessions**. It pairs by name, reads each recording's **Duration** from its headers (for **Min duration**), then the **Trials** of the listed ePsych files. A header that cannot be read is logged and leaves the cell blank.
 
-The table lists one row per Intan recording plus one row per ePsych file that has no recording. Rows are sorted by time. The summary line counts them, e.g. `2 paired, 0 stitched, 1 Intan only, 1 ePsych only, 3 ambiguous; 2 ticked.`
+A recording folder is recognised by its name: `<SUBJ>_<yyMMdd>_<HHmmss>` (Intan RHX) or `<SUBJ>_<yyyy-MM-dd>_<HH-mm-ss>` with any appended text (the Open Ephys GUI's session folder), with the subject matched exactly. An Open Ephys session is one row however many recordings it holds: it is copied whole (every Record Node and everything under it), and its duration is that of all its recordings.
+
+The table lists one row per recording plus one row per ePsych file that has no recording. Rows are sorted by time. The summary line counts them, e.g. `2 paired, 0 stitched, 1 recording only, 1 ePsych only, 3 ambiguous; 2 ticked.`
 
 | Column | Meaning |
 | --- | --- |
 | **Copy** | tick to include the row in Preview / Copy selected |
-| **Status** | `paired`, `stitched`, `intan_only`, `epsych_only` or `ambiguous` (below) |
-| **Intan folder**, **Intan time** | the recording folder and the start time in its name |
-| **Duration** | recording length, read from the Intan headers |
+| **Status** | `paired`, `stitched`, `recording_only`, `epsych_only` or `ambiguous` (below) |
+| **Recording folder** | the recording folder |
+| **Format** | which reader reads it: `Intan`, `Open Ephys` or `Binary` (blank when none does) |
+| **Recording time** | the start time in the folder name |
+| **Duration** | recording length, read from its headers (Intan `.rhd` headers and `.dat` sizes; Open Ephys sample counts) |
 | **ePsych file**, **ePsych time** | the behavior file and the start time in its name (a stitched row lists every file, joined by `+`) |
 | **Trials** | number of trials in the ePsych file (the total for a stitched row) |
-| **ePsych - Intan** | the time difference (negative: behavior started first, which is normal) |
+| **ePsych - recording** | the time difference (negative: behavior started first, which is normal) |
 | **Destination** | the local folder the session goes to |
 | **Result**, **Message** | what Preview or Copy did with the row |
 | **Note** | why a row is unpaired or ambiguous; each file's start for a stitched row |
@@ -44,22 +49,22 @@ The log pane under the table records every step, including names in the subject 
 
 ## How recordings and behavior files are paired
 
-Only the timestamps in the names are used. An ePsych file is a candidate for an Intan folder when it starts no more than **Max lead (min)** before the recording (default 10 minutes) and no more than **Max lag (min)** after it (default 2 minutes, which allows for clock skew between the computers).
+Only the timestamps in the names are used. An ePsych file is a candidate for a recording when it starts no more than **Max lead (min)** before the recording (default 10 minutes) and no more than **Max lag (min)** after it (default 2 minutes, which allows for clock skew between the computers).
 
 All candidates are resolved together, one-to-one, nearest |Δt| first. A file therefore goes to the recording it is closest to, not to whichever recording happened to be listed first. When a file has a second candidate whose |Δt| is within **Ambiguity margin (s)** (default 30 s) of the best one, the pairing is not trusted. Every file in that connected group of candidates is marked `ambiguous`, and none of them is paired.
 
-An Intan recording shorter than **Min duration (min)** (default 2; 0 pairs every recording) takes no part in the pairing, so an aborted recording can neither claim the ePsych file nor make the real recording ambiguous. It is listed as `intan_only` with the reason in **Note**. A recording whose headers cannot be read has no known duration and is paired as usual.
+A recording shorter than **Min duration (min)** (default 2; 0 pairs every recording) takes no part in the pairing, so an aborted recording can neither claim the ePsych file nor make the real recording ambiguous. It is listed as `recording_only` with the reason in **Note**. A recording whose headers cannot be read has no known duration and is paired as usual.
 
 | Status | Row colour | Ticked after Find | Copied |
 | --- | --- | --- | --- |
 | `paired` | white | yes | yes |
 | `stitched` | blue | yes, when stitched | yes, with its ePsych files stitched into one |
-| `intan_only` (recording without behavior), `epsych_only` (behavior without recording, e.g. an aborted session) | orange | no | only if you tick it |
+| `recording_only` (recording without behavior), `epsych_only` (behavior without recording, e.g. an aborted session) | orange | no | only if you tick it |
 | `ambiguous` | red | no, and it cannot be ticked | never: pair these files by hand, or stitch them |
 
 ## Stitching ePsych files
 
-When ePsych was stopped and started again during one Intan recording, the recording has several ePsych files, and pairing gives it at most one of them. Select the recording's row and the rows holding its other ePsych files (click, then Ctrl- or Shift-click) and press **Stitch selected rows**. Rows of any status can be merged, including ambiguous rows and a row stitched earlier; the rows must hold exactly one Intan folder and at least two ePsych files. **Unstitch** puts the selected stitched rows back as Find sessions paired them. Stitching and unstitching only change the table.
+When ePsych was stopped and started again during one recording, the recording has several ePsych files, and pairing gives it at most one of them. Select the recording's row and the rows holding its other ePsych files (click, then Ctrl- or Shift-click) and press **Stitch selected rows**. Rows of any status can be merged, including ambiguous rows and a row stitched earlier; the rows must hold exactly one recording folder and at least two ePsych files. **Unstitch** puts the selected stitched rows back as Find sessions paired them. Stitching and unstitching only change the table.
 
 The files are always stitched in chronological order, whatever order the rows are selected in. The copy writes them as one Epsych2 session, `<earliest file name>_stitched.mat`, in place of the individual files, so the session folder holds a single behavior file as usual. **Preview** stitches the files in memory, so files that cannot be stitched (different subjects, a session that starts before the previous one's last trial, no start time) fail the row before anything is copied. The stitched file is checked right after it is written: it must list the same source files and sizes and hold as many trials as they do; with `hash`, its `Data` and `Info` must also equal a fresh stitch of the sources.
 
@@ -71,7 +76,7 @@ The files are always stitched in chronological order, whatever order the rows ar
 | **If it exists** | for a destination folder that exists, is not empty and does not match the source: `resume` (default) completes it, copying only the files that are missing or differ; `skip` leaves it alone; `error` reports it as `failed`. One that already matches is reported `already_present`. A file that is not in the source is never touched |
 | **Preview (dry run)** | reports what a copy would do, including a free-space check and how much of a partial copy is already there. Writes nothing |
 | **Copy selected** | copies the ticked rows **in the background**: the app stays usable while the files move. The button becomes **Cancel copy**, which stops after the file being copied; what has been copied is kept, and `resume` completes it later |
-| **After copying, open the copied sessions as the project** | after a copy with no failed session, sets the Project root to the folder holding the copied (and already present) sessions, scans it and makes the first copied session the active dataset |
+| **After copying, open the copied sessions as the project** | after a copy with no failed session, sets the Project root to the folder holding the copied (and already present) sessions, scans it and makes the first copied session the active dataset (for an Open Ephys session read as one dataset per recording, its first part) |
 
 **How a copy works.**
 
@@ -87,7 +92,7 @@ The files are always stitched in chronological order, whatever order the rows ar
 
 **Session manifest.** Each copied session folder gets a `session_manifest.json`. It records:
 
-- the source and destination paths and both start times with their difference;
+- the source and destination paths, the reader of the recording, and both start times with their difference;
 - the pairing status;
 - every file's size (and checksums when computed), and how many files were already there;
 - for a stitched session, the stitched file and each source ePsych file with its trial count;
@@ -121,7 +126,7 @@ The line under the controls says when the next run is and how the last one went,
 | Status | Session |
 | --- | --- |
 | `ambiguous` | an ambiguous pairing, never copied automatically (as on the tab) |
-| `unpaired` | Intan only or ePsych only |
+| `unpaired` | recording only or ePsych only |
 | `needs_stitching` | a paired recording with another ePsych file that starts during it: ePsych was restarted. Stitch the files on this tab and copy it from here |
 | `stitched_by_hand` | a session copied by hand with stitched ePsych files (its `session_manifest.json` says so): copying its paired row would add a second behavior file to the folder |
 | `skipped` | its source changed within the quiet time, or another copy is writing it at that moment. A later run takes it |
@@ -132,7 +137,9 @@ The line under the controls says when the next run is and how the last one went,
 
 ## After copying
 
-A copied session folder holds the Intan files, the ePsych `.mat` under its original name (or the one stitched file), `session_manifest.json` and `session_copy_robocopy.log`. It is an ordinary recording folder: scan it on the [Project tab](Project-Tab). A dataset with no behavior file associated takes the one Epsych2 file in its own folder when it is scanned, so the **Behavior** column is filled without any behavior search folders.
+A copied session folder holds the recording (the Intan files, or the Open Ephys Record Nodes), the ePsych `.mat` under its original name (or the one stitched file), `session_manifest.json` and `session_copy_robocopy.log`. It is an ordinary recording folder: scan it on the [Project tab](Project-Tab). A dataset with no behavior file associated takes the one Epsych2 file in its own folder when it is scanned, so the **Behavior** column is filled without any behavior search folders. An Open Ephys session needs the Open Ephys options and name pattern of the [Project tab](Project-Tab#open-ephys-sessions).
+
+Because `session_manifest.json` records where each file came from and its size, the [Clean up tab](Clean-Up-Tab) can later delete the local raw recording of a preprocessed session, when the source still holds every file with the same size, and tell you where to copy it back from.
 
 The tab's settings (subject, roots, pairing and copy options, but not the dates) are saved in the app preferences. The scheduled copy keeps its own settings file, which its task reads.
 

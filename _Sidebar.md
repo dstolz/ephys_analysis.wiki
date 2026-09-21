@@ -5,8 +5,8 @@
 - [Quick start](Quick-Start)
 - [App overview](App-Overview)
 - Tabs, in workflow order
-  - [Copy](Copy-Tab) · copy sessions, by hand or on a schedule
-  - [Project](Project-Tab) · scan recordings
+  - [Copy](Copy-Tab) · copy and stitch sessions, by hand or on a schedule
+  - [Project](Project-Tab) · acquisition, scan recordings
   - [Trials](Trials-Tab) · pair behavior trials
   - [Probe](Probe-Tab) · probe maps, exclusions
   - [Artifacts](Artifacts-Tab) · detect, mark
@@ -14,11 +14,17 @@
   - [Signals](Signals-Tab) · LFP / MUA / SPIKE
   - [Spikes](Spikes-Tab) · spike times
   - [Export](Export-Tab) · toolbox formats
-  - [Run and Flow](Run-and-Flow-Tabs)
+  - [Diagram and Run](Run-and-Flow-Tabs)
   - [Visualize](Visualize-Tab) · traces
   - [Review](Review-Tab) · sorted units
+  - [Clean up](Clean-Up-Tab) · free disk space
 - [Output files](Output-Files)
 - [Troubleshooting and FAQ](Troubleshooting-and-FAQ)
+
+**Analysis: look at the results**
+- [Analysis app](Analysis-App)
+- [Analysis configs](Analysis-Configs)
+- [Analysis scripting](Analysis-Scripting)
 
 **Scripting guide: build your own pipelines**
 - [Scripting overview](Scripting-Overview)
@@ -52,3 +58,9 @@
   - [ProbeDesignerApp](API-ProbeDesignerApp)
   - [CopySchedule](API-CopySchedule)
   - [Functions](API-Functions)
+  - Analysis
+    - [EphysAnalysisConfig](API-EphysAnalysisConfig)
+    - [EphysAnalysisRunner](API-EphysAnalysisRunner)
+    - [EphysAnalysisScript](API-EphysAnalysisScript)
+    - [EphysAnalysisApp](API-EphysAnalysisApp)
+    - [Analysis functions](API-Analysis-Functions)

@@ -24,7 +24,7 @@ cx = ChronuxDataset()                                % empty: statics, or a spik
 | `Signal` | Data |
 | --- | --- |
 | `"LFP"`, `"MUA"`, `"SPIKE"`, `"AUX"` | the derived signal: computed with `deriveSignals` for a dataset source, or read from an extract file or struct |
-| `"RAW"` | broadband amplifier data at the recording rate. Only `keepAmpChannels`, `labelField` and `invertedLines` are taken from `SignalOptions` |
+| `"RAW"` | broadband amplifier data at the recording rate. Only `keepAmpChannels`, `labelField`, `lineNames` and `invertedLines` are taken from `SignalOptions` (as `readData`'s `KeepChannels`, `LabelField` and `LineNames`) |
 
 The signal is read **lazily**, on first use; `loadSignal(Force=true)` re-reads after changing `Signal` or `SignalOptions`. `dataTypeOut` must not appear in `SignalOptions` — the `Signal` property selects the signal (`ChronuxDataset:DataTypeOut`).
 
@@ -112,14 +112,14 @@ Tested by [`test_ChronuxDataset.m`](https://github.com/dstolz/ephys_analysis/blo
 
 | Property | Type / default | Attributes | Description |
 | --- | --- | --- | --- |
-| `Signal` | `(1,1) string {@(Signal)mustBeMember(Signal,["LFP","MUA","SPIKE","AUX","RAW"])}` = `"LFP"` |  | Which continuous signal this connector serves. "LFP"/"MUA"/"SPIKE" |
-| `SignalOptions` | `struct` = `struct()` |  | Options forwarded to EphysDataset.deriveSignals when the signal is |
-| `SpikeFs` | `(1,1) double {mustBePositive, mustBeFinite}` = `1000` |  | Sample rate (Hz) of the time grid used for point-process data: it |
+| `Signal` | `(1,1) string {mustBeMember(Signal, ["LFP","MUA","SPIKE","AUX","RAW"])}` = `"LFP"` |  | Which continuous signal this connector serves. |
+| `SignalOptions` | `struct` = `struct()` |  | Options forwarded to EphysDataset.deriveSignals when the signal is loaded (LFP_Fs, LFP_bpLoHi, MUA_bpLoHi, keepAmpChannels, labelField, ...). dataTypeOut must not be set here - use the Signal property. |
+| `SpikeFs` | `(1,1) double {mustBePositive, mustBeFinite}` = `1000` |  | Sample rate (Hz) of the time grid used for point-process data: it becomes params.Fs for spikes / spikeTrials and the default bin rate for binnedSpikes. |
 | `Tapers` | `(1,:) double` = `[3 5]` |  | Chronux params defaults (see makeParams). |
 | `Pad` | `(1,1) double {mustBeInteger}` = `0` |  |  |
-| `Fpass` | `(1,2) double {mustBeNonnegative}` = `[0 Inf]` |  | Inf -> Fs/2 |
+| `Fpass` | `(1,2) double {mustBeNonnegative}` = `[0 Inf]` |  | Inf -&gt; Fs/2 |
 | `Err` | `(1,:) double` = `0` |  |  |
-| `TrialAve` | `(1,1) double {@(TrialAve)mustBeMember(TrialAve,[0,1])}` = `0` |  |  |
+| `TrialAve` | `(1,1) double {mustBeMember(TrialAve, [0 1])}` = `0` |  |  |
 | `Dataset` |  | SetAccess=protected | EphysDataset, or [] for other sources |
 | `SourceType` | `(1,1) string` = `"none"` | SetAccess=protected | "dataset" \| "mat" \| "struct" \| "matrix" \| "none" |
 | `SourceFile` | `(1,1) string` = `""` | SetAccess=protected | .mat path (SourceType "mat") |
@@ -127,7 +127,7 @@ Tested by [`test_ChronuxDataset.m`](https://github.com/dstolz/ephys_analysis/blo
 | `Data` | = `[]` | SetAccess=protected | [nSamples x nChan], microvolts |
 | `Fs` | `(1,1) double` = `NaN` | SetAccess=protected | sample rate of Data (Hz) |
 | `ChannelLabels` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected |  |
-| `Events` | `struct` = `struct()` | SetAccess=protected | dig-in lines -> [k x 2] [t_on t_off] |
+| `Events` | `struct` = `struct()` | SetAccess=protected | dig-in lines -&gt; [k x 2] [t_on t_off] |
 | `Info` | `struct` = `struct()` | SetAccess=protected | provenance of the loaded signal |
 | `Loaded` | `(1,1) logical` = `false` | SetAccess=protected | true once Data is populated |
 | `NumSamples` |  | Dependent | rows of Data (NaN before loading) |
@@ -138,7 +138,7 @@ Tested by [`test_ChronuxDataset.m`](https://github.com/dstolz/ephys_analysis/blo
 
 | Method | Description |
 | --- | --- |
-| [`obj = ChronuxDataset(source, opts)`](#chronuxdatasetchronuxdataset) | Connector: this pipeline's ephys data -> Chronux inputs. |
+| [`obj = ChronuxDataset(source, opts)`](#chronuxdatasetchronuxdataset) | Connector: this pipeline's ephys data -&gt; Chronux inputs. |
 
 #### Public methods
 
@@ -150,8 +150,8 @@ Tested by [`test_ChronuxDataset.m`](https://github.com/dstolz/ephys_analysis/blo
 | [`[onsets, info] = eventOnsets(obj, name, opts)`](#chronuxdataseteventonsets) | Digital-input onsets to use as trial triggers. |
 | [`loadSignal(obj, opts)`](#chronuxdatasetloadsignal) | Read the configured continuous signal into memory (once). |
 | [`p = params(obj, opts)`](#chronuxdatasetparams) | Chronux params struct from this object's settings. |
-| [`[idx, labels] = resolveChannels(obj, sel)`](#chronuxdatasetresolvechannels) | Channel selection -> column indices + labels. |
-| [`[i0, i1] = resolveSampleRange(obj, timeRange)`](#chronuxdatasetresolvesamplerange) | [t0 t1] seconds -> inclusive sample rows. |
+| [`[idx, labels] = resolveChannels(obj, sel)`](#chronuxdatasetresolvechannels) | Channel selection -&gt; column indices + labels. |
+| [`[i0, i1] = resolveSampleRange(obj, timeRange)`](#chronuxdatasetresolvesamplerange) | [t0 t1] seconds -&gt; inclusive sample rows. |
 | [`[data, params, t, info] = spikes(obj, opts)`](#chronuxdatasetspikes) | Spike times as a Chronux point-process struct array. |
 | [`[data, params, t, info] = spikeTrials(obj, onsets, twin, opts)`](#chronuxdatasetspiketrials) | Event-aligned spike times, one Chronux trial per onset. |
 | [`s = summary(obj)`](#chronuxdatasetsummary) | Struct describing what this connector currently holds. |
@@ -166,7 +166,7 @@ Tested by [`test_ChronuxDataset.m`](https://github.com/dstolz/ephys_analysis/blo
 | [`p = makeParams(Fs, opts)`](#chronuxdatasetmakeparams) | Build and validate a Chronux params struct. |
 | [`requireChronux()`](#chronuxdatasetrequirechronux) | Error with an install hint when Chronux is missing. |
 | [`[tapers, info] = tapersFor(halfBandwidthHz, durationSec, opts)`](#chronuxdatasettapersfor) | [TW K] for a wanted spectral resolution and window. |
-| [`S = toPointProcess(times)`](#chronuxdatasettopointprocess) | Spike times -> Chronux point-process struct array. |
+| [`S = toPointProcess(times)`](#chronuxdatasettopointprocess) | Spike times -&gt; Chronux point-process struct array. |
 
 #### Method details
 
@@ -176,7 +176,7 @@ Tested by [`test_ChronuxDataset.m`](https://github.com/dstolz/ephys_analysis/blo
 obj = ChronuxDataset(source, opts)
 ```
 
-Connector: this pipeline's ephys data -> Chronux inputs.
+Connector: this pipeline's ephys data -&gt; Chronux inputs.
 
 Source: [pipeline/@ChronuxDataset/ChronuxDataset.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChronuxDataset/ChronuxDataset.m)
 
@@ -289,6 +289,9 @@ Source: [pipeline/@ChronuxDataset/ChronuxDataset.m](https://github.com/dstolz/ep
 
   See also EPHYSDATASET, ChronuxDataset.tapersFor, ChronuxDataset.makeParams,
   EXTRACT_TRIALS.
+
+Constructor:
+  Construct from a dataset, folder, .mat or matrix.
 ```
 
 </details>
@@ -373,7 +376,7 @@ Cast data to the class Chronux should see.
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `X` |  | *(required)* |  |
-| `want` | `(1,1) string` | *(required)* | one of `"double"`, `"single"`, `"asis"` |
+| `want` | `(1,1) string` | *(required)* | `mustBeMember(want, ["double","single","asis"])` |
 
 <details><summary>Help text</summary>
 
@@ -399,8 +402,8 @@ Source: [pipeline/@ChronuxDataset/continuous.m](https://github.com/dstolz/ephys_
 | --- | --- | --- | --- |
 | `Channels` |  | `[]` |  |
 | `TimeRange` | `(1,2) double` | `[-Inf Inf]` |  |
-| `Detrend` | `(1,1) string` | `"none"` | one of `"none"`, `"constant"`, `"linear"` |
-| `Class` | `(1,1) string` | `"double"` | one of `"double"`, `"single"`, `"asis"` |
+| `Detrend` | `(1,1) string` | `"none"` | `mustBeMember(opts.Detrend,           ["none","constant","linear"])` |
+| `Class` | `(1,1) string` | `"double"` | `mustBeMember(opts.Class,           ["double","single","asis"])` |
 | `Tapers` | `(1,:) double` | `double.empty(1,0)` |  |
 | `Pad` | `double` | `[]` |  |
 | `Fpass` | `(1,:) double` | `double.empty(1,0)` |  |
@@ -551,10 +554,10 @@ Source: [pipeline/@ChronuxDataset/loadSignal.m](https://github.com/dstolz/ephys_
         ChannelLabels info.labels, Events the digital-input events.
     EphysDataset, Signal "RAW"
         EphysDataset.readData, i.e. the broadband amplifier data at the
-        recording rate, unfiltered. Only keepAmpChannels and labelField are
-        honoured from SignalOptions (mapped to KeepChannels /
-        EventLabelField); any other field is an error, because the derived-
-        signal options have no meaning here.
+        recording rate, unfiltered. Only keepAmpChannels, labelField,
+        lineNames and invertedLines are honoured from SignalOptions (mapped
+        to KeepChannels / LabelField / LineNames); any other field is an
+        error, because the derived-signal options have no meaning here.
     EphysDataset, Signal "AUX"
         The same, with the aux (accelerometer) inputs: volts at the aux
         rate, ChannelLabels info.AUX.labels; an error when none were recorded.
@@ -584,7 +587,7 @@ Build and validate a Chronux params struct.
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `Fs` | `(1,1) double` | *(required)* | `mustBePositive`, `mustBeFinite` |
+| `Fs` | `(1,1) double` | *(required)* | `mustBePositive, mustBeFinite` |
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -663,7 +666,7 @@ Error with an install hint when Chronux is missing.
 [idx, labels] = resolveChannels(obj, sel)
 ```
 
-Channel selection -> column indices + labels.
+Channel selection -&gt; column indices + labels.
 
 <details><summary>Help text</summary>
 
@@ -682,7 +685,7 @@ Channel selection -> column indices + labels.
 [i0, i1] = resolveSampleRange(obj, timeRange)
 ```
 
-[t0 t1] seconds -> inclusive sample rows.
+[t0 t1] seconds -&gt; inclusive sample rows.
 
 <details><summary>Help text</summary>
 
@@ -705,14 +708,14 @@ Source: [pipeline/@ChronuxDataset/spikes.m](https://github.com/dstolz/ephys_anal
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `Source` | `(1,1) string` | `"auto"` | one of `"auto"`, `"kilosort"`, `"detect"`, `"times"` |
+| `Source` | `(1,1) string` | `"auto"` | `mustBeMember(opts.Source,           ["auto","kilosort","detect","times"])` |
 | `Times` |  | `[]` |  |
 | `ResultsDir` | `(1,1) string` | `""` |  |
 | `Units` |  | `[]` |  |
 | `Groups` | `(1,:) string` | `string.empty(1,0)` |  |
 | `DetectOptions` | `struct` | `struct()` |  |
 | `TimeRange` | `(1,2) double` | `[-Inf Inf]` |  |
-| `TimeBase` | `(1,1) string` | `"recording"` | one of `"recording"`, `"window"` |
+| `TimeBase` | `(1,1) string` | `"recording"` | `mustBeMember(opts.TimeBase,           ["recording","window"])` |
 | `SpikeFs` | `(1,1) double` | `NaN` |  |
 | `Tapers` | `(1,:) double` | `double.empty(1,0)` |  |
 | `Pad` | `double` | `[]` |  |
@@ -808,8 +811,8 @@ Source: [pipeline/@ChronuxDataset/spikeTrials.m](https://github.com/dstolz/ephys
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Unit` | `double` | `[]` |  |
-| `TimeBase` | `(1,1) string` | `"window"` | one of `"window"`, `"onset"`, `"absolute"` |
-| `Incomplete` | `(1,1) string` | `"drop"` | one of `"drop"`, `"keep"` |
+| `TimeBase` | `(1,1) string` | `"window"` | `mustBeMember(opts.TimeBase,           ["window","onset","absolute"])` |
+| `Incomplete` | `(1,1) string` | `"drop"` | `mustBeMember(opts.Incomplete,           ["drop","keep"])` |
 | `Spikes` |  | `[]` |  |
 | `Source` | `(1,1) string` | `"auto"` |  |
 | `Times` |  | `[]` |  |
@@ -902,12 +905,12 @@ Struct describing what this connector currently holds.
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `halfBandwidthHz` | `(1,1) double` | *(required)* | `mustBePositive`, `mustBeFinite` |
-| `durationSec` | `(1,1) double` | *(required)* | `mustBePositive`, `mustBeFinite` |
+| `halfBandwidthHz` | `(1,1) double` | *(required)* | `mustBePositive, mustBeFinite` |
+| `durationSec` | `(1,1) double` | *(required)* | `mustBePositive, mustBeFinite` |
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `P` | `(1,1) double` | `1` | `mustBeInteger`, `mustBeNonnegative` |
+| `P` | `(1,1) double` | `1` | `mustBeInteger, mustBeNonnegative` |
 
 <details><summary>Help text</summary>
 
@@ -934,7 +937,7 @@ Struct describing what this connector currently holds.
 S = toPointProcess(times)
 ```
 
-Spike times -> Chronux point-process struct array.
+Spike times -&gt; Chronux point-process struct array.
 
 <details><summary>Help text</summary>
 
@@ -967,11 +970,11 @@ Source: [pipeline/@ChronuxDataset/trials.m](https://github.com/dstolz/ephys_anal
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Channels` |  | `[]` |  |
-| `OnsetRule` | `(1,1) string` | `"event"` | one of `"event"`, `"sample"` |
-| `Incomplete` | `(1,1) string` | `"drop"` | one of `"drop"`, `"nan"`, `"error"` |
-| `NonFinite` | `(1,1) string` | `"drop"` | one of `"drop"`, `"keep"`, `"error"` |
-| `Detrend` | `(1,1) string` | `"none"` | one of `"none"`, `"constant"`, `"linear"` |
-| `Class` | `(1,1) string` | `"double"` | one of `"double"`, `"single"`, `"asis"` |
+| `OnsetRule` | `(1,1) string` | `"event"` | `mustBeMember(opts.OnsetRule,           ["event","sample"])` |
+| `Incomplete` | `(1,1) string` | `"drop"` | `mustBeMember(opts.Incomplete,           ["drop","nan","error"])` |
+| `NonFinite` | `(1,1) string` | `"drop"` | `mustBeMember(opts.NonFinite,           ["drop","keep","error"])` |
+| `Detrend` | `(1,1) string` | `"none"` | `mustBeMember(opts.Detrend,           ["none","constant","linear"])` |
+| `Class` | `(1,1) string` | `"double"` | `mustBeMember(opts.Class,           ["double","single","asis"])` |
 | `Tapers` | `(1,:) double` | `double.empty(1,0)` |  |
 | `Pad` | `double` | `[]` |  |
 | `Fpass` | `(1,:) double` | `double.empty(1,0)` |  |

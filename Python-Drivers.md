@@ -7,8 +7,8 @@ conda run -n <CondaEnv> "<PythonExe>" "<script>" <args...>      % when Conda env
 
 | Script | Called by | Needs |
 | --- | --- | --- |
-| [`run_si_ks4.py`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/run_si_ks4.py) | `EphysDataset.runSpikeInterface` (the pipeline's Sorting step) | spikeinterface, probeinterface, neo, kilosort, torch |
-| [`run_ks4.py`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/run_ks4.py) | `EphysDataset.runKilosort` (the `.bin` engine) | kilosort, torch |
+| [`run_si_ks4.py`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/run_si_ks4.py) | `EphysDataset.runSpikeInterface` (the Sorting step with `Sorting.Engine = "spikeinterface"`, the default) | spikeinterface, probeinterface, neo, kilosort, torch; h5py for Open Ephys NWB sessions |
+| [`run_ks4.py`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/run_ks4.py) | `EphysDataset.runKilosort` (the native `.bin` engine: the Sorting step with `Sorting.Engine = "kilosort"`) | kilosort, torch |
 | [`probe_tool.py`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysPreprocessingApp/probe_tool.py) | `EphysPreprocessingApp.runProbeTool`, used by the probe designer | probeinterface |
 
 The two sorting drivers are **copied into each run folder** before they run, so every run keeps the exact script it used. Known-good versions (see [Installation](Installation)): Python 3.11, spikeinterface 0.104.5, kilosort 4.1.7, probeinterface 0.3.2, neo 0.14.4, torch 2.7.1 (CUDA 11.8).
@@ -26,17 +26,20 @@ The config is written by `runSpikeInterface`; its schema is in [File formats](Fi
 1. **Load**, dispatching on `recording.reader`, which comes from the dataset reader's `siRecordingSpec()`:
    - `intan`, split layouts: `info.rhd` through `read_intan`, using the stream whose name contains `amplifier`;
    - `intan`, traditional: every listed `.rhd` that exists, concatenated in the given (chronological) order;
-   - `binary`: the flat channel-major file through `read_binary`, using the descriptor's `dtype`, `n_chan`, `fs`, `gain_to_uV` and `offset`.
+   - `binary`: the flat channel-major file through `read_binary`, using the descriptor's `dtype`, `n_chan`, `fs`, `gain_to_uV` and `offset`;
+   - `openephys-binary`: `read_binary` over each recording's `continuous.dat` (int16, every stream channel), concatenated, then the headstage channels (`channel_indices`) with their `gain_to_uV`;
+   - `openephys-legacy`: `OpenEphysLegacyRecording`, which memory-maps the headstage `.continuous` files as 2070-byte records (big-endian samples), one segment per recording, concatenated;
+   - `openephys-nwb`: `OpenEphysNwbRecording`, which reads the stream's `ElectricalSeries` rows through **h5py**. The kilosort environment does not include h5py: install it (`conda install -n kilosort h5py`) or sort NWB sessions with the native engine, which reads the file in MATLAB.
 
-   Any other value raises an error, so a new reader either returns a binary-shaped spec or gets a branch here.
+   The two Open Ephys classes are defined at module level because SpikeInterface serializes a recording by class path and rebuilds it. Every loader returns the rows the MATLAB reader returns. The channels are then **renamed to their channel numbers** (the spec's `channel_numbers`, the dataset's `ChannelNumbers`); a count mismatch or a repeated number is an error. Any other `reader` raises an error, so a new reader either returns a binary-shaped spec or gets a branch here.
 2. **Unsigned to signed**, when the dtype is unsigned: Kilosort4 refuses unsigned input.
 3. **Crop**: `tmin` / `tmax` are removed from the Kilosort4 settings and applied as a frame slice, because the SpikeInterface wrapper does not accept them.
 4. **Manual exclusions**: `exclude_channels` (0-based positions) are mapped to channel IDs **before** the probe is attached.
-5. **Attach the probe**: `xc`, `yc`, `chanMap` and `kcoords` from the probe `.json` become circular contacts of radius 6 µm. Each `chanMap` value is matched to the recording channel whose ID **ends in that integer** (`A-016` → 16). Probe sites whose number is not in the recording are dropped and logged ("disabled at acquisition?").
+5. **Attach the probe**: `xc`, `yc`, `chanMap` and `kcoords` from the probe `.json` become circular contacts of radius 6 µm. Each `chanMap` value is matched to the recording channel **named by that number** (step 1: `A-016` → 16, `CH17` → 16). Probe sites whose number is not in the recording are dropped and logged ("disabled at acquisition?").
 6. **Band-pass**, when `preprocessing.filter.enabled`.
 7. **Bad channels**: `detect_bad_channels(method)` runs on the band-passed recording when there is one, otherwise on a 300 Hz high-passed copy. Its detections are **unioned** with the manual exclusions, and the union is removed or interpolated per `action`. If the union covers every channel, nothing is removed and a warning is logged.
 8. **Common reference**, when enabled, with the chosen operator. MATLAB then also sets Kilosort4's `do_CAR = false`, so the data is not re-referenced twice.
-9. **Silence artifacts**, when `silence_periods.enabled`: each `[t0 t1]` is shifted by `−tmin`, converted with `round(t·fs)`, clamped to the recording, and periods that end where they start are dropped. The rest are zeroed.
+9. **Silence artifacts**, when `silence_periods.enabled`: each `[t0 t1]` is shifted by `−tmin`, converted with `round(t·fs)`, clamped to the recording, and periods that end where they start are dropped. The share of the recording they cover is logged; over half (`MAX_SILENCED_FRACTION`) the run stops with an error instead of sorting, because Kilosort4 would find no spikes in the zeroed data and fail inside its template SVD. Otherwise they are zeroed.
 
 ### Sorting
 
@@ -48,7 +51,7 @@ The config is written by `runSpikeInterface`; its schema is in [File formats](Fi
 
 | Outcome | `ks4_status.json` | Log line |
 | --- | --- | --- |
-| success | `{"state": "done", "num_units": N, "bad_channels": [...], "dropped_params": [...]}` | `KILOSORT4_DONE units=N` |
+| success | `{"state": "done", "num_units": N, "bad_channels": [<channel numbers, as strings>], "dropped_params": [...]}` | `KILOSORT4_DONE units=N` |
 | failure | `{"state": "error", "message": "...", "traceback": "..."}` | `KILOSORT4_ERROR` |
 
 `--check` builds the recording and the parameter list, prints `CHECK OK: ...` and stops. It writes no status file. This is the fastest way to prove an environment and a recording work together:
@@ -61,12 +64,9 @@ Get those two files without sorting by ticking **Dry run** on the [Sorting tab](
 
 ### Channel-numbering caveat
 
-`chanMap` values are matched to channel IDs by their **trailing integer**, while `exclude_channels` and the `.bin` engine use **positions**. They agree when channel numbers run 0, 1, 2, … with no gaps. They can disagree when:
+`chanMap` values are matched to channel **numbers** (`EphysDataset.ChannelNumbers`), while `exclude_channels` and the native `.bin` engine use **positions**. The two agree when the numbers run 0, 1, 2, … with no gaps. They differ when channels were disabled at acquisition: the SpikeInterface engine then drops the missing sites, while `.bin` rows are positions, so a probe for the native engine must already account for the gap.
 
-- channels were disabled at acquisition, leaving gaps in the numbering;
-- a recording spans more than one port: `A-000` and `B-000` both end in `0`, and the later one wins.
-
-Check the log for dropped probe sites when either applies.
+A recording spanning more than one Intan port (`A-000` and `B-000`) does not give distinct numbers, so its channels are numbered by position and `EphysReader:ChannelNumbersNotUnique` warns; a probe for it must use positions `0..n-1`. Check the log for dropped probe sites when either applies.
 
 ## `run_ks4.py`
 
@@ -74,11 +74,12 @@ Check the log for dropped probe sites when either applies.
 run_ks4.py <settings.json>
 ```
 
-1. Loads the probe with `kilosort.io.load_probe`.
-2. Passes every other key of `settings.json` (except `probe` and `data_dtype`) as Kilosort4 settings.
-3. Calls `kilosort.run_kilosort(...)`, writing phy output into `results_dir`.
+`runKilosort` writes the `.bin` first (with the artifact periods zeroed, unless `BinFile` names an existing one), then `settings.json` and a copy of this script into the run folder.
 
-It writes the same `ks4_status.json` and prints `KILOSORT4_DONE` / `KILOSORT4_ERROR`. One thing to know: the probe is loaded **before** the try block, so a bad probe file fails without writing a status file. If a `.bin` run leaves no status, check `ks4_run.log` for a probe error.
+1. Sorts the keys of `settings.json` (except `probe` and `data_dtype`) with `split_settings`: `run_kilosort` arguments (`do_CAR`, `invert_sign`, `save_extra_vars`, `save_preprocessed_copy`, `bad_channels`, `clear_cache`, `torch_thread_lim`) are passed as arguments; keys in Kilosort4's `RECOGNIZED_SETTINGS` become `settings`; anything else is **dropped** and logged, because Kilosort4 would otherwise refuse the whole run with "Unrecognized settings".
+2. Loads the probe with `kilosort.io.load_probe` and calls `kilosort.run_kilosort(settings, probe, filename, data_dtype, results_dir, **run_args)`, writing phy output into `results_dir`.
+
+It writes `ks4_status.json` (`{"state": "done", "num_units": N, "dropped_params": [...]}`, or the error form above, a bad probe file included) and prints `KILOSORT4_DONE units=N` / `KILOSORT4_ERROR`.
 
 ## `probe_tool.py`
 

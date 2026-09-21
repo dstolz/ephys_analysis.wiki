@@ -2,7 +2,7 @@
 
 This page is for people changing the app. The tab-by-tab user guide starts at [App overview](App-Overview).
 
-**Source:** [`pipeline/@EphysPreprocessingApp/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40EphysPreprocessingApp) — the classdef plus about 200 method files.
+**Source:** [`pipeline/@EphysPreprocessingApp/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40EphysPreprocessingApp) — the classdef plus about 250 method files. Two PowerShell helpers sit beside it in `pipeline/`: `copy_engine.ps1` (the Copy tab's detached copy) and `resource_monitor.ps1` (the Run tab's resource sampler).
 
 ## File-naming conventions
 
@@ -16,9 +16,11 @@ This page is for people changing the app. The tab-by-tab user guide starts at [A
 
 ## Startup and shutdown
 
-The constructor runs `buildUI`, `loadPreferences`, `refreshProbeList` and `updateTitle`. `buildUI` creates the figure (default 1240×800), builds the menus, then **hides the tab group's own headers** and draws a strip of buttons in their place, because tab headers cannot be coloured. `obj.Tabs.SelectedTab` stays the source of truth; `selectTab(tab)` switches and fires `onTabChanged`, which assigning `SelectedTab` directly does not.
+The constructor runs `buildUI`, `loadPreferences`, `refreshCopySchedule(Fill=true)`, `refreshProbeList` and `updateTitle`. `buildUI` creates the figure (default 1240×800), builds the menus, then **hides the tab group's own headers** and draws a strip of buttons in their place, because tab headers cannot be coloured. `obj.Tabs.SelectedTab` stays the source of truth; `selectTab(tab)` switches and fires `onTabChanged`, which assigning `SelectedTab` directly does not.
 
-`onClose` asks about unsaved changes, cancels a running pipeline, stops the background-sorting timer, saves preferences and deletes the figure. Headless code should instead call `stopKSMonitor()` and `delete(app.Fig)`, which skips the prompt and leaves preferences alone.
+The 14 tabs, in strip order (`obj.TabList`): Copy, Project, Trials, Probe, Artifacts, Sorting, Signals, Spikes, Export, Diagram, Run, Visualize, Review, Clean up. The Diagram tab's property is still `TabFlow` (built by `buildFlowTab`); Clean up is `TabCleanup`. They are *built* in a different order (Visualize before Artifacts, which links to it), and the app opens on Project.
+
+`onClose` asks about unsaved changes and, while a copy runs, whether to close anyway (the copy engine finishes on its own, but nothing verifies it or writes its manifest). It then cancels a running pipeline, stops the Kilosort4, copy and resource-monitor timers and the scheduled-copy timer, saves preferences and deletes the figure. Headless code should instead call `stopKSMonitor()`, `stopResourceMonitor()` and `delete(app.Fig)`, which skips the prompts and leaves preferences alone.
 
 ## The config model
 
@@ -31,12 +33,12 @@ control callback ─► onConfigChanged ─► gatherConfig ─► applyConfigTo
                        syncStepEnableStates ─► syncTabStrip ─► updateTitle
 ```
 
-- `gatherConfig` starts from `obj.Config` (so `File` and `LoadWarnings` survive) and calls one `gather<Section>` per tab. A gather error goes to the status bar rather than a dialog.
+- `gatherConfig` starts from `obj.Config` (so `File` and `LoadWarnings` survive) and calls one `gather<Section>` per config section (the Project tab fills two: Project and Acquisition, which holds the Open Ephys reader options). A gather error goes to the status bar rather than a dialog.
 - `applyConfig(cfg)` goes the other way. It sets `obj.Applying = true` under an `onCleanup` guard, so the callbacks fired while controls are filled return immediately. `syncStepEnableStates` does the same while it mirrors the Enable boxes, and the Run tab's mirror helper checks the flag too.
 - **Unsaved marker.** `SavedConfigStruct` holds the last saved or opened state. `updateTitle` shows `* ` while `cfg.toStruct()` differs from it; `confirmDiscard` and `onGenerateScript` use the same comparison. `applyConfig(..., MarkSaved=true)` (used by open, new and preference restore) resets it.
-- **Tab colours.** `syncTabStrip` runs `cfg.validate(CheckPaths=false)` and maps each issue to the tab that edits that field (behavior issues split between Project and Trials), then colours: off, ok, warn, error, busy or neutral.
+- **Tab colours.** `syncTabStrip` runs `cfg.validate(CheckPaths=false)` and maps each issue to the tab that edits that field (behavior issues split between Project and Trials), then colours: off, ok, warn, error, busy or neutral. The utility tabs (Copy, Diagram, Run, Visualize, Review, Clean up) are neutral; Copy and Run turn busy while a copy or a run is under way.
 
-Controls that are **not** config-bound: the probe folder and phy command (preferences), channel exclusions and trial cuts (the dataset's manifest), and a few view-only controls.
+Controls that are **not** config-bound: the probe folder, phy command, the Copy tab's settings, the Run tab's two switches and the Clean up tab's file kinds (preferences), the scheduled copy (its own settings file, [CopySchedule](API-CopySchedule)), channel exclusions and trial cuts (the dataset's manifest), and a few view-only controls.
 
 ## The active dataset
 
@@ -45,7 +47,7 @@ Controls that are **not** config-bound: the probe folder and phy command (prefer
 1. checks the matching item in the Dataset menu;
 2. updates every tab's Dataset box (`DatasetPickers`, built by `datasetPicker(parent)` — seven tabs use one);
 3. highlights the row in the Project table;
-4. on a change, clears what belonged to the previous dataset (the loaded trial pairing, the artifact and spikes previews), flags the Visualize plot, and reloads the Review tab when it is open.
+4. on a change, clears what belonged to the previous dataset (the loaded trial pairing, the artifact and spikes previews), flags the Visualize plot, and has the Review tab load the new dataset's sorted output (at once if it is open, else when it is next opened).
 
 `currentDataset()` returns the active dataset; `tickedDatasetIndices()` and `selectedDatasetIndices()` return the ticked rows (the latter falling back to every dataset), which is what runs and plans use.
 
@@ -55,15 +57,39 @@ Controls that are **not** config-bound: the probe folder and phy command (prefer
 
 `onRunStep(step)` is `runPipeline(Steps=step)`, so a step tab's **Run this step** runs that step even when it is disabled.
 
+The optional run diagram follows the same events: `runPipeline` calls `resetRunDiagram(steps, dryRun)`, `onPipelineProgress` calls `updateRunDiagram(evt)`, and `finishRunDiagram` closes it as done, cancelled or error. The model lives in `obj.RunDiagram` and is kept while the diagram is hidden; `refreshRunDiagram` sends it as the `Data` of `RunDiagramHTML` (page from `runDiagramHTML`).
+
+## Diagram tab
+
+`refreshFlowChart` redraws `FlowHTML` from `flowChartHTML()` whenever the working config changes while the tab is shown. Every box names the control(s) behind it (a property name, or `ks4.<parameter>` for a Kilosort4 field); a click sends them to `onFlowNavigate`, which resolves them with `flowNavControls`, shows the first control's tab, focuses it and highlights all of them until the next tab change (`clearFlowHighlight`). **Save as HTML** is `onSaveFlowChart`; **Open in browser** (`onOpenFlowChartInBrowser`) writes a temp file and opens it.
+
 ## Background Kilosort4 runs
 
-`pipe.LaunchedRuns` has the same shape as `obj.KSRuns`. After a run, `runPipeline` appends them and calls `startKSMonitor`, which starts a 3 s fixed-spacing timer (`BusyMode = "drop"`) running `pollKSRuns`:
+`pipe.LaunchedRuns` has the same shape as `obj.KSRuns`, whichever sorting engine launched them (SpikeInterface + Kilosort4, or the native Kilosort4 engine; `Sorting.Engine`). After a run, `runPipeline` appends them and calls `startKSMonitor`, which starts a 3 s fixed-spacing timer (`BusyMode = "drop"`) running `pollKSRuns`:
 
 - tails each run's `ks4_run.log` into the log area;
 - reads `ks4_status.json`, logs `[done]` / `[error]`, rewrites that dataset's manifest and refreshes the table;
 - updates the progress label and stops the timer once nothing is pending.
 
 `stopKSMonitor` stops it. Runs launched from scripts are not watched; they are listed in `pipe.LaunchedRuns`.
+
+## Other timers
+
+Every timer uses `BusyMode = "drop"` and only reads what a process outside MATLAB reports, so none of them blocks the app.
+
+| Timer | Started by | Period | Does |
+| --- | --- | --- | --- |
+| `CopyMonitorTimer` | `onCopyRun` → `startCopyMonitor` | 0.5 s | `pollCopyJob`: `copySessions(job)` reads what the detached `copy_engine.ps1` has reported, updates the progress panel and table; when the batch ends, `finishCopyRun` reports it and, if asked, opens the copied sessions as the project. `obj.CopyJob` is non-empty while it runs; `onCopyCancel` cancels it |
+| `ResourceMonitorTimer` | the Run tab's **Monitor CPU, memory, disk and GPU** (`onResourceMonitorToggled` → `startResourceMonitor`) | 2 s | `pollResourceMonitor`: reads the `sample.json` that `resource_monitor.ps1` (idle priority, one `nvidia-smi` for the GPU) rewrites every 2 s and shows it (`showResourceSample`). Idle while another tab is showing; restarts the sampler after 15 s without a fresh sample |
+| `CopyScheduleTimer` | `refreshCopySchedule`, while a scheduled copy is under way | 5 s | refreshes the Copy tab's schedule status. The scheduled copy itself is a Windows task ([CopySchedule](API-CopySchedule)) and needs no app |
+
+## Help menu
+
+`helpURL(page)` appends a wiki page name to `WikiURL`; `helpURL("tab")` maps the selected tab to its page (the Diagram and Run tabs to anchors of [Run-and-Flow-Tabs](Run-and-Flow-Tabs), Clean up to `Clean-Up-Tab`). `onHelp(page)` opens it in the browser, or shows the address when no browser opens.
+
+**Report an issue** and **Request a feature** call `onReportIssue("bug" | "feature")`, a modal `uifigure` (it does not block code) that previews `issueReport(kind, ...)` — system info, the working config, the log tails and `LastError`, each optional — then copies it to the clipboard and opens `issueURL(kind, title, body)`, GitHub's new-issue form against `RepoURL` with the `bug` or `enhancement` label. Nothing is filed until the user submits the form; a report past about 8 kB is cut in the URL and stays whole on the clipboard.
+
+**File > Open analysis app...** (`onOpenAnalysisApp`) opens `EphysAnalysisApp` on the project root, output root, name pattern and Open Ephys recording mode (with no project root, on its own last config). Without the `analysis/` folder on the path it only says so.
 
 ## Preferences
 
@@ -78,6 +104,8 @@ Controls that are **not** config-bound: the probe folder and phy command (prefer
 | `TrialsParamColumns`, `TrialsColumnOrder`, `TrialsLabelParams` | Trials table columns and plot labels |
 | `VizOptions` | Visualize channels, window, filters, reference, detrend and trace spacing |
 | `CopyOptions` | the Copy tab's subject, roots, pairing and copy options (not the dates). The scheduled copy is not a preference: it keeps its own settings file ([CopySchedule](API-CopySchedule)) |
+| `ShowRunDiagram`, `MonitorResources` | the Run tab's **Show the run diagram** and **Monitor CPU, memory, disk and GPU** switches |
+| `CleanupOptions` | the kinds of file the Clean up tab removes (raw recording, Kilosort4's filtered copy, sorting-input `.bin`) and **Show the files that remain** |
 
 `savePreferences` is called on close and by several actions (opening or saving a config, scanning, generating a script), which is why tests must back the group up.
 
@@ -85,8 +113,10 @@ Controls that are **not** config-bound: the probe folder and phy command (prefer
 
 Blocking dialogs are the one thing that breaks batch use:
 
-- `uiconfirm`: `confirmDiscard` (unsaved changes), `onCreateSyntheticProject`, `onImportProbe`, `onGenerateScript`, `onOptimizeKS4ForProbe`, `onClose` (while a copy runs), `onCopyScheduleSave` (only for a schedule that runs while signed out, which then also waits for the password window);
-- `uigetdir` / `uigetfile` / `uiputfile`: every **Browse...**, **Associate file...**, **Use folder...**, open/save config, generate script.
+- `uiconfirm`: `confirmDiscard` (unsaved changes), `onCreateSyntheticProject`, `onImportProbe`, `onGenerateScript`, `onOptimizeKS4ForProbe`, `onClose` (while a copy runs), `onCopyScheduleSave` (only for a schedule that runs while signed out, which then also waits for the password window), `onCleanupRun` (the list of files to delete);
+- `uigetdir` / `uigetfile` / `uiputfile`: every **Browse...**, **Associate file...**, **Use folder...**, open/save config, generate script, the Diagram's **Save as HTML**.
+
+The issue dialog (`onReportIssue`) is a separate modal figure and does not block; headless code calls `issueReport` and `issueURL` directly.
 
 Two ways around them: keep the state clean (a saved config never prompts), and use the explicit-choice arguments where they exist — `onOptimizeKS4ForProbe("ask" | "generate" | "derive" | "cancel")`.
 
@@ -112,13 +142,13 @@ See [Testing](Testing#testing-the-app-headlessly) for the preference backup patt
 
 ## Tests
 
-[`test_EphysPreprocessingApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysPreprocessingApp.m) and [`test_SyntheticDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_SyntheticDataset.m) drive the app headlessly. They hard-code the number of tabs, dataset pickers and flow-chart cards, so adding a tab means updating them.
+[`test_EphysPreprocessingApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysPreprocessingApp.m) and [`test_SyntheticDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_SyntheticDataset.m) drive the app headlessly, and [`test_CopySessions.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_CopySessions.m) drives the Copy tab. `test_EphysPreprocessingApp` hard-codes the number of tabs (14) and dataset pickers (7), the Help menu's 11 items, one distinct wiki page per tab (`helpURL`) and the Diagram's six section headers, so adding a tab means updating it (and `helpURL`).
 
 ## Reference
 
 Properties and methods grouped as they are declared in the class file.
 
-**Kind:** handle class &nbsp;·&nbsp; **Source:** [pipeline/@EphysPreprocessingApp/EphysPreprocessingApp.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/EphysPreprocessingApp.m)
+**Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/@EphysPreprocessingApp/EphysPreprocessingApp.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/EphysPreprocessingApp.m)
 
 #### Properties, by group
 
@@ -128,7 +158,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 `Fig`, `Tabs`
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
 | `TabHost` | `matlab.ui.container.Panel` | clips the tab group's own headers |
 | `TabList` | `matlab.ui.container.Tab` | tabs in strip order |
@@ -139,23 +169,25 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 `FileMenu`, `RecentMenu`, `RunMenu`
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
 | `DatasetMenu` | `matlab.ui.container.Menu` | chooses the active dataset (selectDataset) |
 | `DatasetTickedItems` | `matlab.ui.container.Menu` | top of the menu: the ticked datasets (UserData = dataset index) |
 | `DatasetAllMenu` | `matlab.ui.container.Menu` | "All datasets" submenu |
 | `DatasetMenuItems` | `matlab.ui.container.Menu` | its items, one per dataset (index = dataset index) |
+| `HelpMenu` | `matlab.ui.container.Menu` | wiki pages (helpURL, onHelp) + the issue items (onReportIssue) |
 
 **Global status bar**
 
-`StatusBar`, `StatusHint`, `TabCopy`, `TabProject`, `TabTrials`, `TabProbe`, `TabArtifacts`, `TabSorting`, `TabSignals`, `TabSpikes`, `TabExport`, `TabRun`, `TabFlow`, `TabVisualize`, `TabReview`
+`StatusBar`, `StatusHint`, `TabCopy`, `TabProject`, `TabTrials`, `TabProbe`, `TabArtifacts`, `TabSorting`, `TabSignals`, `TabSpikes`, `TabExport`, `TabRun`, `TabFlow`, `TabVisualize`, `TabReview`, `TabCleanup`
 
 **Copy tab (settings are preferences; findCopySessions / copySessions)**
 
-`CopySubjectField`, `CopyFromDatePicker`, `CopyToDatePicker`, `CopyFindButton`, `CopyEpsychRootField`, `CopyIntanRootField`, `CopyDestRootField`, `CopyVerifyDropDown`, `CopyIfExistsDropDown`, `CopyPreviewButton`, `CopyRunButton`, `CopyStitchButton`, `CopyUnstitchButton`, `CopySummaryLabel`, `CopyScanAfterCheckBox`, `CopyTable`, `CopyLogArea`, `CopyProgressFill`, `CopyProgressRest`, `CopyPercentLabel`, `CopyScheduleSaveButton`, `CopyScheduleRemoveButton`, `CopyScheduleRunNowButton`, `CopyScheduleLogButton`
+`CopySubjectField`, `CopyFromDatePicker`, `CopyToDatePicker`, `CopyFindButton`, `CopyEpsychRootField`, `CopyDestRootField`, `CopyVerifyDropDown`, `CopyIfExistsDropDown`, `CopyPreviewButton`, `CopyRunButton`, `CopyStitchButton`, `CopyUnstitchButton`, `CopySummaryLabel`, `CopyScanAfterCheckBox`, `CopyTable`, `CopyLogArea`, `CopyProgressFill`, `CopyProgressRest`, `CopyPercentLabel`, `CopyScheduleSaveButton`, `CopyScheduleRemoveButton`, `CopyScheduleRunNowButton`, `CopyScheduleLogButton`
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
+| `CopyRecordingRootsField` | `matlab.ui.control.EditField` | one or more roots, separated by ";" |
 | `CopyMaxLeadField` | `matlab.ui.control.NumericEditField` | minutes |
 | `CopyMaxLagField` | `matlab.ui.control.NumericEditField` | minutes |
 | `CopyMarginField` | `matlab.ui.control.NumericEditField` | seconds |
@@ -175,18 +207,21 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Project tab**
 
-`ConfigNameField`, `ConfigDescField`, `RootPathField`, `BrowseRootButton`, `ScanButton`, `RefreshMetaButton`, `LaunchPhyButton`, `SelectAllButton`, `SelectNoneButton`, `OutputRootField`, `BrowseOutputButton`, `NamePatternField`, `NameTokenGrid`, `NameTokenStatusLabel`, `NameTokenFilterGrid`, `DatasetsTable`, `ScanStatusLabel`, `BehEnableCheckBox`, `BehSearchDirsField`, `BehBrowseButton`, `BehMatchDropDown`, `BehMaxOffsetField`, `BehFindButton`, `BehStatusLabel`, `BehOverwriteCheckBox`, `BehWriteFileCheckBox`, `BehAssociateButton`, `BehClearButton`
+`ConfigNameField`, `ConfigDescField`, `RootPathField`, `BrowseRootButton`, `RecursiveCheckBox`, `ScanButton`, `RefreshMetaButton`, `LaunchPhyButton`, `SelectAllButton`, `SelectNoneButton`, `OutputRootField`, `BrowseOutputButton`, `NamePatternField`, `NameTokenGrid`, `NameTokenStatusLabel`, `NameTokenFilterGrid`, `DatasetsTable`, `ScanStatusLabel`, `BehEnableCheckBox`, `BehSearchDirsField`, `BehBrowseButton`, `BehMatchDropDown`, `BehMaxOffsetField`, `BehFindButton`, `BehStatusLabel`, `BehOverwriteCheckBox`, `BehWriteFileCheckBox`, `BehAssociateButton`, `BehClearButton`
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
+| `OERecordingsDropDown` | `matlab.ui.control.DropDown` | Acquisition.OpenEphys.Recordings |
+| `OERecordNodeField` | `matlab.ui.control.EditField` | Acquisition.OpenEphys.RecordNode ("" = automatic) |
+| `OEStreamField` | `matlab.ui.control.EditField` | Acquisition.OpenEphys.Stream ("" = automatic) |
 | `NameTokenChecks` | `matlab.ui.control.CheckBox` | one per pattern token: show as a table column |
 | `NameTokenFilters` | `matlab.ui.control.DropDown` | one per pattern token: row filter (UserData = token name) |
 
 **Trials tab**
 
-`TrialsDatasetDropDown`, `TrialsLoadButton`, `TrialsResetButton`, `TrialsApproveButton`, `TrialsRevokeButton`, `TrialsWriteButton`, `TrialsEpsychToWorkspaceButton`, `TrialsBehaviorToWorkspaceButton`, `TrialsSummaryLabel`, `TrialsPairCheckBox`, `TrialsLineDropDown`, `TrialsLinesTable`, `TrialsCutIntervalsLabel`, `TrialsTable`, `TrialsAxes`
+`TrialsDatasetDropDown`, `TrialsLoadButton`, `TrialsPrefetchButton`, `TrialsResetButton`, `TrialsApproveButton`, `TrialsRevokeButton`, `TrialsWriteButton`, `TrialsEpsychToWorkspaceButton`, `TrialsBehaviorToWorkspaceButton`, `TrialsSummaryLabel`, `TrialsPairCheckBox`, `TrialsAutoApproveCheckBox`, `TrialsLineDropDown`, `TrialsLinesTable`, `TrialsCutIntervalsLabel`, `TrialsTable`, `TrialsAxes`
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
 | `TrialsCutSpinners` |  | 2 x 2 matlab.ui.control.Spinner: rows trials / intervals, columns start / end |
 | `TrialsEdgesMenu` | `matlab.ui.container.Menu` | plot context menu: trial onset / offset lines (checked = shown) |
@@ -207,15 +242,23 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Sorting tab**
 
-`SortEnableCheckBox`, `SortSkipExistingCheckBox`, `PythonExeField`, `BrowsePythonButton`, `CondaEnvField`, `PhyCmdField`, `ExecModeDropDown`, `DryRunCheckBox`, `SIFilterCheckBox`, `SIFilterMinField`, `SIFilterMaxField`, `SICommonRefCheckBox`, `SIRefOperatorDropDown`, `SIDetectBadCheckBox`, `SIBadMethodDropDown`, `SIBadActionDropDown`, `KSOptimizeButton`, `KSResetButton`, `ExtraSettingsArea`, `KSDocsLink`, `SIDocsLink`, `SortDatasetDropDown`, `SortResultsLabel`, `SortUseFolderButton`, `SortUseAutoButton`, `SortPhyButton`, `RunStepSortingButton`, `KSProgressLabel`, `KSLogArea`
+`SortEnableCheckBox`, `SortSkipExistingCheckBox`, `SortEngineDropDown`, `PythonExeField`, `BrowsePythonButton`, `CondaEnvField`, `PhyCmdField`, `ExecModeDropDown`, `DryRunCheckBox`, `SIFilterCheckBox`, `SIFilterMinField`, `SIFilterMaxField`, `SICommonRefCheckBox`, `SIRefOperatorDropDown`, `SIDetectBadCheckBox`, `SIBadMethodDropDown`, `SIBadActionDropDown`, `KSOptimizeButton`, `KSResetButton`, `ExtraSettingsArea`, `KSDocsLink`, `SIDocsLink`, `SortDatasetDropDown`, `SortResultsLabel`, `SortUseFolderButton`, `SortUseAutoButton`, `SortPhyButton`, `RunStepSortingButton`, `KSProgressLabel`, `KSLogArea`
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
-| `ParamControls` | `struct` |  |
+| `ParamControls` | `struct` = `struct()` | Kilosort4 parameter controls keyed by settings name (kilosortParamSpec). |
 
 **Review tab**
 
 `ReviewFolderField`, `BrowseReviewButton`, `ReviewDatasetDropDown`, `LoadReviewButton`, `OpenReviewFolderButton`, `ReviewPhyButton`, `ReviewSummaryLabel`, `ReviewUnitsTable`, `ReviewAllUnitsButton`, `ReviewShankAxes`, `ReviewWaveAxes`, `ReviewAmpAxes`, `ReviewRateAxes`
+
+**Clean up tab (planLocalCleanup / runLocalCleanup; the kinds ticked are a preference)**
+
+`CleanupScopeLabel`, `CleanupRawCheckBox`, `CleanupSorterCopyCheckBox`, `CleanupBinCheckBox`, `CleanupPreviewButton`, `CleanupRunButton`, `CleanupSummaryLabel`, `CleanupSearchField`, `CleanupSubjectDropDown`, `CleanupTable`, `CleanupShowKeptCheckBox`, `CleanupShownLabel`, `CleanupLogArea`
+
+| Property | Type / default | Description |
+| --- | --- | --- |
+| `CleanupSelectButtons` | `matlab.ui.control.Button` | All / None / Only / Invert visible |
 
 **Signals tab (config Signals; gather/applyConvertConfig)**
 
@@ -227,129 +270,178 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Export tab**
 
-`ExpEnableCheckBox`, `ExpChronuxCheckBox`, `ExpFieldTripCheckBox`, `ExpSignalsField`, `ExpUnitsCheckBox`, `ExpGroupsField`, `ExpDetectedCheckBox`, `ExpEventsCheckBox`, `ExpValidateCheckBox`, `ExpOutputDirField`, `ExpBrowseOutputButton`, `ExpOverwriteCheckBox`, `ExpMatVersionDropDown`, `ExpTargetsTable`, `RunStepExportButton`, `ExpRefreshButton`
+`ExpEnableCheckBox`, `ExpChronuxCheckBox`, `ExpFieldTripCheckBox`, `ExpEpochsCheckBox`, `ExpSignalsField`, `ExpUnitsCheckBox`, `ExpGroupsField`, `ExpDetectedCheckBox`, `ExpEventsCheckBox`, `ExpValidateCheckBox`, `ExpEpochSourceDropDown`, `ExpEpochLineField`, `ExpEpochPreField`, `ExpEpochPostField`, `ExpEpochOnsetRuleDropDown`, `ExpEpochIncompleteDropDown`, `ExpEpochNonFiniteDropDown`, `ExpEpochSpikeBaseDropDown`, `ExpEpochClassDropDown`, `ExpEpochsToWorkspaceButton`, `ExpOutputDirField`, `ExpBrowseOutputButton`, `ExpOverwriteCheckBox`, `ExpMatVersionDropDown`, `ExpTargetsTable`, `RunStepExportButton`, `ExpRefreshButton`
 
 **Flow tab**
 
-`FlowRefreshButton`, `FlowSaveButton`, `FlowSummaryLabel`, `FlowHTML`
+`FlowRefreshButton`, `FlowSaveButton`, `FlowOpenButton`, `FlowSummaryLabel`, `FlowHTML`
+
+| Property | Type / default | Description |
+| --- | --- | --- |
+| `FlowHighlight` | `struct` = `struct('Control', {}, 'Saved', {})` | Controls a click in the Diagram marked, with the look to put back (onFlowNavigate / clearFlowHighlight). |
 
 **Run tab**
 
-`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunSelectionLabel`, `RunValidateButton`, `RunPlanButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`
+`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunSelectionLabel`, `RunValidateButton`, `RunPlanButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`, `RunDiagramPanel`, `RunMonitorNote`
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
 | `RunOverallBar` | `matlab.ui.container.GridLayout` | see setRunBar |
-| `Project` | `EphysProject` |  |
-| `SelectedDatasetIdx` | `(1,1) double` |  |
+| `RunDiagramCheckBox` | `matlab.ui.control.CheckBox` | Show the run diagram (a preference) |
+| `RunSplitGrid` | `matlab.ui.container.GridLayout` | right side: progress / results / log \| diagram |
+| `RunDiagramHTML` | `matlab.ui.control.HTML` | runDiagramHTML; Data from refreshRunDiagram |
+| `RunLeftGrid` | `matlab.ui.container.GridLayout` | the tab's grid: Steps panel over Resource use |
+| `RunMonitorCheckBox` | `matlab.ui.control.CheckBox` | Monitor CPU, memory, disk and GPU (a preference) |
+| `RunMonitorPanel` | `matlab.ui.container.Panel` | Resource use, under the Steps panel |
+| `RunMonitorBars` | `matlab.ui.container.GridLayout` | CPU, memory, disk, GPU (see setRunBar) |
+| `RunMonitorTexts` | `matlab.ui.control.Label` | ... their figures |
+
+**Project and the active dataset**
+
+| Property | Type / default | Description |
+| --- | --- | --- |
+| `Project` | `EphysProject` = `EphysProject.empty` |  |
+| `SelectedDatasetIdx` | `(1,1) double` = `0` | The active dataset (index into Project.Datasets, 0 = none): what the single-dataset controls on every tab work on. |
 | `DatasetPickers` | `matlab.ui.control.DropDown` | every tab's Dataset box (datasetPicker) |
-| `HiddenSelectedKeys` | `(1,:) string` | ticked dataset keys hidden by the token filters |
-| `DatasetsColumnOrder` | `(1,:) string` | datasets-table variables in display order (a preference) |
+| `HiddenSelectedKeys` | `(1,:) string` = `string.empty(1,0)` | ticked dataset keys hidden by the token filters |
+| `DatasetsColumnOrder` | `(1,:) string` = `string.empty(1,0)` | datasets-table variables in display order (a preference) |
 
-**config model**
+**Config model**
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
-| `Config` | `EphysPipelineConfig` | working copy |
-| `SavedConfigStruct` | `struct` | last saved / opened state |
-| `Applying` | `(1,1) logical` | true while applyConfig pushes values (suppresses onConfigChanged) |
-| `RecentConfigs` | `(1,:) string` |  |
-| `ScriptFolder` | `(1,1) string` |  |
+| `Config` | `EphysPipelineConfig` = `EphysPipelineConfig()` | working copy |
+| `SavedConfigStruct` | `struct` = `struct()` | last saved / opened state |
+| `Applying` | `(1,1) logical` = `false` | true while applyConfig pushes values (suppresses onConfigChanged) |
+| `RecentConfigs` | `(1,:) string` = `string.empty(1,0)` |  |
+| `ScriptFolder` | `(1,1) string` = `""` |  |
 
-**run state**
+**Run state**
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
-| `Pipe` |  | the EphysPipeline being run (for Cancel) |
-| `RunActive` | `(1,1) logical` |  |
-| `ProbePaths` | `(1,:) string` |  |
-| `SelectedProbeRow` | `(1,1) double` |  |
-| `KSRuns` | `struct` |  |
-| `KSMonitorTimer` |  |  |
+| `Pipe` | = `[]` | the EphysPipeline being run (for Cancel) |
+| `RunActive` | `(1,1) logical` = `false` |  |
+| `RunDiagram` | `struct` = `struct('phase', "idle")` | The Run tab diagram's model: phase, times, results so far, one entry per step (resetRunDiagram / updateRunDiagram / finishRunDiagram). |
+| `ResourceMonitor` | `struct` = `struct('dir', "", 'started', NaT, 'interval', 2)` | The resource sampler (resource_monitor.ps1) being shown: its folder ("" = none), launch time and interval, and the timer reading it. |
+| `ResourceMonitorTimer` | = `[]` |  |
+| `ProbePaths` | `(1,:) string` = `string.empty(1,0)` | Probe tab selection state. |
+| `SelectedProbeRow` | `(1,1) double` = `0` |  |
+| `KSRuns` | `struct` = `struct('Name', {}, 'statusFile', {}, 'resultsDir', {}, 'logFile', {}, 'logPos', {}, 'done', {})` | Background Kilosort4 runs awaiting completion + the polling timer. |
+| `KSMonitorTimer` | = `[]` |  |
 
 **Visualize interaction state (display-only, in-memory)**
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
-| `Viewer` |  |  |
-| `VizDetectedIntervals` |  |  |
-| `VizTimeOffset` | `(1,1) double` |  |
-| `VizDatasetIndex` | `(1,1) double` | dataset the plot shows (may differ from the active one) |
-| `VizChannels` | `(1,:) double` |  |
-| `VizMemoryBudget` | `(1,1) double` |  |
-| `VizArtMode` | `(1,1) logical` |  |
-| `VizArtDrag` |  |  |
-| `VizArtPatches` |  |  |
-| `VizArtPreview` |  |  |
+| `Viewer` | = `[]` |  |
+| `VizDetectedIntervals` | = `zeros(0, 2)` |  |
+| `VizTimeOffset` | `(1,1) double` = `0` |  |
+| `VizDatasetIndex` | `(1,1) double` = `0` | dataset the plot shows (may differ from the active one) |
+| `VizChannels` | `(1,:) double` = `double.empty(1,0)` |  |
+| `VizMemoryBudget` | `(1,1) double` = `0` |  |
+| `VizArtMode` | `(1,1) logical` = `false` |  |
+| `VizArtDrag` | = `struct('active', false)` |  |
+| `VizArtPatches` | = `gobjects(0,1)` |  |
+| `VizArtPreview` | = `gobjects(0,1)` |  |
 
 **Trials tab state (in memory; the pairing is saved via Approve)**
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
-| `TrialsEvents` |  | EphysDataset.digitalEvents of the loaded dataset |
-| `TrialsEventsIdx` | `(1,1) double` | dataset index TrialsEvents belongs to |
-| `TrialsPairing` |  | EphysDataset.pairTrials result shown |
-| `TrialsSession` |  | EphysDataset.readBehavior trials of the loaded dataset |
-| `TrialsParamColumns` | `(1,:) string` | Epsych2 parameters shown as Trials-table columns (a preference) |
-| `TrialsLabelParams` | `(1,:) string` | Epsych2 parameters shown as trial labels in the Trials plot (a preference) |
-| `TrialsColumnOrder` | `(1,:) string` | Trials-table variables in display order (a preference) |
+| `TrialsEvents` | = `[]` | EphysDataset.digitalEvents(Relabel=false) of the loaded dataset (native-keyed; see namedTrialsEvents) |
+| `TrialsEventsIdx` | `(1,1) double` = `0` | dataset index TrialsEvents belongs to |
+| `TrialsPairing` | = `[]` | EphysDataset.pairTrials result shown |
+| `TrialsSession` | = `[]` | EphysDataset.readBehavior trials of the loaded dataset |
+| `TrialsParamColumns` | `(1,:) string` = `string.empty(1,0)` | Epsych2 parameters shown as Trials-table columns (a preference) |
+| `TrialsLabelParams` | `(1,:) string` = `string.empty(1,0)` | Epsych2 parameters shown as trial labels in the Trials plot (a preference) |
+| `TrialsColumnOrder` | `(1,:) string` = `string.empty(1,0)` | Trials-table variables in display order (a preference) |
 
 **Copy tab state (in memory)**
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
-| `CopyFound` |  | findCopySessions table as found (Unstitch restores rows from it) |
-| `CopySessions` |  | the table shown: CopyFound after stitching (DestDir updated by a copy) |
-| `CopyTicked` | `(:,1) logical` | Copy ticks, one per row |
-| `CopyStatus` | `(:,1) string` | last copySessions CopyStatus per row |
-| `CopyMessage` | `(:,1) string` | ... and its Message |
-| `CopyJob` |  | copySessions job while a background copy runs ([] when idle) |
-| `CopyRows` | `(:,1) double` | CopySessions rows that job was made from, in order |
-| `CopyMonitorTimer` |  | timer polling CopyJob (startCopyMonitor) |
-| `CopyCancelRequested` | `(1,1) logical` | Cancel copy was pressed; the engine stops between files |
-| `CopyStarted` |  | tic when the running batch was launched (rate and time left) |
-| `CopyRateHistory` | `(:,2) double` | [seconds, bytes] over the last few seconds |
-| `CopyLiveRow` | `(1,1) double` | CopySessions row the engine is inside (0: none) |
-| `CopyLiveFrac` | `(1,1) double` | how far through that row it is |
-| `CopyLivePos` | `(1,1) double` | its place in the batch: later rows are still waiting |
-| `CopyLivePhase` | `(1,1) string` | "copying" \| "verifying" \| "stitching" \| "done" |
-| `CopyScheduler` | `CopySchedule` | this user's scheduled copy (a test points it elsewhere) |
-| `CopyScheduleTimer` |  | refreshes its state while a scheduled run is under way |
+| `CopyFound` | = `[]` | findCopySessions table as found (Unstitch restores rows from it) |
+| `CopySessions` | = `[]` | the table shown: CopyFound after stitching (DestDir updated by a copy) |
+| `CopyTicked` | `(:,1) logical` = `false(0, 1)` | Copy ticks, one per row |
+| `CopyStatus` | `(:,1) string` = `strings(0, 1)` | last copySessions CopyStatus per row |
+| `CopyMessage` | `(:,1) string` = `strings(0, 1)` | ... and its Message |
+| `CopyJob` | = `[]` | copySessions job while a background copy runs ([] when idle) |
+| `CopyRows` | `(:,1) double` = `zeros(0, 1)` | CopySessions rows that job was made from, in order |
+| `CopyMonitorTimer` | = `[]` | timer polling CopyJob (startCopyMonitor) |
+| `CopyCancelRequested` | `(1,1) logical` = `false` | Cancel copy was pressed; the engine stops between files |
+| `CopyStarted` | = `[]` | tic when the running batch was launched (rate and time left) |
+| `CopyRateHistory` | `(:,2) double` = `zeros(0, 2)` | [seconds, bytes] over the last few seconds |
+| `CopyLiveRow` | `(1,1) double` = `0` | CopySessions row the engine is inside (0: none) |
+| `CopyLiveFrac` | `(1,1) double` = `0` | how far through that row it is |
+| `CopyLivePos` | `(1,1) double` = `0` | its place in the batch: later rows are still waiting |
+| `CopyLivePhase` | `(1,1) string` = `""` | "copying" \| "verifying" \| "stitching" \| "done" |
+| `CopyScheduler` | `CopySchedule` = `CopySchedule()` | this user's scheduled copy (a test points it elsewhere) |
+| `CopyScheduleTimer` | = `[]` | refreshes its state while a scheduled run is under way |
 
 **Review (Kilosort4 output) state**
 
-| Property | Type | Description |
+| Property | Type / default | Description |
 | --- | --- | --- |
-| `ReviewData` |  |  |
-| `ReviewSelectedUnit` | `(1,1) double` |  |
-| `ReviewDatasetIdx` | `(1,1) double` | dataset the tab last showed (-1 = reload; syncReviewDataset) |
-| `PrefGroup` |  |  |
+| `ReviewData` | = `struct([])` |  |
+| `ReviewSelectedUnit` | `(1,1) double` = `0` |  |
+| `ReviewDatasetIdx` | `(1,1) double` = `0` | dataset the tab last showed (-1 = reload; syncReviewDataset) |
+
+**Clean up tab state (in memory)**
+
+| Property | Type / default | Description |
+| --- | --- | --- |
+| `CleanupPlan` | = `[]` | planLocalCleanup table + Subject, Include ([] = no preview) |
+| `CleanupPlanKeys` | `(1,:) string` = `string.empty(1, 0)` | dataset keys it was made for |
+| `CleanupRowMap` | `(:,1) double` = `zeros(0, 1)` | CleanupPlan row of each CleanupTable.Data row |
+
+**The last run error (Help &gt; Report an issue sends it; issueReport)**
+
+| Property | Type / default | Description |
+| --- | --- | --- |
+| `LastError` | `MException` = `MException.empty(0, 1)` | what a run stopped on ([] when none) |
+| `LastErrorTime` | `(1,1) datetime` = `NaT` | when it was caught |
+
+**Constants**
+
+| Property | Type / default | Description |
+| --- | --- | --- |
+| `PrefGroup` | = `'EphysPreprocessingApp'` |  |
+| `RepoURL` | = `"https://github.com/dstolz/ephys_analysis"` | the repository the issue items file against |
+| `WikiURL` | = `"https://github.com/dstolz/ephys_analysis/wiki"` | the Help menu's pages |
 
 #### Methods, by group
 
-Every method is public (declared in the class file, defined in its own file under `@EphysPreprocessingApp/`).
+Every method is public unless marked. The constructor is defined in the class file; every other method in its own file under `@EphysPreprocessingApp/`.
+
+**Constructor**
+
+| Method | Description |
+| --- | --- |
+| `obj = EphysPreprocessingApp()` | Construct, build the UI, restore preferences and the last config. |
 
 **UI construction**
 
 | Method | Description |
 | --- | --- |
 | [`buildUI(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildUI.m) | Create the figure, menus, tabs (workflow order) and the status bar. |
-| [`buildMenus(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildMenus.m) | File / Dataset / Run menus. |
-| [`buildCopyTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildCopyTab.m) | Copy tab: find one subject's sessions on the source, pair each Intan |
-| [`buildProjectTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildProjectTab.m) | Config name, project root / output root, dataset table, |
+| [`buildMenus(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildMenus.m) | File / Dataset / Run / Help menus. |
+| [`buildCopyTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildCopyTab.m) | Copy tab: find one subject's sessions on the source, pair each |
+| [`buildProjectTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildProjectTab.m) | Config name, project root / output root, name pattern, |
 | [`buildTrialsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildTrialsTab.m) | Review the pairing of Epsych2 trials with the trial digital line. |
 | [`buildProbeTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildProbeTab.m) | Pick a probe .json, channel-count check, assign to datasets, |
 | [`buildArtifactsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildArtifactsTab.m) | Artifacts step: automatic detection settings + preview, |
-| [`buildSortingTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSortingTab.m) | Sorting step: SpikeInterface preprocessing + Kilosort4. |
-| [`buildSignalsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSignalsTab.m) | Signals step: derived LFP / MUA / SPIKE / AUX -> .mat (toMat). |
-| [`buildSpikesTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSpikesTab.m) | Spikes step: threshold detection and/or sorted units -> .mat. |
-| [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildExportTab.m) | Export step: files for external analysis toolboxes. |
+| [`buildSortingTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSortingTab.m) | Sorting step: Kilosort4, through SpikeInterface or natively. |
+| [`buildSignalsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSignalsTab.m) | Signals step: derived LFP / MUA / SPIKE / AUX -&gt; .mat (toMat). |
+| [`buildSpikesTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSpikesTab.m) | Spikes step: threshold detection and/or sorted units -&gt; .mat. |
+| [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildExportTab.m) | Export step: files for external analysis toolboxes, and |
 | [`buildRunTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildRunTab.m) | Run the whole pipeline: step checklist, validate / plan, |
 | [`buildFlowTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildFlowTab.m) | Flow tab: a flow chart of the processing the working config does. |
 | [`buildVisualizeTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildVisualizeTab.m) | Controls + axes for fast, display-only time-domain plots. |
 | [`buildReviewTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildReviewTab.m) | Summary stats + plots for a Kilosort4 results folder. |
+| [`buildCleanupTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildCleanupTab.m) | Clean up tab: free local disk space once datasets are preprocessed. |
 
-**config model**
+**Config model**
 
 | Method | Description |
 | --- | --- |
@@ -361,24 +453,27 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`syncTabStrip(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/syncTabStrip.m) | Colour each tab button by its status and underline the selected tab. |
 | [`selectTab(obj, tab)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/selectTab.m) | Switch to TAB from the tab strip or from code. |
 | [`P = gatherProjectSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherProjectSection.m) | Project section from the Project tab. |
-| [`applyProjectSection(obj, P)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyProjectSection.m) | Project section -> Project tab (root, output root, |
+| [`applyProjectSection(obj, P)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyProjectSection.m) | Project section -&gt; Project tab (root, recursive, |
+| [`A = gatherAcquisitionSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherAcquisitionSection.m) | Acquisition section (reader options) from the Project tab. |
+| [`applyAcquisitionSection(obj, A)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyAcquisitionSection.m) | Acquisition section (reader options) -&gt; Project tab. |
+| [`onAcquisitionChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onAcquisitionChanged.m) | An Open Ephys reader option changed: update the config |
 | [`applySelectionToTable(obj, P)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applySelectionToTable.m) | Tick the dataset rows named in a Project section. |
 | [`S = gatherProbeSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherProbeSection.m) | Probe section from the Probe tab. |
-| [`applyProbeSection(obj, S)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyProbeSection.m) | Probe section -> Probe tab. |
+| [`applyProbeSection(obj, S)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyProbeSection.m) | Probe section -&gt; Probe tab. |
 | [`B = gatherBehaviorSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherBehaviorSection.m) | Behavior section from the Project tab's panel. |
-| [`applyBehaviorSection(obj, B)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyBehaviorSection.m) | Behavior section -> Project tab's panel. |
+| [`applyBehaviorSection(obj, B)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyBehaviorSection.m) | Behavior section -&gt; Project tab's panel. |
 | [`A = gatherArtifactsSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherArtifactsSection.m) | Artifacts section from the Artifacts tab. |
-| [`applyArtifactsSection(obj, A)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyArtifactsSection.m) | Artifacts section -> Artifacts tab. |
+| [`applyArtifactsSection(obj, A)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyArtifactsSection.m) | Artifacts section -&gt; Artifacts tab. |
 | [`[S, errMsg] = gatherSortingSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherSortingSection.m) | The Kilosort tab as a config Sorting section. |
 | [`applySortingSection(obj, S)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applySortingSection.m) | Push a config Sorting section into the Kilosort tab. |
 | [`cfg = gatherConvertConfig(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherConvertConfig.m) | The Signals tab as the config's Signals section. |
 | [`applyConvertConfig(obj, cfg)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyConvertConfig.m) | Push a config Signals section into the Signals tab. |
 | [`K = gatherSpikesSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherSpikesSection.m) | Spikes section from the Spikes tab. |
-| [`applySpikesSection(obj, K)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applySpikesSection.m) | Spikes section -> Spikes tab. |
+| [`applySpikesSection(obj, K)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applySpikesSection.m) | Spikes section -&gt; Spikes tab. |
 | [`P = gatherParallelSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherParallelSection.m) | Parallel section from the Run tab's controls. |
-| [`applyParallelSection(obj, P)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyParallelSection.m) | Parallel section -> Run tab controls. |
+| [`applyParallelSection(obj, P)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyParallelSection.m) | Parallel section -&gt; Run tab controls. |
 | [`E = gatherExportSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/gatherExportSection.m) | Export section from the Export tab. |
-| [`applyExportSection(obj, E)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyExportSection.m) | Export section -> Export tab. |
+| [`applyExportSection(obj, E)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyExportSection.m) | Export section -&gt; Export tab. |
 | [`onNewConfig(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onNewConfig.m) | Start from a default config (asks to save unsaved changes). |
 | [`onOpenConfig(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onOpenConfig.m) | Pick a config JSON and open it. |
 | [`ok = openConfigFile(obj, file)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/openConfigFile.m) | Load a config JSON into the app (no save prompt). |
@@ -386,20 +481,21 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`ok = onSaveConfigAs(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onSaveConfigAs.m) | Pick a file and save the working config there. |
 | [`onExportConfigCopy(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onExportConfigCopy.m) | Write a copy of the working config without changing its file. |
 | [`onGenerateScript(obj, kind)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onGenerateScript.m) | Write a compact or standalone script for the working config. |
-| [`onCreateSyntheticProject(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCreateSyntheticProject.m) | File > Create synthetic test project... |
+| [`onCreateSyntheticProject(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCreateSyntheticProject.m) | File &gt; Create synthetic test project... |
+| [`onOpenAnalysisApp(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onOpenAnalysisApp.m) | Open the analysis app (EphysAnalysisApp) on this project's outputs. |
 | [`S = createSyntheticProject(obj, root, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/createSyntheticProject.m) | Write a synthetic test project and open it in the app. |
 | [`ok = confirmDiscard(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/confirmDiscard.m) | Ask Save / Discard / Cancel when the config has unsaved changes. |
 | [`addRecentConfig(obj, file)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/addRecentConfig.m) | Put FILE at the top of the recent list and rebuild the menu. |
-| [`refreshRecentMenu(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshRecentMenu.m) | Rebuild File > Open recent from RecentConfigs. |
+| [`refreshRecentMenu(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshRecentMenu.m) | Rebuild File &gt; Open recent from RecentConfigs. |
 | [`p = defaultConfigFolder(~)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/defaultConfigFolder.m) | Repository folder for pipeline configs: pipeline/pipeline_configs. |
 
-**running**
+**Running**
 
 | Method | Description |
 | --- | --- |
 | [`pipe = buildPipeline(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildPipeline.m) | An EphysPipeline over the scanned project with the working config. |
 | [`runPipeline(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/runPipeline.m) | Run the pipeline (all enabled steps, or Steps=...) on the Run tab. |
-| [`onPipelineProgress(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onPipelineProgress.m) | Update the Run-tab bars from an EphysPipeline event. |
+| [`onPipelineProgress(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onPipelineProgress.m) | Update the Run-tab bars and the run diagram from an EphysPipeline event. |
 | [`onRunStep(obj, step)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onRunStep.m) | Run one step (even if it is disabled in the config). |
 | [`onCancelRun(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCancelRun.m) | Ask the running pipeline to stop at the next boundary. |
 | [`onParallelControlsChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onParallelControlsChanged.m) | A Run-tab parallel control changed: the worker |
@@ -409,6 +505,17 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`refreshStepPlan(obj, step)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshStepPlan.m) | Fill a step tab's targets table from the pipeline plan. |
 | [`runLog(obj, fmt, varargin)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/runLog.m) | Append a timestamped line to the Run-tab log. |
 | [`setRunBar(~, bar, frac)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/setRunBar.m) | Show FRAC (0..1) on a Run-tab progress bar (two weighted columns). |
+| [`onRunDiagramToggled(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onRunDiagramToggled.m) | Show or hide the Run tab's diagram of the run. |
+| [`resetRunDiagram(obj, steps, dryRun)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/resetRunDiagram.m) | Start the Run tab's diagram afresh. |
+| [`updateRunDiagram(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/updateRunDiagram.m) | Move the Run tab's diagram on with one EphysPipeline event. |
+| [`finishRunDiagram(obj, R, outcome, note)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/finishRunDiagram.m) | Close the Run tab's diagram when a run ends. |
+| [`refreshRunDiagram(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshRunDiagram.m) | Send the run diagram's model to its page while it is shown. |
+| [`html = runDiagramHTML(~)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/runDiagramHTML.m) | The page behind the Run tab's diagram of the run. |
+| [`onResourceMonitorToggled(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onResourceMonitorToggled.m) | Start or stop watching CPU, memory, disk and GPU use. |
+| [`startResourceMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/startResourceMonitor.m) | Launch the resource sampler and the timer that shows it. |
+| [`stopResourceMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/stopResourceMonitor.m) | Stop the resource timer and tell the sampler to exit. |
+| [`pollResourceMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/pollResourceMonitor.m) | Timer callback: show the sampler's latest sample. |
+| [`showResourceSample(obj, S)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/showResourceSample.m) | Show one resource_monitor.ps1 sample in the Resource use panel. |
 
 **Copy tab**
 
@@ -424,12 +531,13 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`applyCopyResult(obj, sel, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyCopyResult.m) | Write a copySessions result back into the Copy tab's rows. |
 | [`finishCopyRun(obj, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/finishCopyRun.m) | Report a finished copy batch and, if asked, open what it copied. |
 | [`showCopyProgress(obj, frac, msg, info)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/showCopyProgress.m) | Draw where the background copy has got to. |
-| [`s = copySummaryText(obj, title, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/copySummaryText.m) | One line counting how a copySessions result came out. |
+| [`s = copySummaryText(~, title, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/copySummaryText.m) | One line counting how a copySessions result came out. |
 | [`refreshCopyTable(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshCopyTable.m) | Show CopySessions with the Copy ticks, the last copy results and row colours. |
 | [`onCopyTableEdited(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyTableEdited.m) | A Copy tick changed in the source sessions table. |
 | [`onCopyStitch(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyStitch.m) | Merge the selected source rows into one recording with stitched ePsych files (stitchCopySessions). |
 | [`onCopyUnstitch(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyUnstitch.m) | Put the selected stitched source rows back as findCopySessions found them. |
 | [`onBrowseCopyFolder(obj, field)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onBrowseCopyFolder.m) | Pick a folder for one of the Copy tab's root fields. |
+| [`roots = copyRecordingRoots(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/copyRecordingRoots.m) | The Copy tab's recording roots, as a row of strings. |
 | [`copyLog(obj, msg)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/copyLog.m) | Append a timestamped line to the Copy-tab log. |
 | [`refreshCopySchedule(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshCopySchedule.m) | Show the scheduled copy's state on the Copy tab. |
 | [`onCopyScheduleSave(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCopyScheduleSave.m) | Save the scheduled copy and create its Windows task (CopySchedule.save). |
@@ -460,7 +568,7 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`applyConfigToProject(obj, P)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyConfigToProject.m) | Push the working config's shared settings onto a project. |
 | [`applyArtifactConfigToProject(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyArtifactConfigToProject.m) | Push the Artifacts section onto every dataset. |
 
-**the active dataset (Dataset menu, every tab's Dataset box, Project-table row)**
+**The active dataset (Dataset menu, every tab's Dataset box, Project-table row)**
 
 | Method | Description |
 | --- | --- |
@@ -477,6 +585,7 @@ Every method is public (declared in the class file, defined in its own file unde
 | Method | Description |
 | --- | --- |
 | [`onTrialsLoad(obj, mode)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onTrialsLoad.m) | Read the digital lines of the active dataset and pair its trials. |
+| [`onTrialsPrefetch(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onTrialsPrefetch.m) | Read and cache the digital lines of every ticked dataset. |
 | [`repairTrials(obj, cuts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/repairTrials.m) | Pair the Trials-tab dataset from the in-memory events and show it. |
 | [`refreshTrialsView(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshTrialsView.m) | Summary, trials table, cut spinners and lines plot from TrialsPairing. |
 | [`refreshTrialsTable(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshTrialsTable.m) | The Trials table from TrialsPairing and the loaded session. |
@@ -485,7 +594,9 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`onTrialsTableMenu(obj, menu, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onTrialsTableMenu.m) | Build the Trials table's context menu as it opens. |
 | [`onTrialsPlotMenu(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onTrialsPlotMenu.m) | Rebuild the Trials plot's "Trial labels" list as its context menu opens. |
 | [`clearTrialsView(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/clearTrialsView.m) | Forget the loaded events / session / pairing (dataset changed or rescanned). |
-| [`fillTrialsLines(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/fillTrialsLines.m) | One row per digital line of the loaded events (or the |
+| [`fillTrialsLines(obj, S)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/fillTrialsLines.m) | One row per digital line of the loaded events: Native \| |
+| [`E = namedTrialsEvents(obj, S)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/namedTrialsEvents.m) | The loaded (native-keyed) events named by the Signals |
+| [`onTrialsLinesEdited(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onTrialsLinesEdited.m) | A Name or Inverted cell of the Trials lines table changed. |
 | [`setTrialsLineItems(obj, names, trialLine)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/setTrialsLineItems.m) | Trial-line dropdown: the given line names plus TRIALLINE (selected). |
 | [`syncTrialsButtons(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/syncTrialsButtons.m) | Enable the pairing actions only when a pairing is shown. |
 | [`syncTrialsCuts(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/syncTrialsCuts.m) | Cut spinners (limits, values, enable) and their labels from TrialsPairing. |
@@ -514,7 +625,7 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`drawVizArtifacts(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/drawVizArtifacts.m) | Redraw the artifact regions on the Visualize axes. |
 | [`applyVizChannelOrder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyVizChannelOrder.m) | Apply or clear the Viewer's channel display order per |
 | [`applyVizChannelColor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/applyVizChannelColor.m) | Apply or clear the Viewer's "color by shank" trace |
-| [`onVizModeChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onVizModeChanged.m) | Switch traces <-> heatmap without re-reading/re-filtering. |
+| [`onVizModeChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onVizModeChanged.m) | Switch traces &lt;-&gt; heatmap without re-reading/re-filtering. |
 | [`onVizColormapChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onVizColormapChanged.m) | Re-render so a new heatmap colormap takes effect immediately. |
 | [`tf = vizActive(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/vizActive.m) | True when there is a cached viewer and the Visualize tab is showing. |
 | [`tf = cursorOverAxes(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/cursorOverAxes.m) | True when the pointer is inside the Visualize axes (pixel coords). |
@@ -540,7 +651,7 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`onApplyExclude(obj, scope)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onApplyExclude.m) | Set per-recording channel exclusions from the Probe tab field. |
 | [`onBrowseProbeFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onBrowseProbeFolder.m) | Prompt for the folder that holds probe .json files. |
 | [`pf = selectedProbeFile(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/selectedProbeFile.m) | Full path of the probe in the currently selected ProbeTable row |
-| [`onProbeRowSelected(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onProbeRowSelected.m) | ProbeTable row click -> update the active probe and its info/plot. |
+| [`onProbeRowSelected(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onProbeRowSelected.m) | ProbeTable row click -&gt; update the active probe and its info/plot. |
 | [`onEditProbeJSON(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onEditProbeJSON.m) | Open the selected probe .json in the MATLAB editor (or system default). |
 | [`syncExcludeField(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/syncExcludeField.m) | Mirror the active dataset's ExcludeChannels into the edit field. |
 | [`selectProbeRow(obj, row)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/selectProbeRow.m) | Programmatically focus a ProbeTable row (highlight + info panel). |
@@ -591,6 +702,7 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`onSpikesPreview(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onSpikesPreview.m) | Detect on the first seconds of the active dataset. |
 | [`onBrowseSpikesOutput(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onBrowseSpikesOutput.m) | Pick the folder for the spikes .mat files. |
 | [`onBrowseExportOutput(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onBrowseExportOutput.m) | Pick the folder for the export files. |
+| [`onExportEpochsToWorkspace(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onExportEpochsToWorkspace.m) | Put the active dataset's event-organized data in the |
 
 **Flow tab**
 
@@ -599,6 +711,10 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`refreshFlowChart(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshFlowChart.m) | Redraw the Flow tab's chart from the working config. |
 | [`[html, summary] = flowChartHTML(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/flowChartHTML.m) | Flow chart of the working config as a standalone HTML page. |
 | [`onSaveFlowChart(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onSaveFlowChart.m) | Write the Flow tab's chart as a standalone .html file. |
+| [`onOpenFlowChartInBrowser(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onOpenFlowChartInBrowser.m) | Write the Flow tab's chart to a temp file and open it in the default browser. |
+| [`onFlowNavigate(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onFlowNavigate.m) | Open the setting a box in the Diagram draws. |
+| [`ctrls = flowNavControls(obj, target)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/flowNavControls.m) | The controls one Diagram box stands for. |
+| [`clearFlowHighlight(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/clearFlowHighlight.m) | Put back the look of the controls a Diagram click marked. |
 
 **Review tab**
 
@@ -610,11 +726,23 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`onOpenReviewFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onOpenReviewFolder.m) | Open the current results folder in the system file browser. |
 | [`onReviewOpenPhy(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onReviewOpenPhy.m) | Open the Review tab's results folder in phy's template-gui. |
 | [`syncReviewDataset(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/syncReviewDataset.m) | Show the active dataset's sorted output on the Review tab. |
-| [`onReviewUnitSelected(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onReviewUnitSelected.m) | Table row click -> focus the plots on that single unit. |
+| [`onReviewUnitSelected(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onReviewUnitSelected.m) | Table row click -&gt; focus the plots on that single unit. |
 | [`onReviewNoteEdited(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onReviewNoteEdited.m) | Save a Notes cell of the Review units table. |
 | [`onReviewAllUnits(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onReviewAllUnits.m) | Clear the unit selection and show all units again. |
 
-**app-wide**
+**Clean up tab**
+
+| Method | Description |
+| --- | --- |
+| [`onCleanupPreview(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCleanupPreview.m) | List the selected datasets' files as Remove or Keep (planLocalCleanup). |
+| [`onCleanupRun(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCleanupRun.m) | Confirm, then delete the ticked Remove rows of the Clean up preview (runLocalCleanup). |
+| [`onCleanupSettingsChanged(obj, why)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCleanupSettingsChanged.m) | Drop the Clean up preview when what it was made for has changed. |
+| [`onCleanupFileTicked(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCleanupFileTicked.m) | Include or exclude one file of the Clean up preview (Include column). |
+| [`onCleanupSelect(obj, how)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onCleanupSelect.m) | Tick or untick the Remove files shown in the Clean up table. |
+| [`refreshCleanupScope(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshCleanupScope.m) | Say which datasets the Clean up tab acts on; drop a preview made for others. |
+| [`refreshCleanupTable(obj, part)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/refreshCleanupTable.m) | Show the Clean up preview (CleanupPlan): its rows and the totals. |
+
+**App-wide**
 
 | Method | Description |
 | --- | --- |
@@ -624,3 +752,8 @@ Every method is public (declared in the class file, defined in its own file unde
 | [`setStatus(obj, message, hint)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/setStatus.m) | Update the bottom status bar. MESSAGE describes the last action or |
 | [`hint = suggestNextStep(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/suggestNextStep.m) | Next useful action from the project / config state. |
 | [`onTabChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onTabChanged.m) | Refresh the tab strip, the status hint and per-tab previews on tab change. |
+| [`url = helpURL(obj, page)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/helpURL.m) | Address of a page of the GitHub wiki (EphysPreprocessingApp.WikiURL). |
+| [`onHelp(obj, page)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onHelp.m) | Open a wiki page (see helpURL) in the system browser. |
+| [`onReportIssue(obj, kind)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onReportIssue.m) | Compose a GitHub issue about this session and open it prefilled. |
+| [`body = issueReport(obj, kind, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/issueReport.m) | Markdown body of a GitHub issue about this session. |
+| [`[url, truncated] = issueURL(obj, kind, title, body)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/issueURL.m) | Address of a prefilled "new issue" form on GitHub. |

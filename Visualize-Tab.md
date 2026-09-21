@@ -63,7 +63,7 @@ The automatic overlay is computed on the **display cache**, after the display fi
 
 Manual periods are saved to the dataset's manifest as soon as they change. They are recording-relative seconds and survive rescans and restarts. The line under the buttons counts the detected and manual periods.
 
-> The hint under the controls says red regions are blanked "when the .bin is written". In the pipeline, manual periods apply to the **Sorting** step (silenced in the SpikeInterface recording) and the **Spikes** step (detections dropped), whichever sorting engine is used.
+> The hint under the controls says red regions are blanked "when the .bin is written". In the pipeline, manual periods apply to the **Sorting** step (silenced in the SpikeInterface recording, or zeroed in the `.bin` the native engine writes) and the **Spikes** step (detections dropped).
 
 ## Notes
 

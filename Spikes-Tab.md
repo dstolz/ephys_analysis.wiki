@@ -34,7 +34,7 @@ It is a detector, not a sorter: a spike seen on several channels is detected onc
 | **Detection: events** | **Align** `trough`, **Align window (ms)** 1, **Min period (ms)** 1 | each crossing moves to its extremum (`trough`, `peak`, `extremum` or `none` = the crossing sample) within the window. Two events closer than the minimum period keep the earlier one |
 | **Detection: waveforms** | **Save waveforms** (off), **Window (ms)** −0.5 to 1.5, **Waveform source** `filtered`, **Edge handling** `nan` | snippets around each aligned sample, cut from the filtered or raw trace. A window past the recording start or end is NaN-padded, or the event is dropped (`drop`) |
 | **Detection: channels and artifacts** | **Channels** `all` / `all except manifest exclusions` / `list` (e.g. `1-16, 20`); **Reject events inside artifact periods** (on) | which recording channels to detect on; drop events inside [artifact periods](Artifacts-Tab#in-a-run) |
-| **Detection: chunking** | **Max chunk samples** blank = auto, **Edge pad (ms)** blank = auto | chunk size cap for split and binary recordings (Intan `*.rhd` files are read one file per chunk), and the context carried across chunk joins |
+| **Detection: chunking** | **Max chunk samples** blank = auto, **Edge pad (ms)** blank = auto | chunk size cap for split Intan, Open Ephys and binary recordings (traditional Intan `*.rhd` files are read one file per chunk), and the context carried across chunk joins |
 
 **Polarity** sets the direction: `negative` crosses below −threshold, `positive` above +threshold, `both` on \|x\|. The threshold is always a positive magnitude, computed per channel from the filtered signal:
 
@@ -54,7 +54,7 @@ It is a detector, not a sorter: a spike seen on several channels is detected onc
 - A flat or empty channel gets an infinite threshold and no detections, with a warning.
 - Spike times are seconds from the start of the recording, `t = (sample − 1)/Fs`.
 
-**Parallel.** With **Parallel** ticked on the [Run tab](Run-and-Flow-Tabs), chunks are detected on a process pool. The result is identical to a serial run.
+**Parallel.** With **Parallel** ticked on the [Run tab](Run-and-Flow-Tabs#run-tab), chunks are detected on a process pool. The result is identical to a serial run.
 
 ## Sorted units
 
