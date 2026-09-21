@@ -264,7 +264,7 @@ A plot's `units` (`defaults("UnitSelection")`, without `source`, which is the pl
 | `groups` | text list | `[]` | phy groups kept (`[]` = all) |
 | `ids` | number list | `[]` | unit ids (sorted units) or channels (detections) kept |
 | `channels` | number list | `[]` | 1-based recording channels kept |
-| `shanks` | number list | `[]` | shanks kept (detections: from the probe map) |
+| `shanks` | number list | `[]` | shanks kept, as the probe map's `kcoords` values for both sorted units and detections (a sorted unit on a mapped channel takes its channel's shank; single-shank maps usually use 0) |
 | `maxUnits` | number | `Inf` | at most this many units, in order (≥ 1) |
 
 Sorted units come from the spikes file's `units` when it has them, else from the sorting folder. Classes and groups apply to sorted units only.
