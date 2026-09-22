@@ -72,6 +72,7 @@ These are deliberate constraints. Keep them when you change the code.
 | `vendor/` | snapshots of general-purpose utilities from another repository (the Visualize tab's `MultiChannelViewer`, `KeyMap`, `Manifest`, `parfor_progress`) |
 | `toolboxes/chronux/` | a bundled copy of Chronux |
 | `documentation/` | the in-repository reference docs |
+| `tools/wiki/` | how this wiki is updated: `gen_api.py` (the API pages' reference sections, from the `.m` sources), `check_links.py`, `wikiScreenshots.m` (the app screenshots) and a README with the workflow |
 
 A class's methods are declared by signature in the classdef and defined in their own files. `EphysPreprocessingApp` follows the same pattern with about 250 method files, `EphysAnalysisApp` with about 75.
 

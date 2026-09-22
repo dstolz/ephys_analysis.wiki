@@ -142,6 +142,8 @@ See [Synthetic test data](Synthetic-Test-Data). Universal-format fixtures are qu
 
 `uifigure` apps run fine under `matlab -batch`. Two things matter: restore the user's preferences, and never open a blocking dialog.
 
+[`tools/wiki/wikiScreenshots.m`](https://github.com/dstolz/ephys_analysis/blob/main/tools/wiki/wikiScreenshots.m) drives the app the same way to take this wiki's screenshots; its [README](https://github.com/dstolz/ephys_analysis/blob/main/tools/wiki/README.md) lists what can go wrong (a hung `exportapp`, a stale frame on a busy machine).
+
 ```matlab
 g = EphysPreprocessingApp.PrefGroup;
 saved = [];
