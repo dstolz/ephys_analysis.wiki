@@ -16,10 +16,10 @@ The two sorting drivers are **copied into each run folder** before they run, so 
 ## `run_si_ks4.py`
 
 ```bat
-run_si_ks4.py <si_config.json> [--check]
+run_si_ks4.py <si_config.json> [--check] [--device <torch device>]
 ```
 
-The config is written by `runSpikeInterface`; its schema is in [File formats](File-Formats#si_configjson).
+The config is written by `runSpikeInterface`; its schema is in [File formats](File-Formats#si_configjson). `--device` (added by `EphysDataset.launchSorting` when `Sorting.Devices` gives the run a GPU) sets the SpikeInterface wrapper's `torch_device`, over any `torch_device` in the config's `ks4` block, and logs `Kilosort4 on torch device <device>`.
 
 ### Building the recording
 
@@ -71,13 +71,14 @@ A recording spanning more than one Intan port (`A-000` and `B-000`) does not giv
 ## `run_ks4.py`
 
 ```bat
-run_ks4.py <settings.json>
+run_ks4.py <settings.json> [--device <torch device>]
 ```
 
 `runKilosort` writes the `.bin` first (with the artifact periods zeroed, unless `BinFile` names an existing one), then `settings.json` and a copy of this script into the run folder.
 
-1. Sorts the keys of `settings.json` (except `probe` and `data_dtype`) with `split_settings`: `run_kilosort` arguments (`do_CAR`, `invert_sign`, `save_extra_vars`, `save_preprocessed_copy`, `bad_channels`, `clear_cache`, `torch_thread_lim`) are passed as arguments; keys in Kilosort4's `RECOGNIZED_SETTINGS` become `settings`; anything else is **dropped** and logged, because Kilosort4 would otherwise refuse the whole run with "Unrecognized settings".
-2. Loads the probe with `kilosort.io.load_probe` and calls `kilosort.run_kilosort(settings, probe, filename, data_dtype, results_dir, **run_args)`, writing phy output into `results_dir`.
+1. Sorts the keys of `settings.json` (except `probe`, `data_dtype` and `torch_device`) with `split_settings`: `run_kilosort` arguments (`do_CAR`, `invert_sign`, `save_extra_vars`, `save_preprocessed_copy`, `bad_channels`, `clear_cache`, `torch_thread_lim`) are passed as arguments; keys in Kilosort4's `RECOGNIZED_SETTINGS` become `settings`; anything else is **dropped** and logged, because Kilosort4 would otherwise refuse the whole run with "Unrecognized settings".
+2. `--device`, else a `torch_device` in the settings (`"auto"` counts as none), becomes `run_kilosort`'s `device=torch.device(...)`, logged as `Kilosort4 on torch device <device>`. Without either, Kilosort4 takes the first GPU (or the CPU).
+3. Loads the probe with `kilosort.io.load_probe` and calls `kilosort.run_kilosort(settings, probe, filename, data_dtype, results_dir, **run_args)`, writing phy output into `results_dir`.
 
 It writes `ks4_status.json` (`{"state": "done", "num_units": N, "dropped_params": [...]}`, or the error form above, a bad probe file included) and prints `KILOSORT4_DONE units=N` / `KILOSORT4_ERROR`.
 
@@ -105,5 +106,5 @@ On failure the script prints `PROBE_TOOL_ERROR: ...` and exits non-zero. MATLAB'
 
 - Conda does not need to be on `PATH`: MATLAB calls the environment's `python.exe` by full path. Setting **Conda env** wraps the call in `conda run -n <env>`, which does need `conda` on `PATH`.
 - In blocking mode, output is captured and written to `ks4_run.log` after the process exits. In background mode it is redirected there live, with `PYTHONUNBUFFERED=1`, and the launcher's status is not Kilosort4's exit code: read `ks4_status.json`.
-- A stale `ks4_status.json` is deleted before each launch, so its presence always describes the latest run.
-- GPU is optional but much faster. Check with `python -c "import torch; print(torch.cuda.is_available())"`.
+- A stale `ks4_status.json` is deleted before each launch, so its presence always describes the latest run. A background run also leaves an empty `ks4_exit.txt` once its process exits; with no status beside it, the run failed before the driver could report ([File formats](File-Formats#ks4_exittxt)).
+- GPU is optional but much faster. Check with `python -c "import torch; print(torch.cuda.is_available())"`, and count the GPUs with `python -c "import torch; print(torch.cuda.device_count())"`. On a machine with several, list them in `Sorting.Devices` (the Run tab's **GPUs**) so that runs going at once each get their own; each driver then gets `--device cuda:N`.

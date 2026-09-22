@@ -22,7 +22,11 @@ Construction scans `Project.Root` (every sub-folder, or only one level with `Pro
 | `Config`, `Project` | the config and the project it runs on |
 | `DatasetIdx` | indices of the selected datasets |
 | `Results` | table of results: `Step`, `Dataset`, `Status`, `Message`, `Output`, `Seconds` |
-| `LaunchedRuns` | background Kilosort4 runs started by this pipeline |
+| `LaunchedRuns` | background Kilosort4 runs started by this pipeline (`Name`, `statusFile`, `resultsDir`, `logFile`, `logPos`, `done`, `device`, `started`) |
+| `LaunchFcn` | called as `LaunchFcn(run)` with each background run as it starts |
+| `PriorRuns` | background runs started elsewhere (same shape as `LaunchedRuns`); while they are going they take slots of `Sorting.MaxConcurrent` |
+| `QueueFcn` | when set, background runs are not started by the sorting step but handed over prepared, as `QueueFcn(d, res)` ([below](#batch-recipes)) |
+| `SortingWaiting` | how many datasets the sorting step has still to start |
 | `ProgressFcn`, `LogFcn`, `CancelRequested` | progress, logging and cancellation |
 
 ## Planning
@@ -71,7 +75,7 @@ failed = R(R.Status == "error", :);
 disp(failed(:, ["Step" "Dataset" "Message"]))
 ```
 
-Statuses are `done`, `skipped`, `dry run`, `launched`, `error` and `cancelled`, plus the step-specific ones for `probe`, `behavior` and `behavior:pairing` listed on the [Run tab](Run-and-Flow-Tabs#progress-and-results) page (`behavior:pairing` rows are `approved`, `auto-approved`, `needs review`, `count mismatch` or `no trial line`). Signals gives one row per file written, Export one per format (`export:chronux`, `export:fieldtrip`, `export:epochs`).
+Statuses are `done`, `skipped`, `dry run`, `launched`, `queued`, `error` and `cancelled`, plus the step-specific ones for `probe`, `behavior` and `behavior:pairing` listed on the [Run tab](Run-and-Flow-Tabs#progress-and-results) page (`behavior:pairing` rows are `approved`, `auto-approved`, `needs review`, `count mismatch` or `no trial line`). Signals gives one row per file written, Export one per format (`export:chronux`, `export:fieldtrip`, `export:epochs`).
 
 Where a step writes for a dataset:
 
@@ -135,10 +139,14 @@ writetable(allResults, "D:\EPHYS\run_log.csv");
 
 ```matlab
 cfg.Sorting.Enabled = true;  cfg.Sorting.Execution = "background";
+cfg.Sorting.MaxConcurrent = 2;                  % two Kilosort4 runs at once ...
+cfg.Sorting.Devices = ["cuda:0" "cuda:1"];      % ... each on its own GPU
 pipe = EphysPipeline(cfg);
-pipe.run(Steps="sorting");
-disp(pipe.LaunchedRuns)        % Name, statusFile, resultsDir, logFile
+pipe.run(Steps="sorting");     % returns once the last dataset has started
+disp(pipe.LaunchedRuns)        % Name, statusFile, resultsDir, logFile, device, ...
 ```
+
+The sorting step writes each dataset's run files first (the `.bin` for the native engine), then waits for one of the `MaxConcurrent` slots: a slot frees when a run's `ks4_status.json` says it is done or failed, or its process exited without one (`ks4_exit.txt`). Each run gets the listed GPU that the fewest running runs use. `EphysDataset.sortRunState(statusFile)` tells how a run stands, and the pipeline's `updateResult` restates a row once a run has ended. To have something else start the runs (as the app's **Queue the waiting runs** does), set `pipe.QueueFcn = @(d, res) ...`: the step then only writes the run files and hands each prepared `res` over, with the row `queued`; start it with `d.launchSorting(res, Wait=false, Device=...)` when a slot is free ([`sortingSlot`](API-Functions#sortingslot) checks without waiting).
 
 Then, once the status files report `done`, run the steps that consume the units:
 
@@ -170,7 +178,7 @@ txt = EphysPipelineScript.standalone(cfg, File="run_1255_standalone.m");
 | Form | What it contains | Use it when |
 | --- | --- | --- |
 | **compact** | loads the JSON config, builds an `EphysPipeline`, prints the plan, then one `pipe.<step>()` call per step (disabled steps commented out), with override hints | you want a runnable record of a run and keep the config file next to it |
-| **standalone** | every parameter written out as MATLAB literals, in `%%` sections; builds the project (with the config's `Recursive` and reader options), selects datasets by key and calls `EphysDataset` methods directly (`runSpikeInterface` or `runKilosort`, by `Sorting.Engine`; one `export<Format>` call per format). It never mentions `EphysPipeline`, and the config JSON is embedded in the header comment | you want to see exactly what a run does, or a starting point to edit |
+| **standalone** | every parameter written out as MATLAB literals, in `%%` sections; builds the project (with the config's `Recursive` and reader options), selects datasets by key and calls `EphysDataset` methods directly (`runSpikeInterface` or `runKilosort`, by `Sorting.Engine`; background runs go `Sorting.MaxConcurrent` at a time over `Sorting.Devices` with `Launch=false`, `waitForSortingSlot` and `launchSorting`; one `export<Format>` call per format). It never mentions `EphysPipeline`, and the config JSON is embedded in the header comment | you want to see exactly what a run does, or a starting point to edit |
 
 Both produce the same output files. Two things to know about the standalone form: it still calls `EphysPipelineConfig` helpers to turn settings into method options, and its behavior section loads and saves the Epsych2 session but does **not** pair trials (nor auto-approve). Use the pipeline, or `ds.pairTrials`, when you need the pairing columns ([Behavior and trial pairing](Behavior-and-Trial-Pairing)).
 

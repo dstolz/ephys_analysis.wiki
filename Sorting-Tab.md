@@ -38,7 +38,7 @@ A dataset needs a probe map ([Probe tab](Probe-Tab)) and a Python executable bef
 | **Engine** | **SpikeInterface + Kilosort4** or **Kilosort4 only (native, via a .bin)** ([above](#what-a-sorting-run-does)) | `Sorting.Engine` (`spikeinterface` / `kilosort`) |
 | **Python exe** + **...** | `python.exe` of the environment with Kilosort4 (and SpikeInterface) | `Sorting.PythonExe` |
 | **Conda env** | optional; when set, commands run as `conda run -n <env> "<Python exe>" ...` | `Sorting.CondaEnv` |
-| **Execution** | **Non-blocking (background)**: launch and return, then watch progress in the log. **Blocking (wait)**: MATLAB waits for each dataset to finish | `Sorting.Execution` |
+| **Execution** | **Non-blocking (background)**: launch and return, then watch progress in the log. How many go at once, the GPUs they share and whether waiting runs are queued are set on the [Run tab](Run-and-Flow-Tabs#steps-and-selection). **Blocking (wait)**: MATLAB waits for each dataset to finish | `Sorting.Execution` |
 | **Phy command** | how to start phy. Blank = the `phy` executable of the `phy` conda environment, found next to the Python exe's conda install (or `CONDA_EXE`, or the usual per-user installs), else `conda run -n phy phy`. An app preference, not part of the config | |
 | **Dry run (write the run files only)** | write the settings and the driver (and, for the native engine, not the `.bin`) without starting Python | `Sorting.DryRun` |
 
@@ -121,10 +121,11 @@ The **Sorted output** panel shows and changes which sorted-output folder belongs
 With **Non-blocking (background)**, each launched run is watched by a timer that checks every 3 seconds:
 
 - new lines of `ks4_run.log` appear in **Kilosort4 log (background runs stream here)**;
-- the progress text reads `Background Kilosort4: N/M complete (K running).`;
-- when `ks4_status.json` appears, the run is logged as `[done]` or `[error]`, the dataset's manifest is rewritten and the Project table is refreshed.
+- the progress text reads `Background Kilosort4: F of T finished (R running, W waiting to start).`, where the ones waiting are still in the Run's sorting step or [queued](Run-and-Flow-Tabs#queued-kilosort4-runs);
+- when `ks4_status.json` appears, the run is logged as `[done]` or `[error]`, the dataset's manifest is rewritten, the Project table is refreshed and the run's row on the Run tab turns `done` or `error`. A process that exits without writing `ks4_status.json` (a missing Python or conda env, a crash) leaves `ks4_exit.txt` and counts as an error, so it never looks "running" for ever;
+- queued runs are started as slots free, each on the GPU the fewest running runs use when **GPUs** lists several.
 
-Closing the app stops the watching but **not** the Python processes. Their `ks4_status.json` and `ks4_run.log` tell you how they ended.
+Closing the app stops the watching but **not** the Python processes. Their `ks4_status.json` and `ks4_run.log` tell you how they ended. Queued runs that have not started are dropped; the app asks first. To end a run that is going, use the Run tab's [**Stop runs...**](Run-and-Flow-Tabs#stopping-a-run).
 
 A background run cannot feed the Spikes step (sorted units) or the Export step (units) **in the same run**: the units don't exist yet when those steps start. **Validate config** reports this as an error. Use **Blocking (wait)** for an all-in-one run, or sort first and run Spikes and Export later.
 
@@ -149,7 +150,7 @@ The native driver has no check mode.
 - **Channel mapping.** The SpikeInterface engine matches each probe `chanMap` entry to the recording channel with **that number** (Intan `A-016` → 16, Open Ephys `CH17` → 16). The native engine uses `chanMap` as the row of the `.bin`, a position. The two agree when channel numbers have no gaps. They differ when channels were disabled at acquisition: then the probe map must already allow for the gap with the native engine. A recording spanning two Intan ports (`A-000` and `B-000`) has its channels numbered by position. See [Python drivers](Python-Drivers).
 - **Artifact scan before launch.** With automatic artifact detection on and no cached intervals, the recording is scanned in MATLAB before Python starts, even for a background run. Running the `artifacts` step first fills the cache.
 - **Disk space.** The native engine's `<Name>.bin` is as large as the raw recording, and Kilosort4 may leave its own filtered copy (`recording.dat`, `temp_wh.dat`). Neither is needed by the sorted units; the [Clean up tab](Clean-Up-Tab) removes them.
-- **From a script.** Both engines are `EphysDataset` methods (`runSpikeInterface`, and `toBin` + `runKilosort`); see [Working with datasets](Working-with-Datasets#spike-sorting-from-a-script).
+- **From a script.** Both engines are `EphysDataset` methods (`runSpikeInterface`, and `toBin` + `runKilosort`); `Launch=false` writes a run's files and `launchSorting` starts it later, on a chosen GPU. See [Working with datasets](Working-with-Datasets#spike-sorting-from-a-script).
 
 ## All Kilosort4 parameters
 

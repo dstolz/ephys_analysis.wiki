@@ -81,6 +81,9 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | **Freeing local disk space (Clean up tab)** | |
 | [`planLocalCleanup`](#planlocalcleanup) | List the local files of datasets and which of them a clean up would remove. |
 | [`runLocalCleanup`](#runlocalcleanup) | Delete the files a planLocalCleanup plan marks "remove". |
+| **Background Kilosort4 runs** | |
+| [`sortingSlot`](#sortingslot) | Whether another Kilosort4 run may start now, and on which device. |
+| [`waitForSortingSlot`](#waitforsortingslot) | Wait until fewer than MAXRUNNING Kilosort4 runs are going. |
 | **Units and names** | |
 | [`unitTable`](#unittable) | One row per sorted unit: label, recording, location and notes. |
 | [`parseNameTokens`](#parsenametokens) | Extract named tokens from a dataset / file name. |
@@ -1015,6 +1018,101 @@ Source: [pipeline/runLocalCleanup.m](https://github.com/dstolz/ephys_analysis/bl
     Message  why a file was skipped or failed ("" when removed)
 
   See also planLocalCleanup.
+```
+
+</details>
+
+### sortingSlot
+
+```matlab
+[free, device, nRunning, nFinished] = sortingSlot(runs, maxRunning, devices)
+```
+
+Whether another Kilosort4 run may start now, and on which device.
+
+Source: [pipeline/sortingSlot.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/sortingSlot.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `runs` |  | *(required)* |  |
+| `maxRunning` | `(1,1) double` | *(required)* | `mustBePositive` |
+| `devices` | `string` | `strings(1, 0)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [FREE, DEVICE] = sortingSlot(RUNS, MAXRUNNING, DEVICES) checks the
+  background runs RUNS with EphysDataset.sortRunState. RUNS is a struct
+  array with statusFile and device fields ([] for none), such as
+  EphysPipeline.LaunchedRuns or the results of
+  EphysDataset.launchSorting. FREE is true when fewer than MAXRUNNING of
+  them are still running. DEVICE is the torch device of DEVICES (a string
+  array such as ["cuda:0" "cuda:1"]) that the fewest running runs use,
+  the first one on a tie, so the runs spread over the GPUs; "" when
+  DEVICES is empty.
+
+  [FREE, DEVICE, NRUNNING, NFINISHED] also returns how many of RUNS are
+  running and how many have finished.
+
+  It never waits: waitForSortingSlot waits on it, and the app's monitor
+  calls it every tick to start queued runs.
+
+  See also waitForSortingSlot, EphysDataset.launchSorting,
+  EphysPipeline.runSorting.
+```
+
+</details>
+
+### waitForSortingSlot
+
+```matlab
+device = waitForSortingSlot(runs, maxRunning, opts)
+```
+
+Wait until fewer than MAXRUNNING Kilosort4 runs are going.
+
+Source: [pipeline/waitForSortingSlot.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/waitForSortingSlot.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `runs` |  | *(required)* |  |
+| `maxRunning` | `(1,1) double` | *(required)* | `mustBePositive` |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Devices` | `string` | `strings(1, 0)` |  |
+| `Period` | `(1,1) double` | `2` | `mustBePositive` |
+| `TickFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  DEVICE = waitForSortingSlot(RUNS, MAXRUNNING) checks the background
+  runs RUNS (a struct array with statusFile and device fields, [] for
+  none; see sortingSlot) and returns as soon as fewer than MAXRUNNING of
+  them are still running, checking again every Period seconds until
+  then. Put it between writing a run's files and starting the run to cap
+  how many run at once:
+
+    launched = [];
+    for d = datasets
+        res = d.runSpikeInterface(Launch=false, ...);   % the run files
+        device = waitForSortingSlot(launched, 2, Devices=["cuda:0" "cuda:1"]);
+        res = d.launchSorting(res, Wait=false, Device=device);
+        launched = [launched, res];
+    end
+
+  Options
+    Devices  torch devices to share out (default none). DEVICE is the one
+             the fewest running runs use once the slot is free, "" when
+             there are none.
+    Period   seconds between checks (default 2)
+    TickFcn  called as TickFcn(nRunning, nFinished) before each wait
+             (e.g. to report progress); an error from it (e.g. a cancel)
+             ends the wait
+
+  See also sortingSlot, EphysDataset.launchSorting,
+  EphysDataset.sortRunState, EphysPipeline.runSorting.
 ```
 
 </details>
@@ -2014,6 +2112,7 @@ Source: [pipeline/run_all_tests.m](https://github.com/dstolz/ephys_analysis/blob
 | Helper | Folder | Description |
 | --- | --- | --- |
 | `r = artifactChunk(obj, chunk, chanOrder, filt, det, Fs)` | `pipeline/@EphysDataset/private` | Detect artifacts in one streaming chunk (worker body). |
+| `bg = backgroundCommand(command, logFile, exitFile, title)` | `pipeline/@EphysDataset/private` | Wrap COMMAND to run detached with output redirected to LOG. |
 | `[iv, given] = explicitIntervals(v)` | `pipeline/@EphysDataset/private` | Resolve an ArtifactIntervals option. |
 | `X = injectSpikes(X, idx, chan, tmpl, peakPos)` | `pipeline/private` | Add tmpl to column chan of X, tmpl(peakPos) landing on each idx. |
 | `makePhyFixture(dir0, fs, opts)` | `pipeline/private` | Write a small Kilosort4/phy results folder (test fixture). |

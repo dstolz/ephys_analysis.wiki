@@ -564,6 +564,10 @@ Source: [analysis/selectUnits.m](https://github.com/dstolz/ephys_analysis/blob/m
     META   table, one row per unit: label, unitId, class, channel (1-based
            recording channel), channelName, shank, x, y (probe position,
            um; NaN when unknown), nSpikes
+  Shanks are numbered as in the probe map (kcoords) for both sources: a
+  sorted unit on a mapped channel takes its channel's shank, because the
+  sorter's own shank numbers depend on the engine (SpikeInterface writes
+  0-based group indices).
   Sorted units ("units") and threshold detections ("detected", one
   "unit" per channel, class "det") share every later step.
 
@@ -576,7 +580,7 @@ Source: [analysis/selectUnits.m](https://github.com/dstolz/ephys_analysis/blob/m
     groups    phy groups kept ([] = all)
     ids       unit ids (units) or channels (detected) kept ([] = all)
     channels  1-based recording channels kept ([] = all)
-    shanks    shanks kept ([] = all; detected: from the probe map)
+    shanks    shanks kept ([] = all): the probe map's kcoords values
     maxUnits  at most this many, in order
 
   Errors: selectUnits:NoUnits, selectUnits:NoDetected, selectUnits:NoneLeft,
@@ -1883,6 +1887,7 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `images = reportImages(R, spec, report)` | `analysis/private` | Every page of a plot rendered for the HTML report. |
 | `semBand(ax, t, m, s, color)` | `analysis/private` | Shaded mean +/- SEM behind a trace (opaque, so vector exports stay vector). |
 | `s = semOf(X, dim)` | `analysis/private` | Standard error of the mean along DIM, ignoring NaN (NaN when n &lt; 2). |
+| `labels = shortUnitLabels(labels)` | `analysis/private` | Unit labels without the recording suffix they all share. |
 | `styleAxes(ax, style)` | `analysis/private` | Font size, box, grid and axis limits from a Style struct. |
 | `s = svgText(txt, prefix)` | `analysis/private` | SVG text ready to inline in HTML, its ids made unique. |
 | `[fcn, names] = tableFilterFcn(expr, columns, opts)` | `analysis/private` | Compile a trial-filter expression into @(T) logical rows. |

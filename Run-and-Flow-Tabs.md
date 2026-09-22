@@ -20,6 +20,9 @@ The **Steps (same switches as on each tab)** panel lists the pipeline steps in t
 
 | Control | Meaning | Config field |
 | --- | --- | --- |
+| **Kilosort4 runs at once** (under the Sorting box, default 1) | how many background Kilosort4 runs go at once. Each further dataset waits for one to finish; its run files (the `.bin` for the native engine) are written first, so it is ready to go. Runs from an earlier Run that are still going count too. Greyed out when **Execution** ([Sorting tab](Sorting-Tab)) is blocking, which always goes one at a time | `Sorting.MaxConcurrent` |
+| **GPUs** (blank by default) | torch devices the runs share, separated by commas: `cuda:0, cuda:1`. Each background run gets the GPU the fewest running runs use, so on a two-GPU machine with two runs at once each run has its own. Blocking runs use the first. Blank leaves the choice to Kilosort4, which takes the first GPU | `Sorting.Devices` |
+| **Queue the waiting runs; the Run goes on** (off by default) | instead of waiting for a free slot, the sorting step hands each dataset's run to the background monitor and the Run carries on at once ([below](#queued-kilosort4-runs)). Greyed out when Execution is blocking. Remembered between sessions | (an app preference) |
 | **Parallel: chunks on the process pool** | the artifacts step, spike detection and the Artifacts tab's preview process their chunks on a process pool | `Parallel.Enabled` |
 | **Max workers** | cap on chunks processed at once; blank = automatic | `Parallel.MaxWorkers` |
 | selection text | `Selection: 2 of 4 dataset(s) ticked.`, or `Selection: all N dataset(s).` | `Project.Selection`, `Project.Datasets` |
@@ -80,7 +83,9 @@ Some steps give several rows. Signals gives one per file. Export gives one per f
 | `done` | written |
 | `skipped` | the output exists and **Overwrite** is off, or the dataset has no recording files |
 | `dry run` | would have written the file |
-| `launched` | a background sorting run started |
+| `launched` | a background sorting run started. When it ends, the monitor turns the row into `done` or `error` and adds the time it ran to **Seconds** |
+| `queued` | a background sorting run is waiting for the monitor to start it ([below](#queued-kilosort4-runs)); it turns `launched`, then `done` or `error`, or `cancelled` by **Stop queue** |
+| `cancelled` (sorting) | a background run stopped with **Stop runs...** ([below](#stopping-a-run)), or dropped from the queue by **Stop queue** |
 | `error` | failed on this dataset; the message says why. The run goes on with the next dataset |
 | `cancelled` | stopped by **Cancel** |
 | probe: `ok`, `no probe`, `probe file missing`, `probe-channel mismatch` | the probe check |
@@ -91,9 +96,26 @@ Some steps give several rows. Signals gives one per file. Export gives one per f
 
 - The dataset being processed is marked `cancelled` and nothing is written for it: every `.mat` output is saved to a temporary file and renamed only when complete.
 - The remaining datasets of that step are marked `cancelled`, and later steps do not run.
-- Cancelling does not stop background Kilosort4 processes that were already launched.
+- Cancelling does not stop background Kilosort4 processes that were already launched. While the sorting step waits for a free slot, **Cancel** stops the wait: the dataset it was waiting to start and the rest are `cancelled`.
 
-**Background Kilosort4 runs** at the bottom summarizes sorting runs still in progress. They are watched as on the [Sorting tab](Sorting-Tab#watching-background-runs).
+**Background Kilosort4 runs** at the bottom summarizes sorting runs still in progress, for example `Background Kilosort4: 1 of 3 finished (1 running, 1 waiting to start).` They are watched as on the [Sorting tab](Sorting-Tab#watching-background-runs). While the sorting step waits for a slot, the line under the progress bars reads `waiting for a free Kilosort4 slot (1 at a time): 1 running, 0 finished, 1 still to start`, and the Run stays busy until the last dataset has started.
+
+### Queued Kilosort4 runs
+
+With **Queue the waiting runs; the Run goes on** ticked, the sorting step does not wait for a free slot:
+
+- it writes each dataset's run files (the `.bin` for the native engine) and hands the run to the background monitor. The row says `queued`;
+- the Run goes straight on to its next step and ends without waiting, which leaves the app free;
+- the monitor starts the queued runs in order as slots free, with the current **Kilosort4 runs at once** and **GPUs** (so raising the limit drains the queue faster), and each row turns `launched`;
+- while a Run that waits for its own slots is under way, the queue waits until that Run ends;
+- **Stop queue**, beside the Kilosort4 line under the log, drops the queued runs that have not started. Their rows turn `cancelled`; their run files stay on disk. Runs already going carry on;
+- closing the app with runs queued asks first, because closing drops them. The runs already going finish on their own. **Clean up** refuses to delete files while runs are queued.
+
+### Stopping a run
+
+**Stop runs...**, beside **Stop queue**, is on while background Kilosort4 runs are going. With one run it asks for a confirmation; with several it lists them (dataset, GPU, minutes running), all selected, to pick from. Each chosen run's processes are ended (Python, conda and the launcher, found by the run folder in their command line), `ks4_status.json` is written as `{"state": "cancelled", "message": "stopped by the user"}`, the log says `[stopped]` and the row turns `cancelled` ("stopped before it finished"). What Kilosort4 wrote so far stays in the run folder.
+
+The freed slot goes to the next queued run, so press **Stop queue** as well to stop everything. Blocking runs cannot be stopped this way: MATLAB waits for them. From a script, `EphysDataset.stopSortRun(res.statusFile)` does the same.
 
 ### The run diagram
 
@@ -101,7 +123,7 @@ Some steps give several rows. Signals gives one per file. Export gives one per f
 
 - It draws every step in the order it runs (Probe check, Behavior, Artifacts, Sorting, Signals, Spikes, Export), in the Diagram tab's step colours, each with a line saying what it does under the working config.
 - The step underway is tinted and framed, with a pulsing ring, `RUNNING`, its percentage, a moving bar, the dataset (*Dataset 2 of 5: name*) and what it is doing. The diagram scrolls to it as the run moves on.
-- Every step has a percentage: how far it is through its datasets. A finished step shows `done` at 100 % with its result counts (done, dry run, skipped, to check, errors, cancelled), in red when any row is an error. Steps outside the run are dashed.
+- Every step has a percentage: how far it is through its datasets. A finished step shows `done` at 100 % with its result counts (done, in the background, dry run, skipped, to check, errors, cancelled), in red when any row is an error. A background Kilosort4 run counts as "in the background" until the monitor sees it end; then it counts as done or as an error. Steps outside the run are dashed.
 - A cancel leaves its step at the percentage it reached and the later steps `not run`.
 - The headline says which step of how many is underway and for how long, or how the run ended.
 

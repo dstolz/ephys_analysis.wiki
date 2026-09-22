@@ -135,9 +135,13 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | `DatasetIdx` | `(1,:) double` = `double.empty(1,0)` |  | selected datasets (indices into Project.Datasets) |
 | `ProgressFcn` | = `[]` |  |  |
 | `LogFcn` | = `@(msg) fprintf('%s\n', msg)` |  |  |
+| `LaunchFcn` | = `[]` |  |  |
+| `QueueFcn` | = `[]` |  |  |
+| `PriorRuns` | `struct` = `EphysPipeline.emptyRuns()` |  |  |
 | `CancelRequested` | `(1,1) logical` = `false` | SetAccess=protected |  |
 | `Results` | `table` = `EphysPipeline.emptyResults()` | SetAccess=protected |  |
 | `LaunchedRuns` | `struct` = `EphysPipeline.emptyRuns()` | SetAccess=protected |  |
+| `SortingWaiting` | `(1,1) double` = `0` | SetAccess=protected |  |
 
 #### Constructor
 
@@ -171,6 +175,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`runSpikeDetection(obj, opts)`](#ephyspipelinerunspikedetection) | Detected and/or sorted spikes .mat per dataset (spikesToMat). |
 | [`selectDatasets(obj)`](#ephyspipelineselectdatasets) | DatasetIdx from Project.Selection / Project.Datasets. |
 | [`ds = selected(obj, idx)`](#ephyspipelineselected) | The selected datasets (or the given indices). |
+| [`updateResult(obj, step, dataset, output, status, message, addSeconds)`](#ephyspipelineupdateresult) | Restate the Results row of STEP x DATASET x OUTPUT. |
 
 #### Static methods
 
@@ -178,7 +183,9 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | --- | --- |
 | [`applyConfigToDatasets(cfg, P)`](#ephyspipelineapplyconfigtodatasets) | Push the config's shared settings onto every dataset. |
 | [`T = emptyResults()`](#ephyspipelineemptyresults) |  |
-| [`s = emptyRuns()`](#ephyspipelineemptyruns) |  |
+| [`s = emptyRuns()`](#ephyspipelineemptyruns) | 0x0 struct array in the shape of LaunchedRuns. |
+| [`T = restateResult(T, step, dataset, output, status, message, addSeconds)`](#ephyspipelinerestateresult) | A Results table with one row restated. |
+| [`run = sortRun(name, res)`](#ephyspipelinesortrun) | The LaunchedRuns element for a run launchSorting started. |
 
 #### Method details
 
@@ -244,6 +251,23 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
   Results is a table (Step, Dataset, Status, Message, Output, Seconds),
   one row per step x dataset. LaunchedRuns lists background Kilosort4
   runs (same shape the app's KSRuns monitor consumes).
+
+  Background Kilosort4 runs
+    At most Sorting.MaxConcurrent run at once: runSorting waits for a
+    free slot before each launch and returns once the last dataset has
+    started. LaunchFcn(run) receives each run (a LaunchedRuns element)
+    as it starts, so a monitor can follow it while the rest wait.
+    SortingWaiting is how many datasets the step has still to start.
+    PriorRuns lists runs started elsewhere (e.g. by an earlier run the
+    app still monitors), in LaunchedRuns' shape; while they are going
+    they take slots too. Sorting.Devices shares GPUs out: each run
+    gets the one the fewest running runs use (sortingSlot).
+    With QueueFcn set, runSorting starts nothing itself: it writes
+    each dataset's run files and passes the prepared run to
+    QueueFcn(d, res), whose owner starts it later with
+    d.launchSorting(res, Wait=false, Device=...). The step then
+    returns without waiting for a slot. updateResult restates a row
+    once such a run starts or ends.
 
   See also EphysPipelineConfig, EphysPipelineScript, EphysProject, EphysDataset.
 
@@ -397,6 +421,18 @@ T = emptyResults()
 s = emptyRuns()
 ```
 
+0x0 struct array in the shape of LaunchedRuns.
+
+<details><summary>Help text</summary>
+
+```text
+  Name, statusFile, resultsDir, logFile (ks4_run.log), logPos
+  (bytes of the log already shown), done, device (torch device,
+  "" = Kilosort4's choice) and started (datetime).
+```
+
+</details>
+
 ##### EphysPipeline.log
 
 ```matlab
@@ -530,6 +566,26 @@ reset(obj)
 ```
 
 Clear Results, LaunchedRuns and the cancel flag.
+
+##### EphysPipeline.restateResult
+
+```matlab
+T = restateResult(T, step, dataset, output, status, message, addSeconds)
+```
+
+A Results table with one row restated.
+
+<details><summary>Help text</summary>
+
+```text
+  T = EphysPipeline.restateResult(T, STEP, DATASET, OUTPUT,
+  STATUS, MESSAGE, ADDSECONDS): the last row of T with that
+  Step, Dataset and Output takes STATUS and MESSAGE, and
+  ADDSECONDS is added to its Seconds. T is unchanged without
+  such a row. See updateResult.
+```
+
+</details>
 
 ##### EphysPipeline.run
 
@@ -675,8 +731,28 @@ Source: [pipeline/@EphysPipeline/runSorting.m](https://github.com/dstolz/ephys_a
   (EphysPipelineConfig.ks4Settings) and the artifact intervals (manual
   periods always; the cached automatic detection when
   Artifacts.ApplyToSorting), silenced by SpikeInterface or blanked in the
-  .bin. Background runs are appended to LaunchedRuns and the manifest is
-  rewritten after each launch / completion.
+  .bin. The manifest is rewritten after each launch / completion.
+
+  Each dataset's run files (and the .bin for the native engine) are
+  written first (Launch=false), then the run starts
+  (EphysDataset.launchSorting):
+    blocking    (Sorting.Execution) at once; the step waits for each run
+                to finish, so they go one at a time.
+    background  at most Sorting.MaxConcurrent at a time: the launch waits
+                for a free slot. A slot frees when a run finishes, fails
+                or its process exits (EphysDataset.sortRunState). Runs in
+                PriorRuns take slots too. The step returns once the last
+                dataset has started. Each launch is appended to
+                LaunchedRuns and passed to LaunchFcn. SortingWaiting
+                counts the datasets still to start.
+    queued      background with QueueFcn set: nothing starts here. Each
+                prepared run goes to QueueFcn(d, res) and its row says
+                "queued"; the owner of QueueFcn starts it with
+                d.launchSorting(res, Wait=false, Device=...) when a slot
+                frees. The step returns once the last dataset's files are
+                written.
+  Sorting.Devices shares torch devices out: a background run gets the one
+  the fewest running runs use (sortingSlot), a blocking run the first.
 
   Options: Datasets (indices), DryRun (write si_config.json + the driver
   only).
@@ -729,3 +805,40 @@ ds = selected(obj, idx)
 ```
 
 The selected datasets (or the given indices).
+
+##### EphysPipeline.sortRun
+
+```matlab
+run = sortRun(name, res)
+```
+
+The LaunchedRuns element for a run launchSorting started.
+
+<details><summary>Help text</summary>
+
+```text
+  RUN = EphysPipeline.sortRun(NAME, RES): NAME is the dataset's,
+  RES what EphysDataset.launchSorting returned.
+```
+
+</details>
+
+##### EphysPipeline.updateResult
+
+```matlab
+updateResult(obj, step, dataset, output, status, message, addSeconds)
+```
+
+Restate the Results row of STEP x DATASET x OUTPUT.
+
+<details><summary>Help text</summary>
+
+```text
+  For work that ends after its step has returned, such as a
+  background Kilosort4 run: the last matching row takes STATUS
+  and MESSAGE, and ADDSECONDS (default 0) is added to its
+  Seconds. Without a matching row nothing changes. See
+  restateResult.
+```
+
+</details>

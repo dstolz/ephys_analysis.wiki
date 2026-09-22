@@ -122,7 +122,21 @@ info = ds.toBin();                             % just the .bin + its JSON sideca
 res  = ds.runKilosort(BinFile=info.filename);  % sort an existing .bin as it is
 ```
 
-It applies none of the `SIConfig` preprocessing (Kilosort4 still filters and references itself), and the probe's `chanMap` indexes `.bin` rows directly. Both engines take `ExtraSettings`, `ArtifactIntervals`, `DryRun` and `Wait`, and both refuse to run when the artifact intervals cover more than half the recording (`EphysDataset.MaxSilencedFraction`): `runKilosort` checks in MATLAB (`EphysDataset:runKilosort:MostlySilenced`), `runSpikeInterface` in its Python driver.
+It applies none of the `SIConfig` preprocessing (Kilosort4 still filters and references itself), and the probe's `chanMap` indexes `.bin` rows directly. Both engines take `ExtraSettings`, `ArtifactIntervals`, `DryRun`, `Wait`, `Device` and `Launch`, and both refuse to run when the artifact intervals cover more than half the recording (`EphysDataset.MaxSilencedFraction`): `runKilosort` checks in MATLAB (`EphysDataset:runKilosort:MostlySilenced`), `runSpikeInterface` in its Python driver.
+
+`Launch=false` writes every file of a run (the `.bin` included) and returns without starting it; `launchSorting` starts it later. `Device` picks the GPU (a torch device, passed to the driver as `--device`). Together with [`waitForSortingSlot`](API-Functions#waitforsortingslot), this sorts a batch two at a time, one run per GPU, which is what the pipeline does with `Sorting.MaxConcurrent = 2` and `Sorting.Devices = ["cuda:0" "cuda:1"]`:
+
+```matlab
+launched = [];
+for d = P.Datasets
+    res = d.runSpikeInterface(Launch=false);                    % the run files
+    device = waitForSortingSlot(launched, 2, Devices=["cuda:0" "cuda:1"]);
+    res = d.launchSorting(res, Wait=false, Device=device);      % background, on that GPU
+    launched = [launched, res];
+end
+[state, msg] = EphysDataset.sortRunState(launched(1).statusFile);   % "running", "done", "error" or "cancelled"
+EphysDataset.stopSortRun(launched(2).statusFile);                   % end a run that is going
+```
 
 Then read the units:
 
@@ -192,11 +206,10 @@ To make it a real pipeline step (its own config section, plan rows, a tab), see 
 
 ```matlab
 infos   = P.toBinAll(Filter=false);          % .bin for every dataset (errors are warnings)
-results = P.runKilosortAll();                % the native (.bin) engine over every dataset
 T       = P.unitIdentities();                % how each dataset's units will be labelled
 ```
 
-For everything else (SpikeInterface sorting, signals, spikes, exports) use [`EphysPipeline`](Running-Pipelines-from-Scripts), or loop over `P.Datasets` yourself.
+For everything else (sorting with either engine, signals, spikes, exports) use [`EphysPipeline`](Running-Pipelines-from-Scripts), or loop over `P.Datasets` yourself.
 
 ## Freeing local disk space
 

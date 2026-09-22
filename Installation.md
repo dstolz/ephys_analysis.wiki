@@ -65,7 +65,7 @@ Kilosort4 runs on CPU, but slowly for anything beyond a test. With an NVIDIA GPU
    ```bat
    python -c "import spikeinterface, kilosort, probeinterface, torch; print(torch.cuda.is_available())"
    ```
-   It prints `True` with a working GPU build and `False` (no error) on CPU.
+   It prints `True` with a working GPU build and `False` (no error) on CPU. On a machine with more than one GPU, `python -c "import torch; print(torch.cuda.device_count())"` gives the count; list them in the Run tab's **GPUs** box (`cuda:0, cuda:1`) so that Kilosort4 runs going at once each get their own.
 6. Optional, for Open Ephys sessions recorded in the **NWB** format and sorted with the SpikeInterface engine (the default):
    ```bat
    conda install -n kilosort h5py

@@ -48,6 +48,7 @@ issues = cfg.validate(CheckPaths=false);    % skip file/folder existence checks
 
 - `Project`, `Acquisition`, `Parallel` and `Probe` are always checked. A step's section is checked only when that step is enabled, except that `Signals.LabelField` and `Signals.LineNames` are also checked when Behavior is on, because they name the trial line.
 - Severity `"error"` stops `run()`; `"warning"` does not.
+- Sorting: `MaxConcurrent` must be a whole number of at least 1, and each of `Devices` a torch device (`cpu`, `mps`, `cuda` or `cuda:N`); both are errors otherwise. Warnings: more `Devices` than `MaxConcurrent` (the extra devices stay idle), several `Devices` with blocking runs (only the first is used), and `Devices` next to a `torch_device` in `KS4ExtraJSON` (`Devices` wins).
 - Cross-step rules:
   - when Spikes (`Source` other than `"detect"`) or Export (`IncludeUnits`) will read sorted units, `Project.NamePattern` must be able to label units (a `SubjectID` token plus `Date` and `Time` tokens with date/time formats);
   - sorting in the background cannot feed those consumers in the same run (unless `Sorting.DryRun` is on): set `Sorting.Execution = "blocking"` or run them afterwards;
@@ -247,6 +248,8 @@ Defaults as a new config holds them. `Sorting.KS4` is listed on the [Sorting tab
 | `PythonExe` | `""` |  |
 | `CondaEnv` | `""` |  |
 | `Execution` | `"background"` | "background" \| "blocking" |
+| `MaxConcurrent` | `1` | background runs at once; the rest wait for a free slot |
+| `Devices` | `string.empty(1,0)` | torch devices shared out ("cuda:0" "cuda:1"); none = Kilosort4's choice |
 | `DryRun` | `false` |  |
 | `SkipExisting` | `false` | skip datasets that already have results |
 | `SI` | struct (see below) |  |

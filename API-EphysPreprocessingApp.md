@@ -286,7 +286,12 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 | Property | Type / default | Description |
 | --- | --- | --- |
+| `RunKSAtOnceSpinner` | `matlab.ui.control.Spinner` | Sorting.MaxConcurrent |
+| `RunKSDevicesField` | `matlab.ui.control.EditField` | Sorting.Devices ("cuda:0, cuda:1") |
+| `RunKSQueueCheckBox` | `matlab.ui.control.CheckBox` | hand waiting runs to the monitor (a preference) |
 | `RunOverallBar` | `matlab.ui.container.GridLayout` | see setRunBar |
+| `RunKSStopRunsButton` | `matlab.ui.control.Button` | stop running Kilosort4 runs (onStopKSRuns) |
+| `RunKSStopQueueButton` | `matlab.ui.control.Button` | drop the queued Kilosort4 runs (onStopKSQueue) |
 | `RunDiagramCheckBox` | `matlab.ui.control.CheckBox` | Show the run diagram (a preference) |
 | `RunSplitGrid` | `matlab.ui.container.GridLayout` | right side: progress / results / log \| diagram |
 | `RunDiagramHTML` | `matlab.ui.control.HTML` | runDiagramHTML; Data from refreshRunDiagram |
@@ -327,7 +332,8 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `ResourceMonitorTimer` | = `[]` |  |
 | `ProbePaths` | `(1,:) string` = `string.empty(1,0)` | Probe tab selection state. |
 | `SelectedProbeRow` | `(1,1) double` = `0` |  |
-| `KSRuns` | `struct` = `struct('Name', {}, 'statusFile', {}, 'resultsDir', {}, 'logFile', {}, 'logPos', {}, 'done', {})` | Background Kilosort4 runs awaiting completion + the polling timer. |
+| `KSRuns` | `struct` = `EphysPipeline.emptyRuns()` | Background Kilosort4 runs awaiting completion + the polling timer. |
+| `KSQueue` | `struct` = `struct('Name', {}, 'dataset', {}, 'prepared', {})` | Runs whose files are written, waiting for the monitor to start them when a slot frees (queueKSRun): the dataset and the prepared result. |
 | `KSMonitorTimer` | = `[]` |  |
 
 **Visualize interaction state (display-only, in-memory)**
@@ -435,7 +441,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`buildSignalsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSignalsTab.m) | Signals step: derived LFP / MUA / SPIKE / AUX -&gt; .mat (toMat). |
 | [`buildSpikesTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildSpikesTab.m) | Spikes step: threshold detection and/or sorted units -&gt; .mat. |
 | [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildExportTab.m) | Export step: files for external analysis toolboxes, and |
-| [`buildRunTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildRunTab.m) | Run the whole pipeline: step checklist, validate / plan, |
+| [`buildRunTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildRunTab.m) | Run the whole pipeline: step checklist (with how many |
 | [`buildFlowTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildFlowTab.m) | Flow tab: a flow chart of the processing the working config does. |
 | [`buildVisualizeTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildVisualizeTab.m) | Controls + axes for fast, display-only time-domain plots. |
 | [`buildReviewTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/buildReviewTab.m) | Summary stats + plots for a Kilosort4 results folder. |
@@ -680,7 +686,12 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`launchPhy(obj, resultsDir, label)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/launchPhy.m) | Run `phy template-gui params.py` detached in RESULTSDIR. |
 | [`startKSMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/startKSMonitor.m) | Start (or leave running) the timer that polls background KS4 runs. |
 | [`stopKSMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/stopKSMonitor.m) | Stop and delete the polling timer if present. |
-| [`pollKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/pollKSRuns.m) | Timer callback: stream each background Kilosort4 run's log and |
+| [`pollKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/pollKSRuns.m) | Timer callback: stream each background Kilosort4 run's log, |
+| [`queueKSRun(obj, d, res)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/queueKSRun.m) | The pipeline's QueueFcn: hold a prepared Kilosort4 run for the monitor. |
+| [`onStopKSQueue(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onStopKSQueue.m) | Drop the queued Kilosort4 runs that have not started. |
+| [`onStopKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/onStopKSRuns.m) | Ask which running Kilosort4 runs to stop, then stop them. |
+| [`stopKSRuns(obj, names)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/stopKSRuns.m) | Stop background Kilosort4 runs that are going. |
+| [`markKSResult(obj, name, output, status, message, addSeconds)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/markKSResult.m) | Restate the Run tab's result row of a background Kilosort4 run. |
 | [`log(obj, fmt, varargin)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/log.m) | Append a timestamped line to the Kilosort log area. |
 | [`appendLogLines(obj, lines)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPreprocessingApp/appendLogLines.m) | Append a block of pre-formatted lines to the Kilosort log area in |
 

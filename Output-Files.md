@@ -35,6 +35,7 @@ The Signals, Spikes and Export steps can each send their files to their own **Ou
    ├─ si_config.json, run_si_ks4.py      what the run used (SpikeInterface engine)
    ├─ settings.json, run_ks4.py          what the run used (native engine)
    ├─ ks4_run.log, ks4_status.json       its log and final state
+   ├─ ks4_exit.txt                       left by a background run once its process has exited
    ├─ si/sorter_output/                  Kilosort4 / phy output of the SpikeInterface engine
    │                                     (params.py, *.npy, *.tsv, cluster_notes.tsv for unit notes)
    └─ params.py, *.npy, *.tsv            Kilosort4 / phy output of the native engine
@@ -140,6 +141,7 @@ The toolbox export files, one per format (`<Name>_chronux.mat` and `<Name>_field
 | `<Name>_artifacts.json` | automatic artifact periods, reused while the artifact settings, manual periods and recording files are unchanged |
 | `kilosort4/si_config.json`, `kilosort4/settings.json` | exactly what the sorting run used (SpikeInterface engine, native engine), including the artifact periods silenced |
 | `kilosort4/ks4_status.json` | `{"state": "done", ...}` or `{"state": "error", "message": ..., "traceback": ...}` |
+| `kilosort4/ks4_exit.txt` | empty; a background run's process has exited. Without `ks4_status.json` beside it, the run failed before the driver could report (a missing Python or conda env, a crash) ([File formats](File-Formats#ks4_exittxt)) |
 | `<Name>.bin`, `<Name>.json` | the native engine's copy of the recording and its sidecar. Only phy's trace view needs it after sorting; the [Clean up tab](Clean-Up-Tab) removes it |
 | `<Name>_cleanup.json` | written by the [Clean up tab](Clean-Up-Tab) in the recording folder: what it removed and, for raw files, where to copy them back from |
 

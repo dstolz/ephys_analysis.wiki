@@ -392,9 +392,9 @@ There are two engines, picked in the pipeline by `Sorting.Engine` ([pipeline con
 | `"spikeinterface"` (default) | `runSpikeInterface` | SpikeInterface reads the raw recording, applies the `SIConfig` preprocessing, silences the artifact periods and runs Kilosort4 |
 | `"kilosort"` | `runKilosort` | writes the recording to a `.bin` (`toBin`, blanking the artifact periods), then runs Kilosort4 natively on it, with no SpikeInterface and no `SIConfig` preprocessing |
 
-Both get the config's typed Kilosort4 settings as `ExtraSettings` and the same artifact list. `runKilosort` is also what `EphysProject.runKilosortAll` calls.
+Both get the config's typed Kilosort4 settings as `ExtraSettings` and the same artifact list.
 
-Both launch Python through `system()` (never MATLAB's `pyenv`) as `"<PythonExe>" "<script>" "<config>"`, or `conda run -n <CondaEnv> "<PythonExe>" "<script>" "<config>"` when `CondaEnv` is set. Both copy the checked-in driver script into the run folder and delete any stale `ks4_status.json` first. With `Wait=true` (the default) output is captured and written to `ks4_run.log` after the process exits; with `Wait=false` the process is detached, output is redirected to `ks4_run.log` with `PYTHONUNBUFFERED=1`, `result.background` is true and `result.status` is the **launcher's** status, not Kilosort4's exit code. Either way the Python driver writes `ks4_status.json` (`state` `"done"` or `"error"`) when it finishes. See [Python drivers](Python-Drivers).
+Both launch Python through `system()` (never MATLAB's `pyenv`) as `"<PythonExe>" "<script>" "<config>"`, or `conda run -n <CondaEnv> "<PythonExe>" "<script>" "<config>"` when `CondaEnv` is set, with `--device <torch device>` appended when the run has a device. Both copy the checked-in driver script into the run folder. With `Launch=false` they write every file of the run (the `.bin` included) and return; `launchSorting(result, Wait=, Device=)` starts it later. That is how the pipeline waits for a free slot between writing a run and starting it, and how the app's monitor starts queued runs. `launchSorting` deletes any stale `ks4_status.json` and `ks4_exit.txt` first. With `Wait=true` (the default) output is captured and written to `ks4_run.log` after the process exits; with `Wait=false` the process is detached, output is redirected to `ks4_run.log` with `PYTHONUNBUFFERED=1`, `result.background` is true and `result.status` is the **launcher's** status, not Kilosort4's exit code. Either way the Python driver writes `ks4_status.json` (`state` `"done"` or `"error"`) when it finishes. See [Python drivers](Python-Drivers).
 
 ### runSpikeInterface
 
@@ -857,6 +857,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `DefaultNamePattern` | = `"{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}"` | Constant | Default Project.NamePattern: |
 | `UnitNotesFile` | = `"cluster_notes.tsv"` | Constant | Per-unit notes next to a sort, in phy's custom-label format. |
 | `MaxSilencedFraction` | = `0.5` | Constant | Sorting refuses to zero more than this share of a recording as artifacts: |
+| `SortExitMarker` | = `"ks4_exit.txt"` | Constant | Empty file a background Kilosort4 run leaves next to its ks4_status.json once its process exits (see sortRunState). |
 
 #### Constructor
 
@@ -892,6 +893,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`tf = hasPhyOutput(obj)`](#ephysdatasethasphyoutput) | True when the sorting results dir holds a params.py |
 | [`p = kilosortDir(obj)`](#ephysdatasetkilosortdir) | Default Kilosort4 run folder (outputFolder/kilosort4). |
 | [`p = kilosortResultsDir(obj)`](#ephysdatasetkilosortresultsdir) | Folder that actually holds the KS4 phy output. |
+| [`result = launchSorting(obj, result, opts)`](#ephysdatasetlaunchsorting) | Start a Kilosort4 run that runKilosort / runSpikeInterface prepared. |
 | [`[labelField, lineNames] = lineNaming(obj, labelField, lineNames)`](#ephysdatasetlinenaming) | LabelField / LineNames, falling back to TrialConfig ("" / []). |
 | [`f = manifestFile(obj)`](#ephysdatasetmanifestfile) | Path to this dataset's JSON manifest (in the folder). |
 | [`m = manifestStruct(obj)`](#ephysdatasetmanifeststruct) | Snapshot of this dataset (metadata, probe, channel |
@@ -930,6 +932,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`cfg = defaultTrialConfig()`](#ephysdatasetdefaulttrialconfig) | Default trial-pairing and line-naming settings. |
 | [`fmt = detectFormat(folder, opts)`](#ephysdatasetdetectformat) | RecordingFormat of the reader that claims FOLDER. |
 | [`s = formatChannelList(ch)`](#ephysdatasetformatchannellist) | Compact a channel vector to "1,3,5-8" form. |
+| [`tf = isTorchDevice(s)`](#ephysdatasetistorchdevice) | Whether S names a torch device a Kilosort4 run can use. |
 | [`id = nameIdentity(name, pattern)`](#ephysdatasetnameidentity) | Subject and recording start encoded in a dataset name. |
 | [`cfg = normalizeArtifactConfig(cfg)`](#ephysdatasetnormalizeartifactconfig) | Fill missing fields from the defaults. |
 | [`cfg = normalizeSIConfig(cfg)`](#ephysdatasetnormalizesiconfig) | Fill missing fields from the SI defaults. |
@@ -945,6 +948,8 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`saveAtomically(outFile, S, matVersion)`](#ephysdatasetsaveatomically) | save() the fields of S to a temp file, verify, rename. |
 | [`files = signalFiles(file, types)`](#ephysdatasetsignalfiles) | Per-signal-type file names derived from one base file. |
 | [`[share, covered] = silencedFraction(iv, duration)`](#ephysdatasetsilencedfraction) | Share of a recording covered by artifact intervals. |
+| [`[state, message] = sortRunState(statusFile)`](#ephysdatasetsortrunstate) | How a background Kilosort4 run stands. |
+| [`[stopped, message] = stopSortRun(statusFile)`](#ephysdatasetstopsortrun) | Stop a background Kilosort4 run that is going. |
 | [`file = writeUnitNotes(resultsDir, unitIds, notes)`](#ephysdatasetwriteunitnotes) | Save per-unit notes next to a sort (cluster_notes.tsv). |
 
 #### Non-public methods
@@ -952,6 +957,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | Method | Access | Description |
 | --- | --- | --- |
 | `r = artifactChunk(obj, chunk, chanOrder, filt, det, Fs)` | private folder | Detect artifacts in one streaming chunk (worker body). |
+| `bg = backgroundCommand(command, logFile, exitFile, title)` | private folder | Wrap COMMAND to run detached with output redirected to LOG. |
 | `[iv, given] = explicitIntervals(v)` | private folder | Resolve an ArtifactIntervals option. |
 | `R = mapChunks(fcn, names, opts)` | private folder | R{i} = fcn(i) for every chunk, serially or on a process pool. |
 | `[pool, nWorkers] = parallelChunkPool(plan, nChan, maxWorkers, copies, who)` | private folder | Process pool and in-flight cap for mapping PLAN's chunks. |
@@ -2539,6 +2545,24 @@ True when the sorting results dir holds a params.py
 
 </details>
 
+##### EphysDataset.isTorchDevice
+
+```matlab
+tf = isTorchDevice(s)
+```
+
+Whether S names a torch device a Kilosort4 run can use.
+
+<details><summary>Help text</summary>
+
+```text
+  TF = EphysDataset.isTorchDevice(S): "cpu", "mps", "cuda" or
+  "cuda:N" (the GPU with index N), elementwise for a string
+  array. See launchSorting's Device option.
+```
+
+</details>
+
 ##### EphysDataset.kilosortDir
 
 ```matlab
@@ -2576,6 +2600,63 @@ Folder that actually holds the KS4 phy output.
   that contains a params.py (deepest/most-specific first), so phy,
   the Review tab, and hasPhyOutput find the results for either
   engine. Falls back to kilosortDir() when nothing is found yet.
+```
+
+</details>
+
+##### EphysDataset.launchSorting
+
+```matlab
+result = launchSorting(obj, result, opts)
+```
+
+Start a Kilosort4 run that runKilosort / runSpikeInterface prepared.
+
+Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/launchSorting.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `result` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Wait` | `(1,1) logical` | `true` |  |
+| `Device` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  RESULT = ds.launchSorting(RESULT) starts the run described by RESULT,
+  the struct ds.runKilosort(Launch=false) or
+  ds.runSpikeInterface(Launch=false) returned once every file of the run
+  (the .bin included) was written. Keeping the two apart lets a caller
+  write a run's files, then start it later: EphysPipeline.runSorting
+  waits for a free slot in between, and the app's monitor starts queued
+  runs as slots free. runKilosort / runSpikeInterface call this
+  themselves unless Launch=false.
+
+  Options
+    Wait    (1,1) logical  block until Kilosort4 finishes (default true).
+            When false, the process is launched detached with
+            stdout/stderr redirected to RESULT.stdoutLog, and the call
+            returns at once; RESULT.status is then the launcher's status,
+            not Kilosort4's exit code.
+    Device  (1,1) string  torch device for this run ("cuda:0", "cuda:1",
+            "cpu"; see EphysDataset.isTorchDevice), passed to the driver
+            as --device. It overrides a torch_device in the run's
+            settings. "" (default) leaves the device to those settings or
+            to Kilosort4 (the first GPU when there is one).
+
+  The run folder's ks4_status.json and exit marker are deleted first, so
+  they reflect this run only. A background run leaves an empty
+  EphysDataset.SortExitMarker beside its status once its process exits
+  (EphysDataset.sortRunState).
+
+  RESULT comes back with command (as run, --device included), status,
+  wait, background, device and launched (true) set.
+
+  See also EphysDataset.runKilosort, EphysDataset.runSpikeInterface,
+  EphysDataset.sortRunState, waitForSortingSlot.
 ```
 
 </details>
@@ -3357,6 +3438,8 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
 | `ArtifactIntervals` | `double` | `NaN` |  |
 | `DryRun` | `(1,1) logical` | `false` |  |
 | `Wait` | `(1,1) logical` | `true` |  |
+| `Device` | `(1,1) string` | `""` |  |
+| `Launch` | `(1,1) logical` | `true` |  |
 
 <details><summary>Help text</summary>
 
@@ -3399,10 +3482,19 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
                    with stdout/stderr redirected to the log, and the call
                    returns immediately; result.status is then the launcher's
                    status, not the Kilosort4 exit code.
+    Device         (1,1) string  torch device for the run ("cuda:1", "cpu";
+                   default "" = Kilosort4's choice), see launchSorting
+    Launch         (1,1) logical  start Kilosort4 (default true). false
+                   writes every file (the .bin included) and returns;
+                   ds.launchSorting(result) starts the run later
+                   (EphysPipeline.runSorting waits for a free slot in
+                   between).
 
   Whether blocking or not, the generated run_ks4.py writes a small
   ks4_status.json (state "done" or "error") in the results dir on completion,
-  so a caller can poll for completion of a background run.
+  and a background run also leaves an empty EphysDataset.SortExitMarker there
+  once its process exits, so a caller can poll for completion of a
+  background run (EphysDataset.sortRunState).
 
   Python/conda exe and conda env resolve most-specific-first:
   per-call opts -> dataset property -> (manager default, when pushed down).
@@ -3411,11 +3503,11 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
   SpikeInterface run's si/ subfolder there, so kilosortResultsDir finds
   this run's output rather than the older one.
 
-  RESULT struct: status, command, stdoutLog, scriptPath, settingsPath,
-  resultsDir, runDir, binFile, probeFile, dryRun, wait, statusFile,
-  background.
+  RESULT struct: status, command, driverCommand, stdoutLog, scriptPath,
+  settingsPath, resultsDir, runDir, binFile, probeFile, dryRun, wait,
+  statusFile, background, engine ("kilosort"), device, launched.
 
-  See also EphysDataset.toBin, EPHYSPROJECT.
+  See also EphysDataset.launchSorting, EphysDataset.toBin, EPHYSPROJECT.
 ```
 
 </details>
@@ -3445,6 +3537,8 @@ Source: [pipeline/@EphysDataset/runSpikeInterface.m](https://github.com/dstolz/e
 | `Files` | `(1,:) string` | `string.empty(1,0)` |  |
 | `DryRun` | `(1,1) logical` | `false` |  |
 | `Wait` | `(1,1) logical` | `true` |  |
+| `Device` | `(1,1) string` | `""` |  |
+| `Launch` | `(1,1) logical` | `true` |  |
 
 <details><summary>Help text</summary>
 
@@ -3484,16 +3578,26 @@ Source: [pipeline/@EphysDataset/runSpikeInterface.m](https://github.com/dstolz/e
     Wait             (1,1) logical  block until finished (default true). When
                      false, launched detached (background) with stdout/stderr
                      redirected to the log; result.status is the launcher's.
+    Device           (1,1) string  torch device for the run ("cuda:1", "cpu";
+                     default "" = Kilosort4's choice), see launchSorting
+    Launch           (1,1) logical  start the run (default true). false
+                     writes the run files and returns; ds.launchSorting(
+                     result) starts it later (EphysPipeline.runSorting waits
+                     for a free slot in between).
 
   Whether blocking or not, run_si_ks4.py writes ks4_status.json (state "done"
-  or "error") in the run folder on completion, so a caller (pollKSRuns) can
-  poll a background run exactly as for runKilosort.
+  or "error") in the run folder on completion, and a background run also
+  leaves an empty EphysDataset.SortExitMarker there once its process exits,
+  so a caller (pollKSRuns) can poll a background run exactly as for
+  runKilosort (EphysDataset.sortRunState).
 
-  RESULT struct: status, command, stdoutLog, scriptPath, settingsPath,
-  resultsDir, runDir, probeFile, excludeChannels, dryRun, wait, statusFile,
-  background.
+  RESULT struct: status, command, driverCommand, stdoutLog, scriptPath,
+  settingsPath, resultsDir, runDir, probeFile, excludeChannels, dryRun,
+  wait, statusFile, background, engine ("spikeinterface"), device,
+  launched.
 
-  See also EphysDataset.runKilosort, EphysDataset.artifactIntervals,
+  See also EphysDataset.launchSorting, EphysDataset.runKilosort,
+  EphysDataset.artifactIntervals,
   EphysDataset.kilosortResultsDir.
 ```
 
@@ -3649,6 +3753,30 @@ Manifest block describing the sorted-output association.
 
 </details>
 
+##### EphysDataset.sortRunState
+
+```matlab
+[state, message] = sortRunState(statusFile)
+```
+
+How a background Kilosort4 run stands.
+
+<details><summary>Help text</summary>
+
+```text
+  [STATE, MESSAGE] = EphysDataset.sortRunState(STATUSFILE) reads
+  the ks4_status.json that runKilosort / runSpikeInterface
+  drivers write when they finish: STATE is its "done" or
+  "error" ("cancelled" for a run ended by stopSortRun), and
+  "running" while there is none yet (or it is caught
+  mid-write). A run whose process has exited (the
+  SortExitMarker beside the status file) without writing a
+  status is an "error". MESSAGE is the driver's error
+  message, or why the run counts as failed ("" otherwise).
+```
+
+</details>
+
 ##### EphysDataset.spikesToMat
 
 ```matlab
@@ -3731,6 +3859,48 @@ Source: [pipeline/@EphysDataset/spikesToMat.m](https://github.com/dstolz/ephys_a
 
   See also EphysDataset.detectSpikes, EphysDataset.readSortedUnits,
   EphysDataset.artifactIntervals, EphysDataset.toMat.
+```
+
+</details>
+
+##### EphysDataset.stopSortRun
+
+```matlab
+[stopped, message] = stopSortRun(statusFile)
+```
+
+Stop a background Kilosort4 run that is going.
+
+Source: [pipeline/@EphysDataset/stopSortRun.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/stopSortRun.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `statusFile` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [STOPPED, MESSAGE] = EphysDataset.stopSortRun(STATUSFILE) ends the run
+  whose ks4_status.json is STATUSFILE (a launchSorting result's
+  statusFile, or a LaunchedRuns element's). Every process whose command
+  line names the run folder's driver (<run folder>\run_si_ks4.py or
+  run_ks4.py: the launcher's cmd.exe, conda, Python) is ended with its
+  child processes (taskkill /T on Windows, pkill elsewhere). Then
+  ks4_status.json is written as {"state": "cancelled", "message":
+  "stopped by the user"} and the SortExitMarker beside it, so
+  sortRunState reports "cancelled" and the run's slot frees. Whatever
+  Kilosort4 had written so far stays in the run folder.
+
+  STOPPED is false, and nothing is touched, when the run is not running
+  (sortRunState: it has finished, failed or was stopped). MESSAGE says
+  how many processes were ended ("" when STOPPED is false). A run whose
+  processes are already gone (say, after a reboot) is marked cancelled
+  all the same.
+
+  Only background runs can be stopped this way: MATLAB itself waits for
+  a blocking run.
+
+  See also EphysDataset.sortRunState, EphysDataset.launchSorting.
 ```
 
 </details>

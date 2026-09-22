@@ -106,9 +106,9 @@ missing = idx == 0;
 
 Note the difference from `refresh`: `gatherMetadata` looks only at `Fs`, so a dataset with an `Fs` but an empty `PerFile` is not re-read here.
 
-`infos = toBinAll(Name=Value...)` and `results = runKilosortAll(Name=Value...)` loop over `Datasets`, forwarding every argument to `EphysDataset.toBin` and to the `.bin` engine's `EphysDataset.runKilosort`. Both print `[k/n] <name>` per dataset, catch per-dataset errors as warnings (`EphysProject:toBinFailed`, `EphysProject:runKilosortFailed`) and continue. Each element has `Name`, the result (`info` / `result`, `[]` on failure) and `error` (`""` on success).
+`infos = toBinAll(Name=Value...)` loops over `Datasets`, forwarding every argument to `EphysDataset.toBin`. It prints `[k/n] <name>` per dataset, catches per-dataset errors as warnings (`EphysProject:toBinFailed`) and continues. Each element has `Name`, `info` (`[]` on failure) and `error` (`""` on success).
 
-For everything else — sorting through SpikeInterface, derived signals, spike detection, exports — use [`EphysPipeline`](API-EphysPipeline), which loops over the project's selected datasets with a config, or loop over `P.Datasets` yourself.
+For everything else — sorting with either engine, derived signals, spike detection, exports — use [`EphysPipeline`](API-EphysPipeline), which loops over the project's selected datasets with a config, or loop over `P.Datasets` yourself.
 
 ## What the pipeline pushes, and what it leaves alone
 
@@ -188,7 +188,6 @@ pipe.run(Steps=["signals" "spikes"]);
 | [`T = gatherMetadata(obj, opts)`](#ephysprojectgathermetadata) | Parse headers for every dataset and return a summary table. |
 | [`pushConfig(obj, d)`](#ephysprojectpushconfig) | Copy shared defaults into one EphysDataset. |
 | [`report = refresh(obj, opts)`](#ephysprojectrefresh) | Parse headers and restore/refresh each dataset's manifest. |
-| [`results = runKilosortAll(obj, varargin)`](#ephysprojectrunkilosortall) | Launch Kilosort4 for every dataset in the project. |
 | [`infos = toBinAll(obj, varargin)`](#ephysprojecttobinall) | Stream a Kilosort4 .bin for every dataset in the project. |
 | [`dt = tracker(obj, idxOrName)`](#ephysprojecttracker) | DatasetTracker inventory for one dataset (by index or Name). |
 | [`T = unitIdentities(obj, opts)`](#ephysprojectunitidentities) | How each dataset's sorted units are labelled. |
@@ -250,7 +249,7 @@ Source: [pipeline/@EphysProject/EphysProject.m](https://github.com/dstolz/ephys_
     P.refresh();                   % headers + per-dataset manifests
     T = P.gatherMetadata();        % one row per dataset
     P.toBinAll();                  % stream every dataset's .bin
-    P.runKilosortAll();            % spawn Kilosort4 for each
+  Sorting goes through EphysPipeline (runSorting).
 
   See also EPHYSDATASET.
 ```
@@ -461,32 +460,6 @@ FOLDER relative to ROOT as a forward-slash key.
 ```text
   Returns "." when FOLDER is ROOT, and the absolute folder (with
   forward slashes) when FOLDER is not under ROOT.
-```
-
-</details>
-
-##### EphysProject.runKilosortAll
-
-```matlab
-results = runKilosortAll(obj, varargin)
-```
-
-Launch Kilosort4 for every dataset in the project.
-
-Source: [pipeline/@EphysProject/runKilosortAll.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysProject/runKilosortAll.m)
-
-<details><summary>Help text</summary>
-
-```text
-  RESULTS = P.runKilosortAll() loops over P.Datasets and calls runKilosort on
-  each, returning a struct array of the per-dataset results. Any name-value
-  arguments are forwarded verbatim to EphysDataset.runKilosort (e.g.
-  DryRun=true, ExtraSettings=...). Errors on one dataset are caught and logged
-  so the batch continues.
-
-  RESULTS(i) has fields: Name, result (the runKilosort struct or []), error.
-
-  See also EphysDataset.runKilosort.
 ```
 
 </details>

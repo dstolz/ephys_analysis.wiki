@@ -32,6 +32,7 @@ JSON is written through `writeJsonFile`: pretty-printed, to a temporary file, th
 └─ kilosort4/
    ├─ si_config.json, run_si_ks4.py      SpikeInterface engine: config + the driver used
    ├─ ks4_run.log, ks4_status.json       output and final state
+   ├─ ks4_exit.txt                       background runs: the process has exited
    ├─ si/sorter_output/                  phy output (wiped and rewritten on every run)
    ├─ settings.json, run_ks4.py          native engine instead (deletes si/ first)
    └─ <probe>_excluded.json              native engine: derived probe without excluded sites
@@ -185,7 +186,8 @@ Written by `EphysPipelineConfig.save`. Every field is listed on [Pipeline config
   "Artifacts": { "Enabled", "Method", "Threshold", "RmsWindowMs", "MergeGapMs", "MinChannels", "PadMs",
                  "Filter", "FilterType", "FilterCutoff", "FilterOrder",
                  "ApplyToSorting", "ApplyToSpikes", "CacheIntervals" },
-  "Sorting":   { "Enabled", "Engine", "PythonExe", "CondaEnv", "Execution", "DryRun", "SkipExisting",
+  "Sorting":   { "Enabled", "Engine", "PythonExe", "CondaEnv", "Execution", "MaxConcurrent", "Devices",
+                 "DryRun", "SkipExisting",
                  "SI": {...}, "KS4": {...}, "KS4ExtraJSON" },
   "Signals":   { "Enabled", "OutputDir", "Suffix", "SeparateFiles", ... , "LabelField", "LineNames",
                  "InvertedLines", ... , "ExcludeHandling" },
@@ -307,16 +309,22 @@ This file is written with a plain write, not atomically.
 
 ## `settings.json`
 
-The native engine's config (`runKilosort`). Path `<ResultsDir>/settings.json`. Fields: `n_chan_bin`, `fs`, `data_dtype` (the dataset's `Dtype`), `filename` (the `.bin`), `probe` (the map, or the derived `<probe>_excluded.json` when channels are excluded), `results_dir`, plus any extra settings. Also written non-atomically.
+The native engine's config (`runKilosort`). Path `<ResultsDir>/settings.json`. Fields: `n_chan_bin`, `fs`, `data_dtype` (the dataset's `Dtype`), `filename` (the `.bin`), `probe` (the map, or the derived `<probe>_excluded.json` when channels are excluded), `results_dir`, plus any extra settings. Also written non-atomically. A `torch_device` among the extra settings picks the GPU; the `--device` a run gets from `Sorting.Devices` overrides it. The device a run used is logged in `ks4_run.log` and in the manifest's `launchSorting` entry.
 
 ## `ks4_status.json`
 
-Written by whichever driver ran, in the run folder. A stale file is deleted before each launch.
+Written by whichever driver ran, in the run folder. A stale file is deleted before each launch (`EphysDataset.launchSorting`).
 
 | Engine | Success | Failure |
 | --- | --- | --- |
 | SpikeInterface | `{"state":"done","num_units":N,"bad_channels":[<channel numbers as strings>],"dropped_params":[...]}` | `{"state":"error","message":"...","traceback":"..."}` |
 | native | `{"state":"done","num_units":N,"dropped_params":[...]}` | `{"state":"error","message":"...","traceback":"..."}` |
+
+A run stopped from MATLAB (`EphysDataset.stopSortRun`, the app's **Stop runs...**) gets `{"state":"cancelled","message":"stopped by the user"}`, written by MATLAB after it has ended the run's processes.
+
+## `ks4_exit.txt`
+
+An empty file next to `ks4_status.json`, written by a background run's launcher once the Python process has exited, however it ended (`EphysDataset.SortExitMarker`). `stopSortRun` writes it too, since the launcher it ends never gets to. A run with this file but no status file failed before the driver could report: a missing Python or conda env, or a crash. `EphysDataset.sortRunState(statusFile)` reads the two together and returns `"running"`, `"done"` or `"error"`, so such a run frees its slot instead of looking "running" for ever. Deleted before each launch.
 
 ## Kilosort4 / phy output
 
