@@ -2,6 +2,9 @@
 
 ```matlab
 EphysPreprocessingApp            % open the window
+
+Or ...
+
 app = EphysPreprocessingApp;     % ... and keep a handle for scripting (app.Config, app.Project)
 ```
 
