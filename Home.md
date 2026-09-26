@@ -30,26 +30,6 @@ One JSON config drives the preprocessing GUI (`EphysPreprocessingApp`), the head
 
 A run executes the enabled **steps** in a fixed order over the selected **datasets** (one dataset = one recording folder). Each step reads the recording or an earlier step's output and writes its own files.
 
-```mermaid
-flowchart LR
-    RAW[("Recording folder<br/>Intan *.rhd / info.rhd + *.dat,<br/>Open Ephys session,<br/>or recording.json + binary")]
-    BEH[("Epsych2 session .mat")]
-    RAW --> PROBE["probe<br/>assign default probe,<br/>check channel counts"]
-    PROBE --> BEHAV["behavior<br/>match session,<br/>pair trials"]
-    BEH --> BEHAV
-    BEHAV --> ART["artifacts<br/>detect + cache<br/>artifact periods"]
-    ART --> SORT["sorting<br/>Kilosort4 (SpikeInterface<br/>or native)"]
-    SORT --> SIG["signals<br/>LFP / MUA /<br/>SPIKE / AUX"]
-    SIG --> SPK["spikes<br/>threshold detection<br/>and/or sorted units"]
-    SPK --> EXP["export<br/>one file per<br/>toolbox format"]
-    BEHAV -.-> B1[/"_behavior.mat"/]
-    ART -.-> A1[/"_artifacts.json"/]
-    SORT -.-> S1[/"kilosort4/si/sorter_output<br/>(phy files)"/]
-    SIG -.-> G1[/"_extract_LFP.mat …"/]
-    SPK -.-> K1[/"_spikes.mat"/]
-    EXP -.-> E1[/"_chronux.mat<br/>_fieldtrip.mat<br/>_epochs.mat …"/]
-```
-
 Every step except `probe` can be switched off. `sorting` needs Python; everything else runs in MATLAB alone.
 
 ## Key terms
