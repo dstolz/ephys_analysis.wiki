@@ -76,7 +76,7 @@ The parameters are grouped as in Kilosort4's documentation: **Data**, **Preproce
 | **Optimize for probe** | load the parameters saved for the probe (below) |
 | **Reset to defaults** | every Kilosort4 parameter back to its default, and **Extra settings (JSON)** cleared. Python, execution and SpikeInterface settings stay |
 
-The defaults are listed at the end of this page, in [All Kilosort4 parameters](#all-kilosort4-parameters).
+The defaults are listed at the end of this page, in [All Kilosort4 parameters](#all-kilosort4-parameters). For choosing `whitening_range` (and `shank_spacing` on multi-shank probes), see [Kilosort4 notes](Kilosort4-Notes).
 
 ### Optimize for probe
 

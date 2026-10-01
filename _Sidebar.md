@@ -19,6 +19,7 @@
   - [Review](Review-Tab) · sorted units
   - [Clean up](Clean-Up-Tab) · free disk space
 - [Output files](Output-Files)
+- [Kilosort4 notes](Kilosort4-Notes) · choosing `whitening_range`, `shank_spacing`
 - [Troubleshooting and FAQ](Troubleshooting-and-FAQ)
 
 **Analysis: look at the results**
