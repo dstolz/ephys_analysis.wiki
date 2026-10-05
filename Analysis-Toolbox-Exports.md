@@ -9,6 +9,15 @@ There are two ways to get data into a toolbox:
 - the **Export step** writes one file per format (`<Name>_chronux.mat`, `<Name>_fieldtrip.mat`, `<Name>_epochs.mat`), which loads on any machine, with or without the recordings ([Export tab](Export-Tab));
 - a format's own class or method builds the structures in memory: **`ChronuxDataset`** hands Chronux functions exactly the arrays and `params` they expect, straight from a recording or an extract file, **`FieldTripExport`** builds FieldTrip structures from an extract struct, and **`EphysDataset.eventEpochs`** returns the epoch struct.
 
+In the examples below, `ds` is an `EphysDataset` and `out` is its `DatasetOutputs` object, which finds the dataset's processed files (extract, behavior, units, exports) and loads each one when its property is read. Get it from the dataset, or build it from the output folder alone; no recording data is needed:
+
+```matlab
+out = ds.outputs();                                                  % from an EphysDataset
+out = DatasetOutputs("D:\EPHYS\out\SUBJ-ID-1255_260908_103949");     % or from the output folder
+```
+
+See [Loading outputs](Loading-Outputs) for a walkthrough and [DatasetOutputs](API-DatasetOutputs) for the full API.
+
 The sections below cover each format in turn.
 
 Chronux is bundled in [`toolboxes/chronux`](https://github.com/dstolz/ephys_analysis/tree/main/toolboxes/chronux) and is on the path after `addpath_nogit`. FieldTrip is not bundled; install it separately to analyze or validate the FieldTrip export.
