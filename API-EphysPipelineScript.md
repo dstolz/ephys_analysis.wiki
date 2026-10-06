@@ -1,39 +1,39 @@
-`EphysPipelineScript` writes MATLAB scripts that reproduce a config's run. It is a static class: nothing to construct. The GUI's **File → Generate script** calls it.
+`EphysPipelineScript` writes MATLAB scripts that reproduce a config's run. It is a static class: nothing to construct. The GUI's **File → Generate script** calls it, and each pipeline run saves the standalone form in the project root (`Project.SaveScript`, [`EphysPipeline.writeScript`](API-EphysPipeline#provenance-run-records-and-the-saved-script)).
 
 **Source:** [`pipeline/@EphysPipelineScript/EphysPipelineScript.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysPipelineScript/EphysPipelineScript.m)
 
 ```matlab
 txt = EphysPipelineScript.compact(cfg, ConfigFile="D:\EPHYS\pipeline.json", File="run_1255.m");
 txt = EphysPipelineScript.standalone(cfg, File="run_1255_standalone.m");
+txt = EphysPipelineScript.standalone(cfg, Note=["Saved for the 2026-10 batch."]);   % comment lines in the header
 ```
 
-Both return the script text and write the file when `File=` is given.
+Both return the script text and write the file when `File=` is given. `standalone(cfg, Note=)` adds its lines as comments after the header's "Generated" line; a pipeline run's saved script names the run there.
 
 ## The two forms
 
 | | `compact` | `standalone` |
 | --- | --- | --- |
-| Shape | loads the JSON config, builds an `EphysPipeline`, prints `plan()`, then one `pipe.<step>()` call per step | every parameter written out as MATLAB literals, in `%%` sections |
-| Disabled steps | written commented out | left out |
+| Shape | loads the JSON config, builds an `EphysPipeline`, calls `checkRun()` (`run()`'s checks: a config error or a blocking plan row stops the script) and prints the plan, then one `pipe.<step>()` call per step | every parameter written out as MATLAB literals, in `%%` sections |
+| Disabled steps | written commented out | written inside `if false ... end` (`% set to true to run this step`) |
 | Needs the config file | yes, keep it next to the script | no; the config JSON is embedded in the header comment |
-| Mentions the runner | yes | never (`EphysPipeline(`, `EphysPipelineConfig.load(` and `pipe.` are all absent, and a test enforces it) |
-| Calls | pipeline step methods | `EphysProject` (with `Recursive` and the `Acquisition` section as a `readerOptions` literal passed as `ReaderOptions`) + `refresh`, then `EphysDataset` methods directly: `artifactIntervals`, `runSpikeInterface` or `runKilosort` (by `Sorting.Engine`), `toMat`, `spikesToMat`, `exportChronux`, `exportFieldTrip`, `exportEpochs` (per `Export.Formats`), and the Epsych2 functions |
-| Override hints | output root, selection and execution mode, as comments | the literals themselves |
+| Mentions the runner | yes | never builds it (`EphysPipeline(`, `EphysPipelineConfig.load(` and `pipe.` are all absent, and a test enforces it); with `Probe.AutoAssign` and probe rules it calls the static `EphysPipeline.assignProbeRules` |
+| Calls | pipeline step methods | `EphysProject` (with `Recursive` and the `Acquisition` section as a `readerOptions` literal passed as `ReaderOptions`) + `refresh` and `unitIdentities`, then `EphysDataset` methods directly: `artifactIntervals`, `runKilosort` (+ `launchSorting` and `waitForSortingSlot` for background runs), `toMat`, `spikesToMat`, `readSortedUnits` / `unitQuality`, `exportChronux`, `exportFieldTrip`, `exportEpochs`, `exportKCSD`, `exportNWB` (per `Export.Formats`), `pairTrials` / `autoApproveTrialPairing` / `setTrialPairing` / `behaviorToMat`, and the Epsych2 functions |
+| Override hints | output root, selection, execution mode and the background runs at once, as comments | the literals themselves |
 
-Both produce the same output files for the same config: `_extract*.mat`, `_spikes.mat`, `_chronux.mat`, `_fieldtrip.mat` and `si_config.json` match, which the test suite checks (the `_epochs.mat` file and the native Kilosort4 engine are not part of that comparison).
+Each step of the standalone form does what the runner's does: the behavior step pairs and approves trials as `checkBehavior` does (a TDT block's epoc trials included), the default probe is used without being assigned (unless `WriteDefaultToManifest`), for sorting and to place the derived signals' bad channels, and each dataset's export inputs are read once (only the extract files of `Export.Signals`) and passed to every format with their `Sources`. The runner's cache of artifact detections and its plan checks are left out.
 
-Two things to know about the standalone form:
+Both produce the same output files for the same config: `_spikes.mat`, `_chronux.mat`, `_fieldtrip.mat`, `_kcsd.npz`, `_behavior.mat`, `_epochs.mat` and the dry run's `settings.json` match (timestamps and paths aside), which the test suite checks; its runs leave the Signals step off, so no `_extract.mat` is compared.
 
-- it still calls `EphysPipelineConfig`'s **option builders** (`signalOptions`, `spikeChannels`, `exportOptions`) to turn settings into method options, so it is not free of the config class, only of the runner;
-- its behavior section loads and saves the Epsych2 session but **does not pair trials** (so `Behavior.AutoApprove` has no effect either). With `Behavior.PairTrials` on, a pipeline run writes the pairing columns into `<Name>_behavior.mat` and the standalone script does not. An `epochs` export with `EpochSource = "behavior"` needs those columns (`TrialOnset`), so it fails on a behavior file the standalone script wrote. Add `ds.pairTrials` / `behaviorToMat(Pairing=…)` yourself if you need them ([Behavior and trial pairing](Behavior-and-Trial-Pairing)).
+The standalone form still calls `EphysPipelineConfig`'s **option builders** (`signalOptions`, `spikeChannels`, `exportOptions`) to turn settings into method options, so it is not free of the config class, only of the runner. The other settings (`artifactConfig`, `trialConfig`, `parallelOptions`, `detectOptions`, `ks4Settings`) are written out as struct literals.
 
 ## Helpers
 
 | Static | Does |
 | --- | --- |
-| `literal(v)` | renders strings, string lists, numbers (`Inf`, `NaN`, `[]`), logicals, cell arrays and structs so that `eval(literal(v))` reproduces `v` |
-| `structLiteral(name, s)` | the same for a whole struct, as assignment lines |
-| `write(file, txt)` | writes a script file (not atomic) |
+| `literal(v)` | renders strings, string lists, numbers (`Inf`, `NaN`, `[]`), logicals, cell arrays and structs (empty struct arrays keep their fields) so that `eval(literal(v))` reproduces `v` |
+| `structLiteral(name, s)` | the same for a whole struct, as assignment lines (nested scalar structs field by field) |
+| `write(file, txt)` | writes a script file, creating its folder (not atomic) |
 
 ## Error identifiers
 
@@ -43,7 +43,7 @@ Two things to know about the standalone form:
 | `EphysPipelineScript:CannotWrite` | the file could not be written |
 | `EphysPipelineScript:Literal` | a value cannot be rendered as a literal |
 
-Tested by [`test_EphysPipelineScript.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysPipelineScript.m), which also checks both scripts are `checkcode`-clean and produce identical outputs.
+Tested by [`test_EphysPipelineScript.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysPipelineScript.m), which also checks both scripts are `checkcode`-clean and produce identical outputs, and [`test_PipelineScriptSave.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_PipelineScriptSave.m) (the script a run saves).
 
 ## Reference
 
@@ -90,7 +90,9 @@ Source: [pipeline/@EphysPipelineScript/EphysPipelineScript.m](https://github.com
 
 ```text
   Two forms:
-    compact(cfg, ConfigFile=)   a short script that loads the JSON config
+    compact(cfg, ConfigFile=)   a short script that loads the JSON config,
+                                makes run()'s checks (checkRun: config
+                                errors and blocking plan rows stop it)
                                 and calls one EphysPipeline method per
                                 step (disabled steps are written out
                                 commented). Keep the config next to it.
@@ -100,8 +102,14 @@ Source: [pipeline/@EphysPipelineScript/EphysPipelineScript.m](https://github.com
                                 builders of EphysPipelineConfig) directly,
                                 never the EphysPipeline runner, so it
                                 documents exactly what a run does and
-                                needs no config file.
+                                needs no config file. Each step does what
+                                the runner's does (the behavior step's
+                                trial pairing and approval included); the
+                                runner's cache of artifact detections and
+                                its plan checks are left out.
   Both return the script text; pass File= to write it (write()).
+  standalone(cfg, Note=) adds comment lines to its header (a pipeline
+  run's saved script names the run there; EphysPipeline.writeScript).
 
   The literal(value) helper renders strings, string lists, numbers
   (including Inf / NaN / []), logicals and structs so that
@@ -152,6 +160,7 @@ Script with every parameter written out; no config file needed.
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `File` | `(1,1) string` | `""` |  |
+| `Note` | `(1,:) string` | `string.empty(1,0)` | comment lines after the "Generated" line |
 
 ##### EphysPipelineScript.structLiteral
 

@@ -16,11 +16,11 @@ Both return the script text and write the file when `File=` is given.
 | Shape | loads the saved JSON config, builds an [`EphysAnalysisRunner`](API-EphysAnalysisRunner), prints `plan()`, then `run()` | every setting written out as MATLAB literals: the datasets, then one fully resolved spec per plot (`ref`, `window` and `selection` expanded from `Defaults`), the export and report options |
 | Needs the config file | yes, keep it next to the script | no |
 | Mentions the runner | yes | never |
-| Calls | `EphysAnalysisRunner` | per dataset and plot, the calls the runner makes: `loadAnalysisSource`, `epochTable`, `selectUnits` / `selectChannels`, `spikePSTH` / `evokedPotential` / `firingRate` / `tuningCurve` / `unitCorrelation` / `unitSummary` + `probeMapValues`, `newExportFigure`, `renderPlot`, `exportFigure`, and the report calls ([API: Analysis functions](API-Analysis-Functions)) |
+| Calls | `EphysAnalysisRunner` | per dataset and plot, the calls the runner makes: `loadAnalysisSource`, `epochTable`, `selectUnits` / `selectChannels`, `spikePSTH` / `evokedPotential` / `firingRate` / `tuningCurve` / `unitCorrelation` / `unitSummary` + `probeMapValues` (and `unitWaveforms` for a plot that shows them), then per page `newExportFigure`, `renderPlot`, `exportFigure`, `reportImage` / `reportPdfPage`, and the report calls ([API: Analysis functions](API-Analysis-Functions)) |
 
 Because the standalone script never uses the runner, it documents exactly what a run does. The test suite runs both scripts into separate roots, checks they pass `checkcode`, and compares the figures they write pixel for pixel.
 
-Literals are rendered with `EphysPipelineScript.literal` / `structLiteral`, and `write(file, txt)` delegates to `EphysPipelineScript.write`.
+Literals are rendered with `EphysPipelineScript.literal` / `structLiteral` (struct arrays too, such as a plot's remembered `aesthetics` rules), and `write(file, txt)` delegates to `EphysPipelineScript.write`.
 
 ## Error identifiers
 
@@ -56,6 +56,7 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | --- | --- | --- |
 | `L = chunkedLiteral(name, txt)` | private, Static | NAME = one long string, written as short pieces joined. |
 | `L = computeLines(spec)` | private, Static | The compute calls of one plot, as EphysAnalysisRunner.computePlot makes them. |
+| `L = pageLines(withImages, withPages)` | private, Static | The export loop of one plot, a page at a time, as EphysAnalysisRunner.runDataset draws it. |
 | `L = reportLines(folderExpr, nameExpr, perDataset)` | private, Static | Write the report as the runner does (html / pdf / both). |
 
 #### Method details
@@ -86,9 +87,12 @@ Source: [analysis/@EphysAnalysisScript/EphysAnalysisScript.m](https://github.com
                                 selectUnits / selectChannels, spikePSTH
                                 / evokedPotential / firingRate /
                                 tuningCurve / unitCorrelation / unitSummary +
-                                probeMapValues, newExportFigure,
-                                renderPlot, exportFigure, the report
-                                calls. It never uses EphysAnalysisRunner,
+                                probeMapValues (and unitWaveforms for
+                                the waveform boxes), then a page at a time
+                                newExportFigure, renderPlot,
+                                exportFigure, reportImage and
+                                reportPdfPage, the report calls. It
+                                never uses EphysAnalysisRunner,
                                 so it documents exactly what a run does.
   Both return the script text; pass File= to write it.
 

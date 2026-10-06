@@ -26,6 +26,7 @@ R = r.run();             % compute, render, export, report
 | `Project` | read-only | the `EphysProject` in project mode |
 | `Results` | read-only | the last run: `Dataset`, `Plot`, `Kind`, `Status` (`done` \| `skipped` \| `error` \| `cancelled`), `Message`, `Files`, `Seconds` |
 | `Report`, `ReportFiles` | read-only | the last run's report struct ([`newAnalysisReport`](API-Analysis-Functions#newanalysisreport)) and the files written |
+| `RunRecordFile` | read-only | the run record the last run wrote (`""` = none) |
 | `CancelRequested` | read-only | set by `cancel()` |
 
 ## One plot on one dataset
@@ -38,12 +39,18 @@ src = loadAnalysisSource(out);                                    % r.source(k)
 [st, meta] = selectUnits(src, spec.units);                        % or selectChannels
 R = spikePSTH(...);          % or evokedPotential / firingRate (+ tuningCurve) /
                              % unitCorrelation / unitSummary + probeMapValues
-fig = newExportFigure(cfg.Export);  renderPlot(R, spec, fig, Page=p);
-exportFigure(fig, fullfile(folder, plotFileName(cfg.Export.FilenamePattern, ...)), Format=..., Dpi=...);
-addReportFigure(report, spec, R, Files=...);
+                             % (+ R.waveforms = unitWaveforms(...) when the plot shows them)
+for p = 1:plotPageCount(R, spec)                                  % one page at a time
+    fig = newExportFigure(cfg.Export, R, spec, Page=p);  renderPlot(R, spec, fig, Page=p);
+    files = exportFigure(fig, fullfile(folder, plotFileName(cfg.Export.FilenamePattern, ...)), Format=..., Dpi=...);
+    images{p} = reportImage(fig, report, Files=files);           % an HTML report
+    pages(p)  = reportPdfPage(fig, report, Files=files);         % a PDF report
+    close(fig)
+end
+report = addReportFigure(report, spec, R, Files=files, Images=images, Pages=pages);
 ```
 
-and then `writeHtmlReport` / `writePdfReport`. `computePlot(src, spec)` is the compute half, `renderPlotFigures(R, spec)` the drawing half (into a given target, or one figure per page), and `runDataset(k)` does both for every plot of dataset `k`, with export and the report entries.
+and then `writeHtmlReport` / `writePdfReport`. Each page is drawn once: the PDF report is joined from the pages the run drew and exported (with the PDFBox library MATLAB ships), and no result is kept for it. `computePlot(src, spec)` is the compute half, `renderPlotFigures(R, spec)` the drawing half (into a given target, or one figure per page; a visible figure gets the right-click **Edit aesthetics...**), and `runDataset(k)` does both for every plot of dataset `k`, with export and the report entries.
 
 ## Methods
 
@@ -57,7 +64,9 @@ and then `writeHtmlReport` / `writePdfReport`. `computePlot(src, spec)` is the c
 | `r.clearSources()` | forgets the loaded sources and every dataset's cached data |
 | `r.outputRoot()`, `r.datasetFolder(k)` | the `{OutputRoot}` and `{OutputFolder}` tokens of the export and report folder patterns |
 
-A plot that fails on one dataset is recorded as `error` with its message and the run goes on. The export folder is `Export.Folder` with its tokens filled (`{OutputFolder}`, `{OutputRoot}`, `{Root}`, `{Name}`, `{Date}`); with `Export.Overwrite` off, pages whose files all exist are not written again. After each dataset its cached data is cleared.
+A plot that fails on one dataset is recorded as `error` with its message and the run goes on. The export folder is `Export.Folder` with its tokens filled (`{OutputFolder}`, `{OutputRoot}`, `{Root}`, `{Name}`, `{Date}`); with `Export.Overwrite` off, pages whose files all exist are not written again, nor drawn unless the report needs them. After each dataset its cached data is cleared. Every run that reaches a dataset ends by writing a run record (the config, the code version, the machine and `Results`) to `<report folder>/analysis_runs/<runId>_<name>.json` ([File formats](File-Formats#run-records)), and the reports show the code version.
+
+For one table over every unit of every dataset (PSTHs, response tests, auROC called with one cutoff pooled over the whole family, tuning, quality metrics), pass the config or a runner that has found its datasets to [`populationAnalysis`](API-Analysis-Functions#populationanalysis).
 
 ## Error identifiers
 
@@ -92,6 +101,7 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | `Results` | `table` = `EphysAnalysisRunner.emptyResults()` | SetAccess=protected |  |
 | `Report` | = `[]` | SetAccess=protected |  |
 | `ReportFiles` | `(1,:) string` = `string.empty(1, 0)` | SetAccess=protected |  |
+| `RunRecordFile` | `(1,1) string` = `""` | SetAccess=protected | the run record the last run wrote ("" = none) |
 
 #### Constructor
 
@@ -113,7 +123,7 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | [`root = outputRoot(obj)`](#ephysanalysisrunneroutputroot) | The {OutputRoot} token: Source.OutputRoot, else Root, |
 | [`T = plan(obj, opts)`](#ephysanalysisrunnerplan) | Which plot runs on which dataset, and why one is skipped. |
 | [`progress(obj, fraction, message)`](#ephysanalysisrunnerprogress) | Report progress; throw EphysAnalysisRunner:Cancelled after cancel(). |
-| [`figs = renderPlotFigures(obj, R, spec, opts)`](#ephysanalysisrunnerrenderplotfigures) | Draw a computed plot: into a target, or one figure per page. |
+| [`h = renderPlotFigures(obj, R, spec, opts)`](#ephysanalysisrunnerrenderplotfigures) | Draw one page of a computed plot into a target (the app's preview). |
 | [`T = run(obj, opts)`](#ephysanalysisrunnerrun) | Run every enabled plot on every dataset; export and report. |
 | [`rows = runDataset(obj, k, opts)`](#ephysanalysisrunnerrundataset) | Run the plots on one dataset: compute, render, export, report. |
 | [`src = source(obj, k)`](#ephysanalysisrunnersource) | The analysis source of dataset K (an index, key or name), loaded once. |
@@ -160,16 +170,20 @@ Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com
     R = r.run();             % compute, render, export, report
 
   One plot on one dataset is always the same sequence of public calls
-  (see computePlot, renderPlotFigures, runDataset):
+  (see computePlot, runDataset):
     src = loadAnalysisSource(out)
-    [E, G] = epochTable(src, spec.ref, Window=, Selection=)
-    [st, meta] = selectUnits(src, spec.units)      (or selectChannels)
+    [E, G] = epochTable(src, spec.ref, Window=, Selection=, Baseline=)
+    [st, meta] = selectUnits(src, spec.units, Ref=, Selection=)   (or selectChannels)
     R = spikePSTH / evokedPotential / firingRate (+ tuningCurve) /
         unitSummary + probeMapValues
-    fig = newExportFigure(cfg.Export); renderPlot(R, spec, fig, Page=p)
-    exportFigure(fig, <folder>/<figureFileName(...)>, Format=, Dpi=)
-    addReportFigure(report, spec, R, Files=)
-  and then writeHtmlReport / writePdfReport.
+    per page, one at a time:
+      fig = newExportFigure(cfg.Export, R, spec, Page=p); h = renderPlot(R, spec, fig, Page=p)
+      exportFigure(fig, <folder>/<plotFileName(...)>, Format=, Dpi=)
+      reportImage(fig, report, Title=h.title, Files=)   (HTML report)
+      reportPdfPage(fig, report, Files=)                (PDF report)
+    addReportFigure(report, spec, R, Files=, Images=, Pages=)
+  and then writeHtmlReport / writePdfReport. The app previews a page
+  with renderPlotFigures.
 
   Properties
     Config        the EphysAnalysisConfig
@@ -184,6 +198,9 @@ Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com
                   skipped | error | cancelled), Message, Files, Seconds
     Report        the last run's report struct (newAnalysisReport)
     ReportFiles   the report files the last run wrote
+    RunRecordFile the run record the last run wrote: the config, the code
+                  version, MATLAB, host, user and the Results rows, in
+                  <report folder>/analysis_runs (see run)
 
   See also EphysAnalysisConfig, EphysAnalysisScript, EphysAnalysisApp.
 
@@ -236,21 +253,29 @@ Source: [analysis/@EphysAnalysisRunner/computePlot.m](https://github.com/dstolz/
   [R, E, G] = r.computePlot(SRC, SPEC) with SRC from source() and SPEC from
   Config.plotFor(id):
     psth / raster / heatmap of spikes
-        [E, G] = epochTable(src, spec.ref, Window=spec.window, Selection=spec.selection)
-        [st, meta] = selectUnits(src, spec.units)
-        R = spikePSTH(st, E, Window=[pre post], BinSec=, SmoothSec=,
-            Baseline=, BaselineMode=, MaskAfterStop=, Raster=, Groups=G, Meta=meta)
+        [E, G] = epochTable(src, spec.ref, Window=spec.window, Selection=spec.selection,
+            Baseline=, Columns=spec.rasterSort) (the artifact test covers a
+            baseline outside the window; Columns only for a trial parameter)
+        [st, meta] = selectUnits(src, spec.units, Ref=spec.ref, Selection=spec.selection)
+            (Ref / Selection: the events of an enabled units.response test)
+        R = spikePSTH(st, E, Window=[pre post], BinSec=, SmoothSec=, Measure=,
+            Baseline=, BaselineMode=, MaskAfterStop=, Raster=, Groups=G, Meta=meta,
+            Auroc=spec.auroc) (Auroc: baseline Mode "auroc")
     evoked / heatmap of a signal
         [E, G] = epochTable(...)
         [Y, fs, meta] = selectChannels(src, spec.source, Channels=spec.channels)
         R = evokedPotential(Y, fs, E, Window=[pre post], Baseline=, Groups=G,
             Meta=meta, Units=)
-    rate      firingRate(st, E, Baseline=, Normalize=spec.baseline.Mode, ...)
+    rate      firingRate(st, E, Measure=, Baseline=, Normalize=spec.baseline.Mode, ...)
     tuning    epochTable(..., Columns=[param seriesParam]), firingRate, then
               tuningCurve(F.rate, E.(param), Series=E.(seriesParam), ...)
     corrmap   unitCorrelation(st, E, Metric=spec.metric, Type=spec.correlation,
               BinSec=, SmoothSec=, Baseline=, BaselineMode=, Groups=G, Meta=meta)
-    probemap  probeMapValues(unitSummary(src, Source=, Units=), src.probe, Value=)
+    probemap  probeMapValues(unitSummary(src, Source=, Units=, Ref=, Selection=), src.probe, Value=)
+  A raster, or a PSTH or tuning grid, of spikes with spec.waveform.mode
+  other than "off" also gets R.waveforms = unitWaveforms(src, R.meta,
+  Source=spec.source, MaxSpikes=spec.waveform.maxSpikes): the units it
+  kept, in its order.
   R also gets epochs (E), dataset (the name) and spec. EphysAnalysisScript
   writes these same calls out.
 
@@ -393,10 +418,10 @@ Source: [analysis/@EphysAnalysisRunner/progress.m](https://github.com/dstolz/eph
 ##### EphysAnalysisRunner.renderPlotFigures
 
 ```matlab
-figs = renderPlotFigures(obj, R, spec, opts)
+h = renderPlotFigures(obj, R, spec, opts)
 ```
 
-Draw a computed plot: into a target, or one figure per page.
+Draw one page of a computed plot into a target (the app's preview).
 
 Source: [analysis/@EphysAnalysisRunner/renderPlotFigures.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisRunner/renderPlotFigures.m)
 
@@ -409,17 +434,20 @@ Source: [analysis/@EphysAnalysisRunner/renderPlotFigures.m](https://github.com/d
 | --- | --- | --- | --- |
 | `Target` |  | `[]` |  |
 | `Page` | `(1,1) double` | `1` | `mustBePositive, mustBeInteger` |
+| `OnRemember` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
 ```text
-  H = r.renderPlotFigures(R, SPEC, Target=T, Page=P) draws page P into T (an
-  axes, uiaxes, panel, ...; the app's preview) and returns renderPlot's H.
-  FIGS = r.renderPlotFigures(R, SPEC) makes one invisible
-  newExportFigure(Config.Export) per page (plotPageCount) and draws each
-  page into it: the figures to export. Close them when done.
+  H = r.renderPlotFigures(R, SPEC, Target=T, Page=P) draws page P into T
+  (an axes, uiaxes, panel, ...) with renderPlot and returns its H.
+  OnRemember= is passed on to renderPlot (the aesthetics editor saves the
+  plot's rules through it). Runs
+  draw each page into its own newExportFigure instead, one at a time
+  (runDataset). The axes are not linked: one linkaxes call over a PSTH
+  page's rasters and rates adds about half its drawing time.
 
-  See also renderPlot, plotPageCount, newExportFigure, exportFigure.
+  See also renderPlot, plotPageCount, EphysAnalysisRunner.runDataset.
 ```
 
 </details>
@@ -452,7 +480,9 @@ Source: [analysis/@EphysAnalysisRunner/run.m](https://github.com/dstolz/ephys_an
   to Report.Folder / Report.FileName -- one report over all datasets, or
   one per dataset with Report.PerDataset. The written files are in
   r.ReportFiles. cancel() stops before the next plot; the rest are
-  "cancelled".
+  "cancelled". Every run that reaches a dataset ends by writing a run
+  record (config, code version, machine, Results) to
+  <report folder>/analysis_runs (r.RunRecordFile).
 
   Options
     Datasets  indices, keys or names (default all)
@@ -495,14 +525,21 @@ Source: [analysis/@EphysAnalysisRunner/runDataset.m](https://github.com/dstolz/e
   EphysAnalysisRunner:Cancelled is rethrown. For every plot that the dataset
   supports (plotSkipReason) it is always this sequence of public calls:
     R = r.computePlot(src, spec)
-    figs = r.renderPlotFigures(R, spec)          % one figure per page
-    exportFigure(figs(p), <folder>/<name>, Format=, Dpi=)   (Export)
-    report = addReportFigure(report, spec, R, Files=files)  (Report)
+    for each page p of plotPageCount(R, spec), one figure at a time:  (Export)
+      fig = newExportFigure(Export, R, spec, Page=p); h = renderPlot(R, spec, fig, Page=p)
+      files = [files exportFigure(fig, <folder>/<name>, Format=, Dpi=)]
+      images{p} = reportImage(fig, report, Title=h.title, Files=)   (an HTML report)
+      pages(p) = reportPdfPage(fig, report, Files=)                 (a PDF report)
+      close(fig)
+    report = addReportFigure(report, spec, R, Files=files, Images=images, Pages=pages)  (Report)
   The folder is Export.Folder with {OutputFolder} (this dataset's output
   folder), {OutputRoot}, {Root}, {Name} and {Date} filled; the name is
   plotFileName(Export.FilenamePattern, ...) (the page's tokens, and
-  "_p<page>" for a paged plot whose pattern names no page token). With
-  Export.Overwrite off, pages whose files all exist are not written again. A plot that fails is an "error" row; the
+  "_p<page>" for a paged plot whose pattern does not tell its pages
+  apart). With Export.Overwrite off, a page whose files all exist is not
+  written again, nor drawn unless the report needs its image or page.
+  Without Export the report draws its own (addReportFigure). A
+  plot that fails is an "error" row (its open page is closed); the
   others still run. Afterwards the dataset's cached data is cleared.
   The report (Report) is r.Report, started by run().
 

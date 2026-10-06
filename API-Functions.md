@@ -1,13 +1,13 @@
 The standalone functions in [`pipeline/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline) and at the repository root, plus the private helpers the classes and tests share. The reference at the end lists every signature, option and help text. The analysis module's functions are on [API: Analysis functions](API-Analysis-Functions).
 
-Some things that look like functions are methods: digital-line naming (`EphysDataset.lineNaming`, `parseLineNames`, `relabelEvents`, `digitalEvents`) and the event-organized epoch export (`EphysDataset.exportEpochs`, `eventEpochs`) are on [API: EphysDataset](API-EphysDataset). `pipeline/` also holds two PowerShell scripts the app starts detached: `copy_engine.ps1`, which does the copying for `copySessions(..., Background=true)` (one batched robocopy per folder), and `resource_monitor.ps1`, which samples CPU, memory, disk and GPU use for the Run tab.
+Some things that look like functions are methods: digital-line naming (`EphysDataset.lineNaming`, `parseLineNames`, `relabelEvents`, `digitalEvents`), the event-organized epoch export (`EphysDataset.exportEpochs`, `eventEpochs`) and a dataset's unit quality (`EphysDataset.unitQuality`) are on [API: EphysDataset](API-EphysDataset). `pipeline/` also holds two PowerShell scripts the app starts detached: `copy_engine.ps1`, which does the copying for `copySessions(..., Background=true)` (one batched robocopy per folder), and `resource_monitor.ps1`, which samples CPU, memory, disk and GPU use for the Run tab. Both are Windows-only ([Platforms](Platforms)).
 
 ## By purpose
 
 | Function | What it does | Guide |
 | --- | --- | --- |
 | **Path setup** | | |
-| `addpath_nogit(root)` | adds a folder and every subfolder to the path, skipping `.git` | [Installation](Installation) |
+| `addpath_nogit(root)` | adds a folder and every subfolder to the path, skipping hidden ones (`.git`, `.claude`, ...) | [Installation](Installation) |
 | **Epsych2 sessions and trials** | | |
 | `readEpsychSession(file)` | `[trials, info, meta]` from a session `.mat` | [Behavior and trial pairing](Behavior-and-Trial-Pairing) |
 | `epsychSessionMeta(file)` | the cheap summary (reads only `Info`) | |
@@ -17,38 +17,64 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | `digitalLinePolarity(events, invertedLines, nSamples, Fs)` | re-labels active-low lines: `[events, applied]` | |
 | `stitchEpsychSessions(files, ...)` | joins several Epsych2 session files into one session, in chronological order | [Copy tab](Copy-Tab#stitching-epsych-files) |
 | **Copying sessions from the source** | | |
-| `findCopySessions(subjID, dateSpec, ...)` | lists a subject's recordings (Intan RHX folders, Open Ephys GUI sessions) and ePsych files on the source and pairs them by the times in their names | [Copy tab](Copy-Tab) |
+| `findCopySessions(subjects, dateSpec, ...)` | lists a subject's recordings (Intan RHX folders, Open Ephys GUI sessions, TDT blocks) and ePsych files on the source and pairs them by the times in their names | [Copy tab](Copy-Tab) |
 | `stitchCopySessions(T, rows)` | merges rows picked by hand into one recording whose ePsych files are stitched | [Copy tab](Copy-Tab#stitching-epsych-files) |
-| `copySessions(T, ...)` | copies sessions to local folders, verified, with a manifest; `Background=true` returns at once, the copy running in the detached engine `copy_engine.ps1`. **Dry run by default** | |
+| `copySessions(T, ...)` | copies sessions to local folders, verified, with a manifest; `Background=true` returns at once, the copy running in the detached engine `copy_engine.ps1`. **Dry run by default**; Windows only | |
 | [`CopySchedule`](API-CopySchedule) (a class) | copies the new sessions of chosen subjects at an interval, through Windows Task Scheduler, with no MATLAB open | [Copy tab](Copy-Tab#scheduled-copy) |
 | **Freeing local disk space** | | |
 | `planLocalCleanup(datasets, Remove=...)` | the preview: one row per local file of the datasets, `remove` or `keep` and why. Changes nothing | [Clean up tab](Clean-Up-Tab) |
-| `runLocalCleanup(T, ...)` | deletes the `remove` rows of a plan, re-checking each file first, and writes `<Name>_cleanup.json` | |
+| `runLocalCleanup(T, Method=...)` | deletes, recycles or moves the `remove` rows of a plan, re-checking each file first, and writes `<Name>_cleanup.json` | |
+| **Background Kilosort4 runs** | | |
+| `sortingSlot(runs, maxRunning, devices)` | whether another background run may start now, and on which GPU | [Run tab](Run-and-Flow-Tabs#queued-kilosort4-runs) |
+| `waitForSortingSlot(runs, maxRunning, ...)` | waits until fewer than `maxRunning` runs are going; returns the device | |
+| **Unit quality and sort comparison** | | |
+| `unitQualityMetrics(spikes, Fs=, NumSamples=)` | firing rate, ISI violations, presence ratio, amplitude cutoff, SNR and drift per unit, as SpikeInterface defines them | [Review tab](Review-Tab) |
+| `unitQualityCriteria()`, `unitQualityPass(Q, criteria)` | the default good-unit criteria (the Allen Institute's thresholds), and which units meet them | |
+| `writeUnitQualityReport(units, file)` | one HTML page of a sort's unit quality (the Review tab's **QC report**) | |
+| `sortSweep(ds, variants)` | sorts one dataset with several Kilosort4 settings on the same `.bin` and compares the sorts' unit quality | [Kilosort4 notes](Kilosort4-Notes) |
 | **Units and names** | | |
-| `unitTable(units \| files, ...)` | one table row per sorted unit, across files | [Loading outputs](Loading-Outputs#all-units-in-one-table) |
+| `unitTable(units \| files, ...)` | one table row per sorted unit, across files, with the quality metrics when the units carry them | [Loading outputs](Loading-Outputs#all-units-in-one-table) |
 | `parseNameTokens(name, pattern)` | splits a dataset name into tokens | [Project tab](Project-Tab#name-pattern-and-token-columns) |
 | **Derived signals and conversion** | | |
 | `intan2matlab(folder, ...)` | `deriveSignals` as a standalone function, with a console progress bar | [Signals tab](Signals-Tab) |
 | `matrix2kilosort(X, binFile, ...)` | writes a matrix as a Kilosort4 `.bin` plus a sidecar | [Custom recording formats](Custom-Recording-Formats) |
 | `extract_trials(signal, onsets, Fs, twin)` | trial-aligned epochs from a continuous signal | |
 | **Synthetic data** | | |
-| `makeSyntheticProject(root, ...)` | a whole test project: recordings (any `Format`, including the Open Ephys ones), sessions, sorted output, probe, config | [Synthetic test data](Synthetic-Test-Data) |
-| `makeSyntheticRecording(folder, ...)` | one synthetic recording and its session, with the ground truth | |
+| `makeSyntheticProject(root, ...)` | a whole test project: recordings (any `Format`: Intan, Open Ephys, TDT, binary), sessions, sorted output, probe, config | [Synthetic test data](Synthetic-Test-Data) |
+| `makeSyntheticRecording(folder, ...)` | one synthetic recording and its session, with the ground truth; takes a [`SyntheticDesign`](API-SyntheticDesign) | [Synthetic tab](Synthetic-Tab) |
 | `makeSyntheticProbe(nChan, ...)` | a matching probe map | |
+| `syntheticTaskSchedule(...)`, `syntheticSessionSchedule(source, ...)` | the events a synthetic recording follows: the built-in AM-detection task, or a real Epsych2 session | [Synthetic tab](Synthetic-Tab) |
+| `syntheticModel(S, D, Fs, nSamp, probe)` | resolves a design against a schedule: spike trains, LFP and the signal (what the Synthetic tab previews and `makeSyntheticRecording` writes) | |
+| `benchmarkDetection(...)` | scores spike and artifact detection against synthetic ground truth, with a JSON report | [Testing](Testing) |
+| **Probe maps** | | |
+| `probeMapProblems(probe)` | why Kilosort4 could not read a probe map (empty when it can) | [Probe tab](Probe-Tab) |
+| `writeProbeMap(file, probe)` | writes a Kilosort4 probe map `.json` in the shape Kilosort4 reads | |
 | **File I/O** | | |
-| `readJsonFile(file, ...)`, `writeJsonFile(file, s, ...)` | JSON with atomic writes and `NaN`/`Inf` handling | [File formats](File-Formats) |
+| `readJsonFile(file, ...)`, `writeJsonFile(file, s, ...)` | JSON with atomic writes and `NaN`/`Inf` handling (`stringifyNonFinite`) | [File formats](File-Formats) |
 | `readNPY(file)`, `writeNPY(file, data)` | `.npy` files, no toolbox needed | |
+| `readNPZ(file)`, `writeNPZ(file, S)` | `.npz` archives (the kCSD export), no toolbox needed | |
+| `readNewLines(file, pos)` | the whole lines a growing log has gained since a byte offset (the Run tab's Kilosort4 log tail) | |
 | `read_Intan_RHD2000_file_modified(file)` | the Intan RHD reader behind `IntanReader` | [API: Readers](API-Readers) |
+| **Version and provenance** | | |
+| `ephysVersion()` | the release (the `VERSION` file) and the git checkout | |
+| `ephysProvenance(...)`, `provenanceForJson(p)` | what every output records about the code and the run that wrote it | [File formats](File-Formats#provenance) |
+| **Platforms** | | |
+| `platformSupport(feature)` | which features depend on the operating system; one error for those that cannot run here | [Platforms](Platforms) |
+| `openInSystem(target)` | opens a folder or file the operating system's way | |
+| **App helpers** | | |
+| `showAbout(fig, appName)` | the Help menu's About dialog | |
+| `styleButton(b, role)` | sizes and colours an app button by what it does | |
 | **Tests** | | |
-| `run_all_tests(names)` | runs the suites in `pipeline/` and `analysis/` and returns a results table | [Testing](Testing) |
+| `run_all_tests(names, ...)` | runs the suites in `pipeline/` and `analysis/` through `matlab.unittest` (JUnit, coverage, tags) and returns a table, one row per suite | [Testing](Testing) |
+| `findTestSuites(...)` | lists the suites, function-style or `TestCase` classes | |
 
 ## Notes on individual functions
 
-**`extract_trials`** is a general helper, not used by the pipeline itself (`ChronuxDataset.trials` cites it for its indexing rule). Its help text is out of date in two places: it returns `R` as `[nTime x nChannels x nTrials]`, and column 1 of `trl` holds the **onset** sample (`round(onset·Fs)`), with the window offset in column 3, so a trial starts at `trl(i,1) + trl(i,3)`.
+**`extract_trials`** is a general helper, not used by the pipeline itself (`ChronuxDataset.trials` cites it for its indexing rule). It puts an onset `t` on row `round((t - 1/EventFs)·Fs) + 1` of the signal, so pass `EventFs=` (the recording rate) when the signal was derived at another rate. `trl` follows FieldTrip's convention: begin sample, end sample, offset.
 
 **`copySessions`** defaults to `DryRun=true`. It never modifies the source and refuses ambiguous rows; unpaired rows are copied only with `IncludeUnpaired=true`. A destination file is replaced only when it is a partial or mismatched copy of its own source (`IfExists="resume"`, the default). A row whose source changed less than `MinQuietTime` ago, or whose session folder another copy batch is writing at that moment, is `skipped`.
 
-**`planLocalCleanup` / `runLocalCleanup`** never remove outputs or sorted units. A raw file goes only when it was copied by the Copy tab and its source (from `session_manifest.json`) still exists with the same size; `sorter_copy` (Kilosort4's `recording.dat` / `temp_wh.dat`) and `bin` (`<Name>.bin` and its sidecar) are needed only by phy's trace view. `runLocalCleanup` deletes outright (no Recycle Bin) and skips a file whose size or source changed since the plan.
+**`planLocalCleanup` / `runLocalCleanup`** remove, by default, only what can be had again: a raw file goes only when it was copied by the Copy tab and its source (from `session_manifest.json`) still exists with the same size; `sorter_copy` (Kilosort4's `temp_wh.dat`) and `bin` (`<Name>.bin`, or `<Name>_ks4.bin`, and its sidecar) are needed only by phy's trace view; `envelope` (the Visualize tab's `<Name>_envelope_<what>.dat` caches) is built again when the tab next shows the signal. A step's outputs (`sorting`, `signals`, `spikes`, `behavior`, `artifacts`, `export`) go only when asked for, and a sorted-output folder picked by hand is kept. `runLocalCleanup` deletes (`Method="delete"`, the default), sends to the Recycle Bin (`"recycle"`, Windows only) or moves to a `Destination` (`"move"`), and skips a file whose size or source changed since the plan.
 
 **`unitTable`** identifies a unit by `datasetKey` + `unitId`: the same unit twice raises `unitTable:DuplicateUnit`, while two units sharing a label only warn (`unitTable:DuplicateLabel`).
 
@@ -58,14 +84,14 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 
 ## Private helpers
 
-`pipeline/private/` holds fixture builders shared by the tests and the synthetic generators (`writeSyntheticRHD`, `writeRhdHeader`, `writeRhdChannel`, `writeQString`, `writeInfoRHD`, `writeDat`, the Open Ephys session writers `writeOpenEphysBinary`, `writeOpenEphysLegacy` and `writeOpenEphysNWB`, `makePhyFixture`, `injectSpikes`, `setFileModifiedTime`). `pipeline/@EphysDataset/private/` holds the chunk helpers (`parallelChunkPool`, `mapChunks`, `artifactChunk`), `explicitIntervals` (resolves an `ArtifactIntervals` option) and `resolveExportInputs`, which resolves the neutral inputs the exporters take. `OpenEphysReader`'s own private helpers are listed on [API: Readers](API-Readers#openephysreader). They are listed at the end of the reference; they are not part of the public API.
+`pipeline/private/` holds fixture builders shared by the tests and the synthetic generators (`writeSyntheticRHD`, `writeRhdHeader`, `writeRhdChannel`, `writeQString`, `writeInfoRHD`, `writeDat`, the Open Ephys session writers `writeOpenEphysBinary`, `writeOpenEphysLegacy` and `writeOpenEphysNWB`, the TDT block writers `writeTDTBlock` and `writeTDTStream`, `makePhyFixture`, `injectSpikes`, `setFileModifiedTime`). `pipeline/@EphysDataset/private/` holds the chunk helpers (`parallelChunkPool`, `mapChunks`, `artifactChunk`, `noiseChunk`), the artifact helpers (`artifactScore`, `bridgeRuns`, `explicitIntervals`), `backgroundCommand` (a detached Kilosort4 launch), `epocBehavior` (trials from a TDT block's epocs), `templateConversion`, `refuseRecordingFiles` (the guard against writing over a recording file) and `resolveExportInputs`, which resolves the neutral inputs the exporters take. `OpenEphysReader`'s own private helpers are listed on [API: Readers](API-Readers#openephysreader). They are listed at the end of the reference; they are not part of the public API.
 
 ## Reference
 
 | Function | Description |
 | --- | --- |
 | **Path setup** | |
-| [`addpath_nogit`](#addpath_nogit) | Add folder and subfolders to MATLAB path, excluding `.git` directories. |
+| [`addpath_nogit`](#addpath_nogit) | Add folder and subfolders to MATLAB path, excluding hidden (`.git`, `.claude`, ...) directories. |
 | **Epsych2 sessions and trials** | |
 | [`readEpsychSession`](#readepsychsession) | Load an Epsych2 behavioral session (.mat with Data + Info). |
 | [`epsychSessionMeta`](#epsychsessionmeta) | Cheap summary of an Epsych2 session .mat (no trial data read). |
@@ -80,10 +106,16 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | [`copySessions`](#copysessions) | Copy paired source sessions (recording folder + ePsych file) to local session folders. |
 | **Freeing local disk space (Clean up tab)** | |
 | [`planLocalCleanup`](#planlocalcleanup) | List the local files of datasets and which of them a clean up would remove. |
-| [`runLocalCleanup`](#runlocalcleanup) | Delete the files a planLocalCleanup plan marks "remove". |
+| [`runLocalCleanup`](#runlocalcleanup) | Remove the files a planLocalCleanup plan marks "remove": delete, recycle or move them. |
 | **Background Kilosort4 runs** | |
 | [`sortingSlot`](#sortingslot) | Whether another Kilosort4 run may start now, and on which device. |
 | [`waitForSortingSlot`](#waitforsortingslot) | Wait until fewer than MAXRUNNING Kilosort4 runs are going. |
+| **Unit quality and sort comparison** | |
+| [`unitQualityMetrics`](#unitqualitymetrics) | Quality metrics of sorted units, as SpikeInterface defines them. |
+| [`unitQualityCriteria`](#unitqualitycriteria) | Default good-unit criteria on the quality metrics (unitQualityPass). |
+| [`unitQualityPass`](#unitqualitypass) | Which units meet the good-unit criteria on their quality metrics. |
+| [`writeUnitQualityReport`](#writeunitqualityreport) | One HTML page of a sort's unit quality: summary, histograms, table. |
+| [`sortSweep`](#sortsweep) | Sort one dataset with several Kilosort4 settings, and compare the sorts' unit quality. |
 | **Units and names** | |
 | [`unitTable`](#unittable) | One row per sorted unit: label, recording, location and notes. |
 | [`parseNameTokens`](#parsenametokens) | Extract named tokens from a dataset / file name. |
@@ -95,14 +127,36 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | [`makeSyntheticProject`](#makesyntheticproject) | Write a synthetic project (recordings + Epsych2 sessions) for testing the pipeline. |
 | [`makeSyntheticRecording`](#makesyntheticrecording) | Write one synthetic recording with its Epsych2 session (test data). |
 | [`makeSyntheticProbe`](#makesyntheticprobe) | A Kilosort4 probe map for a synthetic recording. |
+| [`syntheticModel`](#syntheticmodel) | Resolve a SyntheticDesign against a schedule: spike trains, LFP, the signal. |
+| [`syntheticSessionSchedule`](#syntheticsessionschedule) | A synthetic-recording schedule from a real Epsych2 session. |
+| [`syntheticTaskSchedule`](#synthetictaskschedule) | The built-in AM-detection task as a synthetic-recording schedule. |
+| [`benchmarkDetection`](#benchmarkdetection) | Score spike and artifact detection against synthetic ground truth. |
+| **Probe maps** | |
+| [`probeMapProblems`](#probemapproblems) | Why Kilosort4 could not read a probe map, when it could not. |
+| [`writeProbeMap`](#writeprobemap) | Write a Kilosort4 probe map .json. |
 | **File I/O** | |
 | [`readJsonFile`](#readjsonfile) | Read and decode a JSON file. |
 | [`writeJsonFile`](#writejsonfile) | Write a struct as pretty-printed JSON, atomically. |
-| [`readNPY`](#readnpy) | Read a little-endian NumPy .npy array (numeric or bool). |
-| [`writeNPY`](#writenpy) | Write a numeric array as a little-endian NumPy .npy file. |
+| [`stringifyNonFinite`](#stringifynonfinite) | Replace non-finite numbers with "Inf" / "-Inf" / "NaN" strings. |
+| [`readNPY`](#readnpy) | Read a little-endian NumPy .npy array (numeric, bool or unicode text). |
+| [`writeNPY`](#writenpy) | Write a numeric, logical or text array as a little-endian NumPy .npy file. |
+| [`readNPZ`](#readnpz) | Read a NumPy .npz archive into a struct. |
+| [`writeNPZ`](#writenpz) | Write the fields of a struct as a NumPy .npz archive. |
+| [`readNewLines`](#readnewlines) | The whole lines a growing text file has gained since byte POS. |
 | [`read_Intan_RHD2000_file_modified`](#read_intan_rhd2000_file_modified) |  |
+| **Version and provenance** | |
+| [`ephysVersion`](#ephysversion) | The version of this code: its release number and git checkout. |
+| [`ephysProvenance`](#ephysprovenance) | What an output records about the code and the run that wrote it. |
+| [`provenanceForJson`](#provenanceforjson) | ephysProvenance's struct, ready to write into a JSON file. |
+| **Platforms** | |
+| [`platformSupport`](#platformsupport) | Which features depend on the operating system, and one error for those that cannot run here. |
+| [`openInSystem`](#openinsystem) | Open a folder or file the way the operating system does. |
+| **App helpers** | |
+| [`showAbout`](#showabout) | The Help menu's About dialog: which version of the code is running. |
+| [`styleButton`](#stylebutton) | Size and colour app buttons by what they do. |
 | **Tests** | |
-| [`run_all_tests`](#run_all_tests) | Run every function-style test suite in this folder and in analysis/. |
+| [`run_all_tests`](#run_all_tests) | Run the test suites of pipeline/ and analysis/ with matlab.unittest. |
+| [`findTestSuites`](#findtestsuites) | The test suites of pipeline/ and analysis/. |
 
 ### addpath_nogit
 
@@ -110,7 +164,7 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 r = addpath_nogit(rootpth)
 ```
 
-Add folder and subfolders to MATLAB path, excluding `.git` directories.
+Add folder and subfolders to MATLAB path, excluding hidden (`.git`, `.claude`, ...) directories.
 
 Source: [addpath_nogit.m](https://github.com/dstolz/ephys_analysis/blob/main/addpath_nogit.m)
 
@@ -122,8 +176,11 @@ Source: [addpath_nogit.m](https://github.com/dstolz/ephys_analysis/blob/main/add
 
 ```text
   r = ADDPATH_NOGIT(rootpth) adds the specified folder `rootpth` and all
-  its subfolders to the MATLAB search path, except for any directories
-  containing `.git` in their names. The function ensures compatibility
+  its subfolders to the MATLAB search path, except for hidden folders
+  below it (any folder whose name starts with a dot, such as `.git`,
+  `.github` or `.claude`) and everything inside them. `.claude/worktrees`
+  holds whole checkouts of a repository, which would otherwise shadow the
+  real code. The function ensures compatibility
   with different operating systems by using the appropriate path
   separator (`;` for Windows, `:` for others).
 
@@ -136,12 +193,13 @@ Source: [addpath_nogit.m](https://github.com/dstolz/ephys_analysis/blob/main/add
           the filtered directories.
 
   Example:
-      % Add all subfolders of 'my_project', excluding `.git` directories
+      % Add all subfolders of 'my_project', excluding hidden directories
       addpath_nogit('C:\my_project');
 
   Notes:
       - This function uses `genpath` to generate the list of subfolders
-        and filters out those containing `.git`.
+        and filters out the hidden ones. Only the part below `rootpth`
+        is checked, so a root that itself sits in a hidden folder works.
       - The `mustBeFolder` validation ensures that `rootpth` is a valid
         folder.
       - If no output argument is provided, the result is not returned.
@@ -404,8 +462,11 @@ Source: [pipeline/pairEpsychTrials.m](https://github.com/dstolz/ephys_analysis/b
     onset, offset   [nTrials x 1] seconds (t = row/Fs), NaN when unpaired
     onsetSample, offsetSample   1-based rows at Fs (first / last on sample)
     signalFs        struct: <signal> -> rate used (valid SignalFs entries)
-    signalSamples   struct: <signal> -> [nTrials x 2] round(t * signalFs)
-                    (ChronuxDataset.trials' "event" onset rule)
+    signalSamples   struct: <signal> -> [nTrials x 2] 1-based rows of that
+                    signal, round((t - 1/Fs) * signalFs) + 1: row r at Fs
+                    lies at (r-1)/Fs on the continuous clock, and this is
+                    the signal's sample nearest it (ChronuxDataset.trials'
+                    "event" onset rule)
     flag            [nTrials x 1] "ok" | "partial" | "cut" | "unpaired"
     partialIntervals   intervals touching the recording start or end
     unpairedTrials, unpairedIntervals   kept, but left without a partner
@@ -533,7 +594,7 @@ Source: [pipeline/stitchEpsychSessions.m](https://github.com/dstolz/ephys_analys
 ### findCopySessions
 
 ```matlab
-[T, skipped] = findCopySessions(subjID, dateSpec, opts)
+[T, skipped] = findCopySessions(subjects, dateSpec, opts)
 ```
 
 Pair ePsych behavior files with recordings on the source by name.
@@ -542,14 +603,14 @@ Source: [pipeline/findCopySessions.m](https://github.com/dstolz/ephys_analysis/b
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `subjID` | `(1,1) string` | *(required)* | `mustBeNonzeroLengthText` |
+| `subjects` | `string` | *(required)* |  |
 | `dateSpec` |  | *(required)* | `mustBeDateSpec` |
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `EpsychRoot` | `(1,1) string` | `"S:/RIG3_Backup_2025/epsych_files/Data"` |  |
 | `RecordingRoots` | `(1,:) string` | `"S:/RIG3_Backup_2025/intan_files/Data"` | `mustBeNonempty` |
-| `NamePatterns` | `(1,:) string` | `[EphysDataset.DefaultNamePattern, OpenEphysReader.DefaultNamePattern]` | `mustBeNonempty` |
+| `NamePatterns` | `(1,:) string` | `[EphysDataset.DefaultNamePattern, OpenEphysReader.DefaultNamePattern, TDTReader.DefaultNamePattern]` | `mustBeNonempty` |
 | `ReaderOptions` | `struct` | `struct()` |  |
 | `DestRoot` | `(1,1) string` | `"D:/EPHYS"` |  |
 | `MaxLeadTime` | `(1,1) duration` | `minutes(10)` | `mustBeNonnegativeDuration` |
@@ -561,22 +622,37 @@ Source: [pipeline/findCopySessions.m](https://github.com/dstolz/ephys_analysis/b
 <details><summary>Help text</summary>
 
 ```text
-  T = findCopySessions(subjID, dateSpec) lists one subject's sessions on the
-  source tree for a day (or a range of days) and pairs each recording folder
-  (Intan RHX, Open Ephys GUI or any other format a registered EphysReader
-  reads) with its ePsych behavior file from the times in their names.
+  T = findCopySessions(subjects, dateSpec) lists the subjects' sessions on
+  the source tree for a day (or a range of days) and pairs each recording
+  folder (Intan RHX, Open Ephys GUI, TDT Synapse block or any other format a
+  registered EphysReader reads) with its ePsych behavior file from the
+  times in their names.
   Nothing is written to either tree; of the files, only headers are read:
   those of every recording taking part in the pairing (for
   MinRecordingDuration and the RecordingDuration column) and the ePsych
   files of the listed sessions (for the EpsychTrials column).
+
+  subjects
+    "SUBJ-ID-1255"          one subject, by its exact ID
+    "SUBJ-ID-12*"           every subject whose folder name matches the
+                            pattern, whole and case sensitive: * stands for
+                            any run of characters, ? for any one character
+    "" or "*"               every subject
+  or several of these, as a string list or one string separated by spaces,
+  commas or semicolons. A pattern is matched against the names of the
+  folders directly under EpsychRoot and RecordingRoots, so a subject with
+  a folder under any one of them is found. Each subject is paired on its
+  own: one subject's ePsych files never pair with another's recordings.
 
   Names are matched whole, and the subject ID must match exactly
   (SUBJ-ID-125 never matches SUBJ-ID-1255_...):
     ePsych      <EpsychRoot>/<SUBJ>/<SUBJ>_<yyMMdd>T<HHmmss>.mat     (file)
     recording   <RecordingRoot>/<SUBJ>/<name>                        (folder)
   where <name> matches one of NamePatterns with SubjectID = SUBJ (see
-  parseNameTokens): by default Intan's <SUBJ>_<yyMMdd>_<HHmmss> and the Open
-  Ephys GUI's <SUBJ>_<yyyy-MM-dd>_<HH-mm-ss>[<appended text>]. Anything else
+  parseNameTokens): by default Intan's <SUBJ>_<yyMMdd>_<HHmmss>, the Open
+  Ephys GUI's <SUBJ>_<yyyy-MM-dd>_<HH-mm-ss>[<appended text>] and a TDT
+  Synapse block's <SUBJ>-<yyMMdd>-<HHmmss> (a tank named by the subject
+  holding its blocks). Anything else
   in the subject folders is logged and skipped (never guessed at); it is
   also returned in SKIPPED.
 
@@ -612,7 +688,8 @@ Source: [pipeline/findCopySessions.m](https://github.com/dstolz/ephys_analysis/b
     RecordingRoots   string list (default "S:/RIG3_Backup_2025/intan_files/Data"):
                      roots holding one folder of recording folders per subject
     NamePatterns     recording folder name patterns (default
-                     [EphysDataset.DefaultNamePattern, OpenEphysReader.DefaultNamePattern])
+                     [EphysDataset.DefaultNamePattern, OpenEphysReader.DefaultNamePattern,
+                     TDTReader.DefaultNamePattern])
     ReaderOptions    reader options for reading the recordings' headers
                      (a pipeline config's Acquisition section; default struct())
     DestRoot         (default "D:/EPHYS") only fills the DestDir column
@@ -624,7 +701,7 @@ Source: [pipeline/findCopySessions.m](https://github.com/dstolz/ephys_analysis/b
     LogFcn          function handle taking one string (default: print it)
 
   T has one row per recording folder plus one per ePsych file left
-  unpaired, sorted by time:
+  unpaired, sorted by subject, then by time:
     Subject        string
     RecordingDir   string, full path ("" for an ePsych-only row)
     RecordingTime  datetime from the folder name (NaT for an ePsych-only row)
@@ -639,7 +716,7 @@ Source: [pipeline/findCopySessions.m](https://github.com/dstolz/ephys_analysis/b
     RecordingDuration  duration of the recording from its headers (NaN
                    without a folder or when they cannot be read)
     Reader         the reader that reads it: "intan" | "openephys" |
-                   "binary" | "" (none, or no folder)
+                   "tdt" | "binary" | "" (none, or no folder)
     EpsychTrials   double, trials in the ePsych file (epsychSessionMeta;
                    NaN without a file or when it cannot be read)
     StitchFiles    cell, strings(0, 1) on every row: stitchCopySessions
@@ -653,14 +730,18 @@ Source: [pipeline/findCopySessions.m](https://github.com/dstolz/ephys_analysis/b
 
   Errors with findCopySessions:RootNotFound when EpsychRoot or a
   RecordingRoots folder is not a folder (e.g. the source drive is not
-  mounted), and with findCopySessions:BadPattern when a name pattern cannot
-  give a subject and a start time. A missing subject folder under an
-  existing root is logged and treated as empty.
+  mounted), with findCopySessions:BadPattern when a name pattern cannot
+  give a subject and a start time, and with findCopySessions:BadSubject
+  when a subject holds a character a folder name cannot (\ / : " < > |).
+  A missing subject folder under an existing root is logged and treated
+  as empty; so is a subject pattern that matches no folder.
 
   Examples
     T = findCopySessions("SUBJ-ID-1255", "260916");
     T = findCopySessions("SUBJ-ID-1255", datetime(2026,9,14) + [0 3], ...
             MaxLeadTime=minutes(5));
+    T = findCopySessions("SUBJ-ID-12*", "260916");       % SUBJ-ID-120, SUBJ-ID-1255, ...
+    T = findCopySessions("", ["260914" "260916"]);        % every subject
     R = copySessions(T(T.Status == "paired", :), DryRun=true);
 
   See also copySessions, stitchCopySessions, findEpsychSessions,
@@ -806,24 +887,40 @@ Source: [pipeline/copySessions.m](https://github.com/dstolz/ephys_analysis/blob/
   its CancelFcn starts returning true, or by creating job.CancelFile.
 
   Destination checks. A destination folder that exists and is not empty is
-  compared with the source by size (a checksum is never read at planning
-  time). When every source file is there with the same size, and a stitched
-  row's file passes the checks above, the row is "already_present" and left
-  untouched. Otherwise IfExists decides what happens to the files that are
-  missing or differ:
+  compared with the source by size and modified time (a checksum is never
+  read at planning time): a file is complete when it has its source's size
+  and time, to 2 s. The size alone cannot tell: robocopy gives a file its
+  full size as soon as it starts it and the source's time only once it has
+  finished it, so a copy stopped part way has the right size. When every
+  source file is there, complete, and a stitched row's file passes the
+  checks above, the row is "already_present" and left untouched. Otherwise
+  IfExists decides what happens to the files that are missing or differ:
     "resume" (default)  complete the copy: robocopy copies the missing files
-                        and finishes or replaces the ones whose size differs,
-                        and everything already correct is left untouched.
-                        The row reports "copied" with how many files it
-                        already held. Files in the destination that are not
-                        in the source are never touched or removed.
+                        and finishes or replaces the ones whose size or time
+                        differs, and everything already complete is left
+                        untouched. The row reports "copied" with how many
+                        files it already held. Files in the destination that
+                        are not in the source are never touched or removed.
     "skip"              report "skipped" and write nothing
     "error"             report "failed" and write nothing
   There is no overwrite option: no destination file is replaced except one
   whose own source says it is incomplete or different. Before copying, the
-  free space under DestRoot is checked against the total size of the rows to
-  copy; too little space throws copySessions:InsufficientSpace before any
-  file is written (a dry run reports it in the log and Message instead).
+  free space under DestRoot is checked against what the rows still need:
+  the whole size of each file that is missing or not complete (robocopy may
+  write it again from the start), nothing for a complete one. Too little
+  space throws copySessions:InsufficientSpace before any file is written (a
+  dry run reports it in the log and Message instead).
+
+  One behavior file per session folder. Scan associates the one behavior
+  file in a session folder with its recording, so a row whose destination
+  already holds another one fails before anything is written, whatever
+  IfExists says: an Epsych2 session at its top level, or a file named
+  <subject>_yyMMddTHHmmss.mat or ..._stitched.mat, that the row does not
+  write itself (say the session was copied earlier with its ePsych files
+  stitched, and this row does not stitch them, or the other way round).
+  Remove that file by hand to copy the row. A copy therefore never changes
+  the pairing a session folder was copied with while the other pairing's
+  behavior file is there.
 
   Sessions that are still changing. With MinQuietTime, a row whose source
   changed more recently than that (any file or folder of the
@@ -836,13 +933,17 @@ Source: [pipeline/copySessions.m](https://github.com/dstolz/ephys_analysis/blob/
   is how they see each other.
 
   Verification. Once the engine has copied a session, MATLAB checks every
-  file itself: the destination file must have the source's size, and the
-  source must not have changed size since it was listed. With Verify="hash"
-  the engine is then run a second time to take the SHA-256 of every source
-  and destination file, which reads each of them once more, and the two must
-  match. Every file of a session is copied before any of them is checked, so
-  a session that fails verification keeps its whole partial copy and is
-  marked "failed"; the manifest records the sizes and checksums seen.
+  file itself: the destination file must have the source's size and
+  modified time (to 2 s), and the source must not have changed size since
+  it was listed. With Verify="hash" the engine is then run a second time to
+  take the SHA-256 of every source and destination file, which reads each
+  of them once more, and the two must match. Every file of a session is
+  copied before any of them is checked, so a session that fails
+  verification keeps its whole partial copy and is marked "failed"; the
+  manifest records the sizes and checksums seen. A session found complete
+  whose session_manifest.json records a finished copy with matching
+  checksums of every file (and the sizes they have now) is "already_present"
+  with Verify="hash" too: its files are not read again.
 
   Each row is handled on its own so one failure does not stop the batch.
 
@@ -887,7 +988,11 @@ Source: [pipeline/copySessions.m](https://github.com/dstolz/ephys_analysis/blob/
   hashes when computed), for a stitched row the stitched file and each
   source ePsych file (epsych.stitch), the copy start / finish times, host
   name, user name, this function's version and the git commit of this
-  code when git can tell.
+  code when git can tell. It is written in the session folder of every row
+  copied, or found already present (not by a dry run). A manifest recording
+  a finished copy (copy.status "copied" or "already_present") is left as it
+  is while the batch finds the session complete and takes no checksums; one
+  left by a cancelled or failed copy is replaced.
 
   Examples
     T = findCopySessions("SUBJ-ID-1255", "260916");
@@ -918,7 +1023,8 @@ Source: [pipeline/planLocalCleanup.m](https://github.com/dstolz/ephys_analysis/b
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `Remove` | `(1,:) string` | `["raw" "sorter_copy" "bin"]` | `mustBeMember(opts.Remove, ["raw" "sorter_copy" "bin"])` |
+| `Remove` | `(1,:) string` | `["raw" "sorter_copy" "bin" "envelope"]` | `mustBeMember(opts.Remove, ["raw" "sorter_copy" "bin" "envelope"           "sorting" "signals" "spikes" "behavior" "artifacts" "export"])` |
+| `SearchDirs` | `(1,:) string` | `string.empty(1, 0)` |  |
 
 <details><summary>Help text</summary>
 
@@ -928,7 +1034,8 @@ Source: [pipeline/planLocalCleanup.m](https://github.com/dstolz/ephys_analysis/b
   row per file saying whether runLocalCleanup would remove it or keep it,
   and why. Nothing is changed on disk: this is the preview.
 
-  What can be removed (Remove option; all three by default)
+  What can be removed (Remove option; the first four by default)
+  To free space, keeping every output:
     "raw"          the raw recording files that the Copy tab copied into the
                    session folder (the recording files listed in its
                    session_manifest.json). A file is removed only when its
@@ -939,38 +1046,88 @@ Source: [pipeline/planLocalCleanup.m](https://github.com/dstolz/ephys_analysis/b
                    Ephys recording that is one dataset of several in its
                    session (a part folder) shares the session's files:
                    they are not listed with it and never removed.
-    "sorter_copy"  Kilosort4's filtered copy of the recording (recording.dat,
-                   temp_wh.dat) under the dataset's kilosort4 folder or its
+    "sorter_copy"  Kilosort4's filtered copy of the recording (temp_wh.dat)
+                   under the dataset's kilosort4 folder or its
                    sorted-output folder. The sorted units do not need it;
                    phy's trace view does.
-    "bin"          <Name>.bin and its <Name>.json sidecar written by toBin: the
-                   flat binary the native Kilosort engine sorts (never a raw
-                   recording file). As above, only phy's trace view needs it.
+    "bin"          the .bin toBin writes (the dataset's BinFile: <Name>.bin,
+                   or <Name>_ks4.bin when the recording's own data file is
+                   <Name>.bin) and its .json sidecar: the flat binary
+                   Kilosort4 sorts (never a raw recording file). As above,
+                   only phy's trace view needs it.
+    "envelope"     the Visualize tab's min / max envelopes of the signals it
+                   has shown (EphysTraceEnvelope): <Name>_envelope_<what>.dat
+                   in the output folder, the only place they are written.
+                   Display caches: the tab builds one again when it next
+                   shows the signal. A build writes <file>.<token>.partial
+                   first; one an hour old (a build MATLAB left, as the next
+                   build counts it) goes with them, a newer one may be
+                   being written, here or in another MATLAB, and is kept.
+  Everything one preprocessing step wrote (the step names of
+  EphysPipelineConfig.StepNames), to run the step again or drop it:
+    "sorting"      the dataset's kilosort4 folder (kilosortDir: the sorted
+                   units with their phy curation and unit notes, the run
+                   files and logs, Kilosort4's copy of the recording) and the
+                   .bin + .json of toBin. A sorted-output folder associated
+                   by hand (SortingDir, outside kilosort4) was not written by
+                   the step and is kept.
+    "signals"      the derived-signal .mat files (toMat)
+    "spikes"       the spikes .mat (spikesToMat)
+    "behavior"     <Name>_behavior.mat (behaviorToMat) and the digital
+                   events cache <Name>_events.mat (trial pairing)
+    "artifacts"    the artifact-interval cache <Name>_artifacts.json
+    "export"       the Chronux, FieldTrip and epochs .mat files and the
+                   kCSD .npz
+  A .mat output is recognised by the variables it holds (a .npz by its
+  meta member; DatasetOutputs),
+  so outputs with configured suffixes are found too, else by its default
+  name (<Name>_extract*, <Name>_spikes*, ...). Unfinished outputs that a
+  failed write left (~<name>.partial.mat) go with their step. The probe
+  step writes no file, and what the dataset manifest records (probe,
+  exclusions, trial pairing, a hand-picked sorted-output folder) stays.
+  Files another recording wrote are always kept: a .mat whose provenance
+  names another dataset or recording folder (DatasetOutputs.Foreign), and
+  the .bin and kilosort4 folder when the .bin's sidecar names another
+  recording folder (two recordings with the same name share
+  <OutputRoot>/<Name>).
 
-  Everything else is kept: the pipeline outputs (extract, spikes, behavior,
-  toolbox exports, events and artifact files), the sorted output, the
-  dataset and copy manifests, the Epsych2 session file and any other file.
-  Removing the raw recording means the pipeline can no longer read the
-  dataset (Signals, Sorting, Spikes, Visualize, Scan) until it is copied
-  back; the outputs already written are unaffected.
+  Everything else is kept: the outputs of the steps not selected, the
+  dataset and copy manifests, the clean-up record, the Epsych2 session
+  file and any other file. Removing the raw recording means the pipeline
+  can no longer read the dataset (Signals, Sorting, Spikes, Visualize,
+  Scan) until it is copied back; the outputs already written are
+  unaffected.
 
   Options
-    Remove  (1,:) string, a subset of ["raw" "sorter_copy" "bin"]
-            (default all three). Files of the other kinds are kept.
+    Remove      (1,:) string, a subset of ["raw" "sorter_copy" "bin"
+                "envelope" "sorting" "signals" "spikes" "behavior"
+                "artifacts" "export"] (default ["raw" "sorter_copy" "bin"
+                "envelope"]). Files of the other kinds are kept.
+    SearchDirs  (1,:) string, more folders holding step outputs (the
+                config's Signals / Spikes / Export OutputDir). The
+                datasets' outputs found there are listed too; their other
+                files are not.
 
   T has one row per file:
     Dataset    dataset Name
     Folder     the dataset's recording folder (where the clean-up record goes)
     Action     "remove" | "keep"
-    Category   "raw" | "sorter_copy" | "bin" | "epsych" | "copy_record" |
-               "manifest" | "sorting" | "output" | "other"
+    Category   "raw" | "sorter_copy" | "bin" | "envelope" | "epsych" |
+               "copy_record" | "manifest" | "sorting" | "output" | "other"
+    Step       the preprocessing step that wrote the file ("" for none)
     What       what the file is, in words
     File       full path
     Bytes      its size now
     Source     for a raw file copied by the Copy tab, its source ("" otherwise)
     Reason     why it is removed or kept
+    Root       the folder the file lies under: the dataset's recording or
+               output folder, or the search folder it was found in.
+               runLocalCleanup moves a file to <Destination>/<Key>/<its path
+               below Root> and removes the folders it empties below Root.
+    Key        the dataset's DatasetKey (its folder below the project
+               root), else its Name
 
-  See also runLocalCleanup, copySessions, EphysDataset.
+  See also runLocalCleanup, copySessions, EphysDataset, DatasetOutputs.
 ```
 
 </details>
@@ -981,7 +1138,7 @@ Source: [pipeline/planLocalCleanup.m](https://github.com/dstolz/ephys_analysis/b
 R = runLocalCleanup(T, opts)
 ```
 
-Delete the files a planLocalCleanup plan marks "remove".
+Remove the files a planLocalCleanup plan marks "remove": delete, recycle or move them.
 
 Source: [pipeline/runLocalCleanup.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/runLocalCleanup.m)
 
@@ -991,31 +1148,69 @@ Source: [pipeline/runLocalCleanup.m](https://github.com/dstolz/ephys_analysis/bl
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
+| `Method` | `(1,1) string` | `"delete"` | `mustBeMember(opts.Method, ["delete" "recycle" "move"])` |
+| `Destination` | `(1,1) string` | `""` |  |
 | `LogFcn` |  | `[]` |  |
+| `ProgressFcn` |  | `[]` |  |
+| `CancelFcn` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
 ```text
   R = runLocalCleanup(T) takes the table from planLocalCleanup and deletes
-  each row whose Action is "remove". Files are deleted outright, not moved
-  to the Recycle Bin (which would free no space). Rows marked "keep" are
-  never touched.
+  each row whose Action is "remove". Rows marked "keep" are never touched.
+  R = runLocalCleanup(T, Method="recycle") sends them to the Recycle Bin
+  instead, and R = runLocalCleanup(T, Method="move", Destination=D) moves
+  them into folder D.
 
-  Each file is checked again just before it is deleted, because the plan
+  Methods
+    "delete"   delete for good (the default): the space is free at once.
+    "recycle"  send to the Recycle Bin of the file's drive (Windows only),
+               from where each file can be restored; the space is freed
+               only when the bin is emptied. Windows keeps a file there
+               only on a local fixed drive whose bin is not set to remove
+               files at once, and only when the file fits the bin's
+               Maximum size (the bin's Properties); otherwise it would
+               delete the file for good without asking, so such a file is
+               skipped instead. Afterwards each file is looked up in the
+               bin, and one not found there is reported.
+    "move"     move to Destination (created if missing), each file to
+               <Destination>/<Key>/<its path below Root> (see
+               planLocalCleanup), so every dataset keeps its layout. A file
+               already at that place is skipped, never overwritten. Between
+               drives a file is copied, the copy's size checked, and only
+               then the local file deleted. Destination may not be inside a
+               dataset's folders, where the next preview would list the
+               files again.
+
+  Each file is checked again just before it is removed, because the plan
   may be old: it must still have the size the plan saw, and a raw file's
   source must still exist with that size. A file that fails a check is
   "skipped" and left in place.
 
+  Folders that the removal leaves empty are removed too, up to (not
+  including) each file's Root, so removing the Sorting step's output
+  leaves no kilosort4 folder behind.
+
   Each dataset that had files removed gets <Folder>/<Name>_cleanup.json,
-  a record of what was removed and, for raw files, where their source copy
-  is (a later clean up appends a run to it).
+  a record of what was removed, how, and where it went (a later clean up
+  appends a run to it).
 
   Options
-    LogFcn  @(message) called once per file handled (default: none)
+    Method       "delete" | "recycle" | "move" (default "delete")
+    Destination  the folder for Method "move" (a full path)
+    LogFcn       @(message) called once per file handled (default: none)
+    ProgressFcn  @(evt) called before each file, evt = struct(index,
+                 count, bytesDone, bytesTotal, file) (default: none)
+    CancelFcn    @() returning true to stop: the files not handled yet are
+                 "skipped" (default: none)
 
   R holds the "remove" rows of T plus
     Status   "removed" | "skipped" | "failed"
-    Message  why a file was skipped or failed ("" when removed)
+    Message  why a file was skipped or failed; for a removed file, a note
+             ("" when it went as asked)
+    To       where the file went: its new path (move), "Recycle Bin"
+             (recycle, found there afterwards) or "" (deleted)
 
   See also planLocalCleanup.
 ```
@@ -1096,7 +1291,7 @@ Source: [pipeline/waitForSortingSlot.m](https://github.com/dstolz/ephys_analysis
 
     launched = [];
     for d = datasets
-        res = d.runSpikeInterface(Launch=false, ...);   % the run files
+        res = d.runKilosort(Launch=false, ...);   % the .bin + run files
         device = waitForSortingSlot(launched, 2, Devices=["cuda:0" "cuda:1"]);
         res = d.launchSorting(res, Wait=false, Device=device);
         launched = [launched, res];
@@ -1113,6 +1308,309 @@ Source: [pipeline/waitForSortingSlot.m](https://github.com/dstolz/ephys_analysis
 
   See also sortingSlot, EphysDataset.launchSorting,
   EphysDataset.sortRunState, EphysPipeline.runSorting.
+```
+
+</details>
+
+### unitQualityMetrics
+
+```matlab
+[Q, S] = unitQualityMetrics(spikes, opts)
+```
+
+Quality metrics of sorted units, as SpikeInterface defines them.
+
+Source: [pipeline/unitQualityMetrics.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/unitQualityMetrics.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `spikes` | `cell` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Fs` | `(1,1) double` | *(none: absent unless given)* | `mustBePositive` |
+| `NumSamples` | `(1,1) double` | *(none: absent unless given)* | `mustBeNonnegative, mustBeInteger` |
+| `FirstSample` | `(1,1) double` | `0` | `mustBeNonnegative, mustBeInteger` |
+| `Amplitudes` | `cell` | `{}` |  |
+| `PositionsY` | `cell` | `{}` |  |
+| `PeakAmplitudeUV` | `double` | `[]` |  |
+| `NoiseUV` | `double` | `[]` |  |
+| `IsiThresholdMs` | `(1,1) double` | `1.5` | `mustBePositive` |
+| `MinIsiMs` | `(1,1) double` | `0` | `mustBeNonnegative` |
+| `PresenceBinS` | `(1,1) double` | `60` | `mustBePositive` |
+| `AmplitudeBins` | `(1,1) double` | `500` | `mustBePositive, mustBeInteger` |
+| `AmplitudeSmoothing` | `(1,1) double` | `3` | `mustBePositive` |
+| `AmplitudeMinRatio` | `(1,1) double` | `5` | `mustBeNonnegative` |
+| `DriftIntervalS` | `(1,1) double` | `60` | `mustBePositive` |
+| `DriftMinSpikes` | `(1,1) double` | `100` | `mustBeNonnegative` |
+| `DriftMinBins` | `(1,1) double` | `2` | `mustBeNonnegative` |
+| `DriftMinValidFraction` | `(1,1) double` | `0.5` | `mustBeNonnegative` |
+
+<details><summary>Help text</summary>
+
+```text
+  [Q, S] = unitQualityMetrics(SPIKES, Fs=, NumSamples=, Name=Value)
+  computes per unit the metrics of SpikeInterface's quality-metrics
+  module (spikeinterface.metrics.quality, version 0.105, default
+  parameters), on one recording segment:
+
+    firingRate          spikes / recording duration (Hz)
+    isiViolationsRatio  the relative rate of a hypothetical contaminating
+                        unit (Hill et al. 2011): V T / (2 N^2 (tr - tc)),
+                        V the inter-spike intervals shorter than tr =
+                        IsiThresholdMs, tc = MinIsiMs, N spikes, T the
+                        duration
+    isiViolationsCount  V
+    presenceRatio       the fraction of the whole PresenceBinS bins of the
+                        recording ([0 B), [B 2B), ... up to the last whole
+                        bin; the rest is left out) in which the unit fired;
+                        NaN for a recording shorter than one bin
+    amplitudeCutoff     the fraction of spikes estimated to be missing below
+                        the detection threshold, from the amplitude
+                        histogram (AmplitudeBins bins from the smallest to
+                        the largest amplitude, smoothed by a Gaussian of
+                        AmplitudeSmoothing bins and truncated to whole
+                        counts, as SpikeInterface's integer histogram is):
+                        the counts above the amplitude where the histogram
+                        last stands as high as at its lowest bin, over N
+                        plus them; at most 0.5. Amplitudes with a negative
+                        median are negated first. NaN with fewer than
+                        AmplitudeMinRatio x AmplitudeBins spikes, or no
+                        amplitudes
+    snr                 PeakAmplitudeUV ./ NoiseUV (NaN where either is)
+    driftPtp, driftStd, driftMad
+                        the drift of the unit's depth: the median y of its
+                        spikes in each whole DriftIntervalS interval with at
+                        least DriftMinSpikes spikes, less the median over all
+                        its spikes; their range, standard deviation (over N)
+                        and median absolute deviation (um). NaN with fewer
+                        than DriftMinBins intervals, when more than
+                        DriftMinValidFraction of them lack the spikes, or
+                        without positions
+
+  SPIKES is {nUnits x 1} spike sample indices, 0-based as in
+  spike_times.npy (units.samples of readPhyUnits), each sorted.
+
+  Options
+    Fs                  sample rate (Hz), required
+    NumSamples          samples in the recording the units were sorted
+                        from, required (the duration is NumSamples / Fs)
+    FirstSample         0-based sample where that recording starts in the
+                        spike times' clock (default 0): a sort of part of a
+                        recording (Kilosort4's tmin) counts its spike times
+                        from the recording's start, so they are shifted by
+                        it first
+    Amplitudes          {nUnits x 1} per-spike amplitudes, in spike order
+                        (Kilosort's amplitudes.npy); {} = none
+    PositionsY          {nUnits x 1} per-spike depth (um; the y column of
+                        Kilosort's spike_positions.npy); {} = none
+    PeakAmplitudeUV     [nUnits x 1] |extremum| of each unit's mean waveform
+                        on its peak channel (uV); [] = none
+    NoiseUV             [nUnits x 1] noise level on each unit's peak channel
+                        (uV, MAD / 0.6745); [] = none
+    IsiThresholdMs 1.5, MinIsiMs 0, PresenceBinS 60, AmplitudeBins 500,
+    AmplitudeSmoothing 3, AmplitudeMinRatio 5, DriftIntervalS 60,
+    DriftMinSpikes 100, DriftMinBins 2, DriftMinValidFraction 0.5
+
+  Q is a table, one row per unit, with the columns above. S holds the
+  settings used and their source.
+
+  test_UnitQuality compares every metric with the values SpikeInterface
+  itself gives (pipeline/testdata/unit_quality_golden.json, from
+  tools/golden/unit_quality_golden.py).
+
+  See also EphysDataset.unitQuality, unitQualityPass, EphysDataset.readPhyUnits.
+```
+
+</details>
+
+### unitQualityCriteria
+
+```matlab
+c = unitQualityCriteria()
+```
+
+Default good-unit criteria on the quality metrics (unitQualityPass).
+
+Source: [pipeline/unitQualityCriteria.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/unitQualityCriteria.m)
+
+<details><summary>Help text</summary>
+
+```text
+  C = unitQualityCriteria() returns the thresholds unitQualityPass applies,
+  one field per metric of unitQualityMetrics; NaN leaves a metric out:
+    isiViolationsRatioMax  0.5   pass when isiViolationsRatio < 0.5
+    presenceRatioMin       0.9   pass when presenceRatio > 0.9
+    amplitudeCutoffMax     0.1   pass when amplitudeCutoff < 0.1
+    snrMin                 NaN
+    driftPtpMax            NaN   (um)
+    firingRateMin          NaN   (Hz)
+    unknown                "pass": a metric that could not be computed
+                           (NaN: e.g. the amplitude cutoff of a unit with
+                           fewer than 2500 spikes) does not fail a unit;
+                           "fail" makes it fail
+  The three thresholds set are the Allen Institute's for its Visual
+  Coding Neuropixels units (isi_violations < 0.5, amplitude_cutoff < 0.1,
+  presence_ratio > 0.9), with the strict inequalities used there. The
+  pipeline config keeps its copy in Sorting.Quality (the Review tab and the
+  QC report), the analysis config in UnitSelection.quality (selectUnits).
+
+  See also unitQualityPass, unitQualityMetrics.
+```
+
+</details>
+
+### unitQualityPass
+
+```matlab
+[pass, why, unknown] = unitQualityPass(Q, criteria)
+```
+
+Which units meet the good-unit criteria on their quality metrics.
+
+Source: [pipeline/unitQualityPass.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/unitQualityPass.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Q` |  | *(required)* |  |
+| `criteria` | `(1,1) struct` | `unitQualityCriteria()` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [PASS, WHY, UNKNOWN] = unitQualityPass(Q, CRITERIA) judges each unit of
+  Q - a units struct with the metric fields (EphysDataset.unitQuality,
+  readSortedUnits(Quality=true)), a unitTable, or the table unitQuality
+  returns - against CRITERIA (default unitQualityCriteria()):
+    PASS     [nUnits x 1] logical
+    WHY      [nUnits x 1] string: the criteria the unit fails, e.g.
+             "isiViolationsRatio 1.09 >= 0.5; presenceRatio 0.67 <= 0.9"
+             ("" when it passes)
+    UNKNOWN  [nUnits x 1] string: the criteria that could not be judged
+             because the metric is NaN (they pass or fail as
+             CRITERIA.unknown says)
+  A criterion whose threshold is NaN is not applied; a metric missing
+  from Q entirely is unknown for every unit.
+
+  See also unitQualityCriteria, unitQualityMetrics, EphysDataset.unitQuality.
+```
+
+</details>
+
+### writeUnitQualityReport
+
+```matlab
+file = writeUnitQualityReport(units, file, opts)
+```
+
+One HTML page of a sort's unit quality: summary, histograms, table.
+
+Source: [pipeline/writeUnitQualityReport.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/writeUnitQualityReport.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `units` | `(1,1) struct` | *(required)* |  |
+| `file` | `(1,1) string` | `""` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Criteria` | `(1,1) struct` | `unitQualityCriteria()` |  |
+| `Title` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  FILE = writeUnitQualityReport(UNITS, FILE) writes a self-contained HTML
+  page (no scripts, no external files) for units that carry quality
+  metrics (EphysDataset.unitQuality, readSortedUnits(Quality=true)):
+    - the sort: results folder, recording length and where it came from,
+      units per class, units meeting the criteria
+    - the criteria applied (unitQualityPass) and the metric definitions
+    - one histogram per metric (inline SVG) with its threshold
+    - one row per unit: label, class, group, channel, spikes, the
+      metrics, pass / fail, the criteria it fails and those unknown;
+      failed metrics are marked, unknown ones greyed
+    - the code version that wrote the page (ephysProvenance)
+  FILE "" writes <resultsDir>/quality_report.html.
+
+  Options
+    Criteria   unitQualityPass criteria (default unitQualityCriteria())
+    Title      page title (default "Unit quality: <resultsDir's folder>")
+
+  See also EphysDataset.unitQuality, unitQualityPass, unitQualityMetrics.
+```
+
+</details>
+
+### sortSweep
+
+```matlab
+R = sortSweep(ds, variants, opts)
+```
+
+Sort one dataset with several Kilosort4 settings, and compare the sorts' unit quality.
+
+Source: [pipeline/sortSweep.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/sortSweep.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ds` | `(1,1) EphysDataset` | *(required)* |  |
+| `variants` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Criteria` | `(1,1) struct` | `unitQualityCriteria()` |  |
+| `DryRun` | `(1,1) logical` | `false` |  |
+| `ReportFile` | `(1,1) string` | `""` |  |
+| `ProbeFile` | `(1,1) string` | `""` |  |
+| `PythonExe` | `(1,1) string` | `""` |  |
+| `CondaEnv` | `(1,1) string` | `""` |  |
+| `Device` | `(1,1) string` | `""` |  |
+| `ArtifactIntervals` | `double` | `NaN` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  R = sortSweep(DS, VARIANTS) sorts dataset DS once per variant, each into
+  a results folder of its own, <outputFolder>/kilosort4_sweep/<name>, one
+  after the other and to the end (runKilosort, Wait=true): the first
+  writes the .bin, the others sort that same .bin (BinFile), so every
+  variant sorts identical data. The dataset's own sort (kilosort4/) is not
+  touched. VARIANTS is a struct array with fields
+    name      a label, also the folder name (letters, digits, - and _)
+    settings  runKilosort ExtraSettings: the Kilosort4 parameters this
+              variant sets, e.g. struct('Th_universal', 8)
+  R = sortSweep(DS, FOLDERS) compares sorts that exist (a string array of
+  results folders, named after their folders) without sorting.
+
+  Each sort's units (all clusters, noise included) then get their quality
+  metrics (EphysDataset.unitQuality) and are judged by the criteria
+  (unitQualityPass); each sort folder gets its QC page
+  (writeUnitQualityReport, quality_report.html).
+
+  R fields
+    summary   table, one row per variant: name, folder, status, units,
+              su, mua, noise (by class), meeting (the units meeting the
+              criteria), suMeeting, muaMeeting, and the medians over the
+              units that are not noise of firingRate, isiViolationsRatio,
+              presenceRatio, amplitudeCutoff and snr
+    units     every sort's unitTable, with columns variant and qualityPass,
+              qualityFails
+    runs      runKilosort's result per variant ([] when comparing folders)
+    criteria  the criteria applied
+
+  Options
+    Criteria    unitQualityPass criteria (default unitQualityCriteria())
+    DryRun      false: true writes each variant's settings.json and
+                run_ks4.py (runKilosort DryRun, into <folder>/dryrun) and
+                sorts and compares nothing
+    ReportFile  "": an HTML page comparing the variants (the summary, and
+                a link to each sort's QC page)
+    ProbeFile, PythonExe, CondaEnv, Device, ArtifactIntervals
+                passed to runKilosort
+
+  See also EphysDataset.runKilosort, EphysDataset.unitQuality,
+  unitQualityPass, writeUnitQualityReport.
 ```
 
 </details>
@@ -1141,13 +1639,13 @@ Source: [pipeline/unitTable.m](https://github.com/dstolz/ephys_analysis/blob/mai
 ```text
   T = unitTable(UNITS) turns sorted units into a table to filter, sort and
   join across recordings:
-    T = unitTable(["D:\out\A_spikes.mat" "D:\out\B_spikes.mat"]);
+    T = unitTable({dsA.readSortedUnits(), dsB.readSortedUnits()});
     su = T(T.class == "su" & T.subject == "1255", :);
     deep = T(T.shank == 2 & T.y > 400, :);
   UNITS is a units struct (EphysDataset.readSortedUnits / readPhyUnits), a
   struct or cell array of them, or .mat file path(s) holding a "units"
-  variable (<Name>_spikes.mat, <Name>_chronux.mat). Entries without sorted
-  units (units = []) are skipped.
+  variable (<Name>_chronux.mat). Entries without sorted units
+  (units = []) are skipped.
 
   Columns
     label           "su042_1255_260908T1039": class, unit id, subject,
@@ -1158,13 +1656,20 @@ Source: [pipeline/unitTable.m](https://github.com/dstolz/ephys_analysis/blob/mai
     group           phy / Kilosort label ("good", "mua", ...)
     channel         peak recording channel (1-based)
     channelName     its native name, e.g. "A-012"
-    channelNumber   its hardware number (the probe chanMap value)
+    channelNumber   its hardware number (A-012 -> 12); the probe chanMap
+                    value is channel - 1
     ksChannel       peak channel among the sorted channels
     shank
     peakX, peakY    site position of the peak channel (probe units, um)
     x, y            template centre (amplitude-weighted site position)
     notes           cluster_notes.tsv text (see EphysDataset.writeUnitNotes)
-    nSpikes, amplitude, contamPct, curated, fs, resultsDir
+    nSpikes, amplitude, contamPct
+    firingRate, isiViolationsRatio, isiViolationsCount, presenceRatio,
+    amplitudeCutoff, snr, driftPtp, driftStd, driftMad
+                    quality metrics, when the units carry them
+                    (readSortedUnits(Quality=true), EphysDataset.unitQuality;
+                    unitQualityPass judges them); NaN otherwise
+    curated, fs, resultsDir
     times           {spike times, s} (Times=true)
 
   Options
@@ -1265,6 +1770,8 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
 | `labelField` | `(1,1) string` | `"custom"` |  |
 | `lineNames` | `(1,:) string` | `string.empty(1,0)` |  |
 | `invertedLines` | `(1,:) string` | `string.empty(1,0)` |  |
+| `ProbeFile` | `(1,1) string` | `""` |  |
+| `artifactIntervals` | `(:,2) double` | `zeros(0, 2)` |  |
 | `ProgressFcn` |  | `[]` |  |
 
 <details><summary>Help text</summary>
@@ -1275,7 +1782,7 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
   and returns the requested continuous signals and metadata.
 
   This function is a thin wrapper around EphysDataset:
-      ds = EphysDataset(RHDroot);
+      ds = EphysDataset(RHDroot, ProbeFile=options.ProbeFile);
       [Y, EVENTS, INFO] = ds.deriveSignals(options...);
   so reading, processing and file discovery are shared with the rest of the
   Intan pipeline, and every layout EphysDataset reads is supported:
@@ -1312,6 +1819,9 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
               using options.SPIKE_bpLoHi (Hz, designed at SPIKE_Fs, i.e. the
               rate of the data being filtered).
 
+          The Butterworth filters run with FILTFILT in double precision,
+          a block of channels at a time (see EphysDataset.deriveSignals).
+
   EVENTS  struct
           One field per digital input line. Field names are the custom or
           native digital input names (options.labelField), overridden by
@@ -1324,13 +1834,20 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
             • INFO.recordingFolder, INFO.filenames, INFO.recordingFormat
             • INFO.labels (amplifier channel labels from options.labelField)
             • INFO.origFs (amplifier sample rate)
-            • Per-stream sampling and time vectors (seconds):
+            • Per-stream sample rate and sample count (row k of Y.<type>
+              is at t = (k-1)/Fs seconds):
                 - INFO.LFP.Fs,   INFO.LFP.bpLoHi, INFO.LFP.NotchHz,
                   INFO.LFP.NotchBW, INFO.LFP.filter (text description of
-                  the LFP filters applied), INFO.LFP.time
-                - INFO.MUA.Fs,   INFO.MUA.IntegrationHz, INFO.MUA.bpLoHi, INFO.MUA.time
-                - INFO.SPIKE.Fs, INFO.SPIKE.time
-            • INFO.importOptions (the OPTIONS struct passed in)
+                  the LFP filters applied), INFO.LFP.nSamples
+                - INFO.MUA.Fs,   INFO.MUA.IntegrationHz, INFO.MUA.bpLoHi, INFO.MUA.nSamples
+                - INFO.SPIKE.Fs, INFO.SPIKE.nSamples
+              Fs is the rate actually produced: the requested rate, unless
+              the ratio to the recording rate needs RESAMPLE factors above
+              2^18 (see EphysDataset.deriveSignals).
+            • INFO.badChannels (columns and recording channels
+              interpolated, method per channel and weights)
+            • INFO.importOptions (the OPTIONS struct used, see
+              EphysDataset.deriveSignals)
 
   Syntax
   ------
@@ -1354,14 +1871,22 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
       columns of Y.
 
   options.badChannels        integer vector or scalar []
-      1-based channel indices to spatially interpolate across columns
-      AFTER concatenation using FILLMISSING(...,'makima',2). Indices refer
-      to the columns after keepAmpChannels and BEFORE channelRemap.
+      1-based COLUMN indices (after keepAmpChannels, BEFORE channelRemap;
+      column c is amplifier channel keepAmpChannels(c)) to replace in
+      every signal by spatial interpolation. With options.ProbeFile each
+      is the inverse-distance weighted mean of the 4 nearest good sites
+      on its shank; without a probe (or for a channel with no good site
+      on its shank) a warning is issued and it is interpolated across the
+      neighbouring columns with FILLMISSING(...,'makima',2).
       If a scalar negative value is provided, channels are auto-flagged as
       outliers by abs(zscore(rms(LFP))) > abs(value) (heuristic), computed
       on Y.LFP after any LFP filtering; this requires "LFP" in
       dataTypeOut. The channels actually interpolated are recorded in
-      INFO.importOptions.badChannels.
+      INFO.importOptions.badChannels and INFO.badChannels.
+
+  options.ProbeFile          string         ""
+      Kilosort4 probe .json (chanMap, xc, yc, kcoords) placing the
+      channels, for the badChannels interpolation. "" = none.
 
   options.LFP_Fs             scalar Hz      1000
       Target LFP sampling rate for Y.LFP.
@@ -1420,6 +1945,12 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
       events are the low runs: onset = falling edge, offset = last low
       sample. Other lines keep the normal polarity (onset = rising edge).
 
+  options.artifactIntervals  k×2 double s   zeros(0,2)
+      Artifact periods [tStart tEnd) in seconds from the recording start,
+      erased (a straight line across each, per channel) before any signal
+      is derived; INFO.artifacts reports them (see
+      EphysDataset.deriveSignals).
+
   options.ProgressFcn        function handle []
       Optional progress callback, called as
           ProgressFcn(nDone, nTotal, message)
@@ -1427,24 +1958,24 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
       stage) and once more as ProgressFcn(nTotal, nTotal, "Done") at the
       end. nDone is the number of steps already completed. The callback may
       throw an error to abort the import. When empty, progress is printed to
-      the command window with PARFOR_PROGRESS. The handle is not stored in
-      INFO.importOptions.
+      the command window with PARFOR_PROGRESS. The handle (and ProbeFile)
+      is not stored in INFO.importOptions.
 
   Notes
   -----
   • Traditional *.rhd data are read with READ_INTAN_RHD2000_FILE_MODIFIED;
     split layouts with EphysDataset's .dat readers (see EphysDataset.readData).
-  • Digital events are identified by labeling contiguous high segments of
-    the concatenated digital input samples; event times are returned in
-    seconds at origFs.
+  • Digital events are the HIGH runs of each digital input line (the LOW
+    runs for options.invertedLines): [t_on t_off] = the run's first and
+    last row / origFs, in seconds.
   • Output signals are stored as SINGLE to reduce memory footprint.
   • Errors are raised with EphysDataset:deriveSignals:* identifiers.
 
   Requirements
   ------------
-  Signal Processing Toolbox (BUTTER, FILTFILT, RESAMPLE). BWLABEL (Image
-  Processing Toolbox) is used for events when available, with an equivalent
-  fallback otherwise.
+  Signal Processing Toolbox (BUTTER, FILTFILT, RESAMPLE); ZSCORE
+  (Statistics and Machine Learning Toolbox) for automatic bad-channel
+  detection only.
 
   See also EPHYSDATASET, EphysDataset.deriveSignals, EphysDataset.toMat,
   READ_INTAN_RHD2000_FILE_MODIFIED, RESAMPLE, BUTTER, FILTFILT, FILLMISSING
@@ -1583,7 +2114,7 @@ Source: [matrix2kilosort.m](https://github.com/dstolz/ephys_analysis/blob/main/m
 ### extract_trials
 
 ```matlab
-[R, T, trl] = extract_trials(signal, onsets, Fs, twin)
+[R, T, trl] = extract_trials(signal, onsets, Fs, twin, opts)
 ```
 
 Epoch a multichannel signal around event onsets.
@@ -1597,6 +2128,10 @@ Source: [extract_trials.m](https://github.com/dstolz/ephys_analysis/blob/main/ex
 | `Fs` | `(1,1) double` | `1` | `mustBePositive,mustBeFinite` |
 | `twin` | `(1,2) double` | `[-0.2 0.5]` | `mustBeFinite` |
 
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `EventFs` | `(1,1) double` | `Fs` | `mustBePositive` |
+
 <details><summary>Help text</summary>
 
 ```text
@@ -1604,22 +2139,44 @@ Source: [extract_trials.m](https://github.com/dstolz/ephys_analysis/blob/main/ex
   epochs from a continuous multichannel signal using event onset times.
 
   Inputs:
-    SIGNAL   [nSamples x nChan] numeric array of continuous data.
-    ONSETS   nTrials x 1 vector of event times (in seconds).
+    SIGNAL   [nSamples x nChan] numeric array of continuous data, sample k
+             at t = (k-1)/FS.
+    ONSETS   vector of event times (in seconds), one trial each, in order.
+             They are digital-event times, t = row/EventFs, as this
+             pipeline reports digital-input events (see EventFs).
     FS       scalar sampling rate in Hz (default = 1).
     TWIN     1x2 vector [t0 t1] defining the window in seconds relative to
              each onset (default = [-0.2 0.5]).
+    EventFs  (name-value) rate of the clock ONSETS count rows of (default
+             FS). Pass the recording rate when SIGNAL was derived at
+             another rate (e.g. an LFP at 1 kHz with events at 30 kHz), or
+             Inf for times already on SIGNAL's own clock, t = (k-1)/FS.
+
+  Onset row: an onset t = r/EventFs was sampled on row r, which lies at
+  continuous time t - 1/EventFs, so it falls on row
+  base = round((t - 1/EventFs)*FS) + 1 of SIGNAL, the sample nearest the one
+  that produced it (that very row when EventFs = FS). Trial i is rows
+  base(i)+round(t0*FS) ... base(i)+round(t1*FS), the "event" onset rule of
+  ChronuxDataset.trials.
 
   Outputs:
-    R     [nChan x nTime x nTrials] array of extracted signal epochs.
-    T     1xN vector of time (seconds) relative to event onset.
+    R     [nTime x nChan x nTrials] array of extracted signal epochs, the
+          orientation of SIGNAL for each trial; samples outside SIGNAL are
+          NaN. Floating-point SIGNAL keeps its class; integer SIGNAL comes
+          back as double, which can hold the NaN.
+    T     1 x nTime vector of time (seconds) relative to event onset,
+          (round(t0*FS):round(t1*FS))/FS.
     TRL   nTrials x 3 matrix following FieldTrip convention:
-             col 1 = begsample (start index)
-             col 2 = endsample (end index)
-             col 3 = offset (samples before t=0)
+             col 1 = begsample (first sample of the trial)
+             col 2 = endsample (last sample of the trial)
+             col 3 = offset (samples from the onset to begsample,
+                     round(t0*FS): negative when the trial starts before it)
 
   Example:
     [R,T,trl] = extract_trials(signal, eventTimes, 1000, [-0.1 0.4]);
+    [R,T,trl] = extract_trials(lfp, dinOnsets, 1000, [-0.1 0.4], EventFs=30000);
+
+  See also ChronuxDataset.trials.
 ```
 
 </details>
@@ -1643,7 +2200,7 @@ Source: [pipeline/makeSyntheticProject.m](https://github.com/dstolz/ephys_analys
 | `Preset` | `(1,1) string` | `"standard"` | `mustBeMember(opts.Preset, ["standard" "small"])` |
 | `Subject` | `(1,1) string` | `"SYNTH-01"` |  |
 | `Scenarios` | `(1,:) string` | `["clean" "late-start" "early-stop" "spurious"]` | `mustBeMember(opts.Scenarios, ["clean" "late-start" "early-stop" "spurious"])` |
-| `Format` | `(1,1) string` | `"traditional"` | `mustBeMember(opts.Format, ["traditional" "one-file-per-signal" "binary"           "openephys-binary" "openephys-legacy" "openephys-nwb"])` |
+| `Format` | `(1,1) string` | `"traditional"` | `mustBeMember(opts.Format, ["traditional" "one-file-per-signal" "binary"           "openephys-binary" "openephys-legacy" "openephys-nwb" "tdt"])` |
 | `Parts` | `(1,1) double` | `1` | `mustBeInteger, mustBePositive` |
 | `Fs` | `(1,1) double` | `NaN` |  |
 | `NumChannels` | `(1,1) double` | `NaN` |  |
@@ -1675,7 +2232,7 @@ Source: [pipeline/makeSyntheticProject.m](https://github.com/dstolz/ephys_analys
                                        Open Ephys: Record Node 101/)
           <Subject>_<yymmdd>T<HHMMSS>.mat   its Epsych2 session
           <Name>_manifest.json         probe + session associated
-          kilosort4/si/sorter_output/  ground-truth units as Kilosort4 / phy output
+          kilosort4/                   ground-truth units as Kilosort4 / phy output
 
   The recordings hold spiking units, LFP, artifacts, six digital lines
   (InTrial is the trial line) and accelerometer inputs; each Epsych2
@@ -1688,9 +2245,9 @@ Source: [pipeline/makeSyntheticProject.m](https://github.com/dstolz/ephys_analys
   for the cuts that resolve each mismatch.
 
   The config enables the behavior (matching + pairing), artifacts, signals
-  (LFP, MUA, AUX), spikes (detected + sorted) and export (Chronux +
-  FieldTrip) steps, with outputs next to each recording; sorting is off
-  (it needs Python). Open it in the app (File > Open config, or File >
+  (LFP, MUA, AUX), spikes (threshold detection, with waveforms) and export
+  (Chronux + FieldTrip) steps, with outputs next to each recording;
+  sorting is off (it needs Python). Open it in the app (File > Open config, or File >
   Create synthetic test project..., which does all of this) or run it:
 
     S = makeSyntheticProject("D:\scratch\synthetic_ephys");
@@ -1705,10 +2262,14 @@ Source: [pipeline/makeSyntheticProject.m](https://github.com/dstolz/ephys_analys
     Subject        "SYNTH-01"
     Scenarios      ["clean" "late-start" "early-stop" "spurious"] (any subset / order)
     Format         "traditional" (default) | "one-file-per-signal" | "binary" |
-                   "openephys-binary" | "openephys-legacy" | "openephys-nwb". For
-                   the Open Ephys formats the config sets Project.NamePattern
-                   to OpenEphysReader.DefaultNamePattern and names the TTL
-                   lines (Signals.LineNames: TTL4=InTrial, ...)
+                   "openephys-binary" | "openephys-legacy" | "openephys-nwb" |
+                   "tdt". For the Open Ephys formats the config sets
+                   Project.NamePattern to OpenEphysReader.DefaultNamePattern
+                   and names the TTL lines (Signals.LineNames: TTL4=InTrial,
+                   ...); for "tdt" (TDT Synapse blocks <Subject>-yymmdd-hhmmss)
+                   to TDTReader.DefaultNamePattern and the epoc stores
+                   (PC3_=InTrial, ...), at a TDT rate (the presets' 24414.0625
+                   / 12207.03125 Hz; Fs must divide 195312.5 Hz), without AUX
     Parts          1: Open Ephys formats only, recordings per session (see
                    makeSyntheticRecording)
     Seed           1 (dataset k uses Seed + k - 1)
@@ -1726,7 +2287,7 @@ Source: [pipeline/makeSyntheticProject.m](https://github.com/dstolz/ephys_analys
   Error identifiers: makeSyntheticProject:Exists, makeSyntheticProject:NotSynthetic.
 
   See also makeSyntheticRecording, makeSyntheticProbe, EphysPipeline,
-  EphysPreprocessingApp.
+  EphysPipelineApp.
 ```
 
 </details>
@@ -1748,16 +2309,21 @@ Source: [pipeline/makeSyntheticRecording.m](https://github.com/dstolz/ephys_anal
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Subject` | `(1,1) string` | `"SYNTH-01"` |  |
+| `Design` |  | `[]` |  |
+| `Session` | `(1,1) struct` | `struct()` |  |
 | `Scenario` | `(1,1) string` | `"clean"` | `mustBeMember(opts.Scenario, ["clean" "late-start" "early-stop" "spurious"])` |
-| `Format` | `(1,1) string` | `"traditional"` | `mustBeMember(opts.Format, ["traditional" "one-file-per-signal" "binary"           "openephys-binary" "openephys-legacy" "openephys-nwb"])` |
-| `Fs` | `(1,1) double` | `30000` | `mustBePositive` |
-| `NumChannels` | `(1,1) double` | `16` | `mustBeInteger, mustBeGreaterThanOrEqual(opts.NumChannels, 2)` |
 | `NumTrials` | `(1,1) double` | `12` | `mustBeInteger, mustBeGreaterThanOrEqual(opts.NumTrials, 4)` |
+| `MaxDuration` | `(1,1) double` | `Inf` | `mustBePositive` |
+| `Format` | `(1,1) string` | `"traditional"` | `mustBeMember(opts.Format, ["traditional" "one-file-per-signal" "binary"           "openephys-binary" "openephys-legacy" "openephys-nwb" "tdt"])` |
+| `Fs` | `(1,1) double` | `NaN` |  |
+| `NumChannels` | `(1,1) double` | `NaN` |  |
 | `FileSeconds` | `(1,1) double` | `30` | `mustBePositive` |
 | `AcqTime` | `datetime` | `NaT` |  |
-| `Seed` | `(1,1) double` | `1` |  |
+| `Seed` | `(1,1) double` | `1` | `mustBeInteger, mustBeInRange(opts.Seed, 0, 4294967295)` |
 | `Probe` | `(1,1) struct` | `struct()` |  |
 | `ProbeFile` | `(1,1) string` | `""` |  |
+| `WriteProbe` | `(1,1) logical` | `false` |  |
+| `PreviewOnly` | `(1,1) logical` | `false` |  |
 | `SortedOutput` | `(1,1) logical` | `true` |  |
 | `Artifacts` | `(1,1) logical` | `true` |  |
 | `InvertedLines` | `(1,:) string` | `string.empty(1,0)` |  |
@@ -1770,93 +2336,147 @@ Source: [pipeline/makeSyntheticRecording.m](https://github.com/dstolz/ephys_anal
 ```text
   T = makeSyntheticRecording(folder, Name=Value) writes into FOLDER a
   recording shaped like what the lab acquires with an Intan RHX system
-  while Epsych2 runs an AM-detection task, with everything the pipeline
-  consumes, and returns the truth of what was written in T:
+  while Epsych2 runs a task, with everything the pipeline consumes, and
+  returns the truth of what was written in T:
 
-    amplifier data     LFP rhythms with a depth profile, 1/f-like and white
-                       noise, 60 Hz line noise, a stimulus-evoked potential,
-                       spiking units with realistic waveforms spread over the
-                       neighbouring sites and (Artifacts) two large
-                       artifacts, one of them saturating the ADC
-    digital inputs     the six lines of the lab's rig, in RHX order:
-                       Trough (nose pokes), Platform, Stim, InTrial (the
-                       trial line), RespWindow, Commutator (never active)
+    amplifier data     what Design describes (default SyntheticDesign.builtIn):
+                       LFP rhythms with a depth profile, 1/f-like and white
+                       noise, line noise, event-locked LFP (by default a
+                       stimulus-evoked potential), spiking units with
+                       realistic waveforms spread over the neighbouring
+                       sites whose rates follow the events, and
+                       (Artifacts) two large artifacts, one of them
+                       saturating the ADC
+    digital inputs     the schedule's lines. The built-in task has the six
+                       lines of the lab's rig, in RHX order: Trough (nose
+                       pokes), Platform, Stim, InTrial (the trial line),
+                       RespWindow, Commutator (never active)
     aux inputs         three accelerometer channels at Fs/4 (Intan layouts;
                        Open Ephys formats hold each value for 4 samples)
     Epsych2 session    <Subject>_<yymmdd>T<HHMMSS>.mat (Data + Info) in the
                        recording folder, named from its start time as
-                       Epsych2 does, one trial per InTrial interval
+                       Epsych2 does
     sorted output      (SortedOutput) the ground-truth units as Kilosort4 /
-                       phy files under kilosort4/si/sorter_output, where the
-                       SpikeInterface engine puts them, so the Spikes, Export
-                       and Review steps have sorted units without Python
+                       phy files under kilosort4/, where runKilosort puts
+                       them, so the Spikes, Export and Review steps have
+                       sorted units without Python
     manifest           (WriteManifest) with the session and ProbeFile
                        associated, as after a run
+    <Name>_synthetic.json   the design, the schedule's source and the seed
 
-  Scenarios: how the recording relates to the Epsych2 session
-    "clean"       the recording covers every trial: as many InTrial
-                  intervals as trials
-    "late-start"  the recording started during trial 3: trials 1-2 have no
-                  interval and interval 1 is partial (it begins at sample 1)
-    "early-stop"  the recording stopped during trial N-2: the last interval
-                  is partial (it ends at the last sample) and trials N-1, N
-                  have none
-    "spurious"    a 40 ms pulse on InTrial before the first trial (the line
-                  toggled when the protocol loaded) that is not a trial
-  T.expectedCuts gives the cuts (trials / intervals dropped from the start
-  and the end) after which every remaining trial pairs with a whole
-  interval; see pairEpsychTrials.
+  The schedule: when the events happen
+    By default the built-in AM-detection task (syntheticTaskSchedule), one
+    trial per InTrial interval, with a Scenario for how the recording
+    relates to the Epsych2 session:
+      "clean"       the recording covers every trial: as many InTrial
+                    intervals as trials
+      "late-start"  the recording started during trial 3: trials 1-2 have no
+                    interval and interval 1 is partial (it begins at sample 1)
+      "early-stop"  the recording stopped during trial N-2: the last interval
+                    is partial (it ends at the last sample) and trials N-1, N
+                    have none
+      "spurious"    a 40 ms pulse on InTrial before the first trial (the line
+                    toggled when the protocol loaded) that is not a trial
+    T.expectedCuts gives the cuts (trials / intervals dropped from the start
+    and the end) after which every remaining trial pairs with a whole
+    interval; see pairEpsychTrials.
+    Session=S (syntheticSessionSchedule) takes a real Epsych2 session
+    instead: the recording gets its lines (as recorded, or rebuilt from the
+    session's parameters) over its length, and a copy of the session is
+    written next to it (Data as saved; Info with this Subject, the new
+    file name and an Info.Synthetic note naming the source). The copy's
+    times move with AcqTime. NumTrials and Scenario do not apply.
 
   Options
     Subject        "SYNTH-01"
+    Design         SyntheticDesign: units, event-linked LFP, background
+                   (default SyntheticDesign.builtIn(NumChannels))
+    Session        schedule struct from syntheticSessionSchedule (default:
+                   the built-in task)
     Scenario       "clean" (default) | "late-start" | "early-stop" | "spurious"
+    NumTrials      12 (at least 4)
+    MaxDuration    Inf: with Session, stop the recording after this many
+                   seconds (lines still on then end at the last sample)
     Format         "traditional" (default: RHX-style *.rhd files of
                    FileSeconds each) | "one-file-per-signal" (info.rhd +
                    *.dat) | "binary" (recording.json + .bin; no aux inputs)
                    | "openephys-binary" | "openephys-legacy" |
                    "openephys-nwb" (an Open Ephys GUI session: FOLDER is
                    the session folder, holding "Record Node 101"; channels
-                   CH1.., lines TTL1..TTL6 in the order above, name them with
-                   Signals.LineNames; the sample count is a multiple of 1024)
+                   CH1.., lines TTL1.. in the schedule's order, name them
+                   with Signals.LineNames, see T.lineNames; the sample
+                   count is a multiple of 1024) | "tdt" (a TDT Synapse
+                   block: FOLDER is the block folder, holding
+                   <name>.tsq / .tev; stream Wav1 of Ch1.. in float32
+                   volts; each line a strobe epoc store PC0_, PC1_, .. in
+                   the schedule's order, named with Signals.LineNames, see
+                   T.lineNames; no aux inputs; Fs must divide TDT's
+                   195312.5 Hz clock, default 24414.0625; the sample count
+                   is a multiple of 256)
     Parts          1 (Open Ephys formats): split the session into this many
                    recordings (recording stopped and restarted, 2 s apart),
-                   each boundary in an inter-trial interval. T.events is
+                   each boundary outside the trial line's intervals. T.events is
                    then what an Open Ephys reader sees: intervals split at
                    the boundaries, and a line already high when a recording
                    starts is lost where the format cannot know it (the Open
                    Ephys format without an edge in that recording; NWB in
                    a recording without any edge)
-    Fs             30000
-    NumChannels    16 (at least 2)
-    NumTrials      12 (at least 4)
+    Fs             30000 (with Session: the source's rate when known;
+                   "tdt": 24414.0625, or the source's when it is a TDT rate)
+    NumChannels    16 (at least 2; with Session: the source's count)
     FileSeconds    30 (also the size of the chunks generated in memory)
-    AcqTime        nominal start of the recording (default: 2 min ago). The
-                   Epsych2 session starts 65 s earlier, as in the lab. The
-                   data files are stamped with these times so the readers
-                   date the recording correctly (T.fileTimesSet)
+    AcqTime        nominal start of the recording (default: with Session,
+                   the source recording's start; else 2 min ago). The
+                   built-in session starts 65 s earlier, as in the lab. The
+                   Intan files are named from it as RHX names them and
+                   stamped as RHX leaves them: each data file with the
+                   time it was closed (the end of its data), info.rhd
+                   with the start (T.fileTimesSet says whether the
+                   stamping worked)
     Seed           1 (the same seed gives the same data in every format)
     Probe          struct chanMap / xc / yc / kcoords for the site geometry
-                   (default makeSyntheticProbe(NumChannels))
-    ProbeFile      probe .json recorded in the manifest (default none)
+                   (default: with Session, its probe file when it has the
+                   sites; else makeSyntheticProbe(NumChannels))
+    ProbeFile      probe .json recorded in the manifest (default: with
+                   Session, its probe file when that gave the sites; else
+                   none, or with WriteProbe the synthetic probe)
+    WriteProbe     false: true writes the synthetic probe (when no probe
+                   file gave the sites) as <Name>_probe.json in FOLDER
+                   and records it in the manifest
+    PreviewOnly    false: true writes nothing and returns, at once, what
+                   would be written: T.model (syntheticModel), T.schedule
+                   and the fields up to trials (the app's Synthetic tab
+                   previews this, so the preview is what Generate writes)
     SortedOutput   true
     Artifacts      true
-    InvertedLines  lines written with inverted logic: on = low (default none)
+    InvertedLines  lines written with inverted logic: on = low (default
+                   none; with a Session, the lines its source inverts,
+                   except for the Open Ephys and TDT formats, which cannot)
     WriteManifest  true
     ProgressFcn    ProgressFcn(fraction, message)
 
-  T fields: folder, name, subject, scenario, format, parts (part end rows),
-  lineNames (Open Ephys: "TTL1=Trough", ...), Fs, nSamples,
-  duration, files, acqTime, sessionStart, behaviorFile, channelNames,
-  digInNames, digInOrders, trialLine, invertedLines, events (struct: line
-  -> [k x 2] seconds ON, t = row/Fs, the readers' convention), nTrials,
-  nIntervals, expectedCuts (trials / intervals [start end]), trials (table:
-  TrialIndex, TrialType, RespCode, Onset, Offset, Interval; NaN outside the
-  recording), units (struct array: id, peakChannel, samples (1-based rows),
-  amplitudeUV, label, modulation), artifacts ([k x 2] s), aux (names, Fs),
-  sortedDir, manifestFile, probeFile, fileTimesSet, bytes.
+  T fields: folder, name, subject, scenario ("session" with Session),
+  format, parts (part end rows), lineNames (Open Ephys: "TTL1=Trough",
+  ...), Fs, nSamples, duration, files, acqTime, sessionStart,
+  behaviorFile, channelNames, digInNames, digInOrders, trialLine,
+  invertedLines, events (struct: line -> [k x 2] seconds ON, t = row/Fs,
+  the readers' convention), nTrials, nIntervals, expectedCuts (trials /
+  intervals [start end]; NaN with Session), trials (table: TrialIndex,
+  TrialType, RespCode (NaN when the session has none), Onset, Offset,
+  Interval; NaN outside the recording), units (struct array: id,
+  name, peakChannel, samples (1-based rows), amplitudeUV, widthMs,
+  baselineHz, label, modulation, event, edge, shape, gain, latencyMs,
+  durationMs, jitterMs, parameter, tuning, eventTimes (s: the edges it
+  responds to), starts (s: its responses' starts)), lfp (the resolved LFP
+  components, see syntheticModel), design, source (the schedule's
+  source, "" for the built-in task), designFile, artifacts ([k x 2] s),
+  aux (names, Fs), sortedDir, manifestFile, probeFile (the probe the
+  manifest records, "" for none), probeSource ("given" | "session" |
+  "synthetic": where the sites came from), fileTimesSet, bytes, seed.
 
-  See also makeSyntheticProject, makeSyntheticProbe, EphysDataset,
-  pairEpsychTrials, readEpsychSession.
+  See also makeSyntheticProject, makeSyntheticProbe, SyntheticDesign,
+  syntheticModel, syntheticTaskSchedule, syntheticSessionSchedule,
+  EphysDataset, pairEpsychTrials, readEpsychSession.
 ```
 
 </details>
@@ -1893,10 +2513,456 @@ Source: [pipeline/makeSyntheticProbe.m](https://github.com/dstolz/ephys_analysis
   the map is the identity, so channel numbers, .bin rows and probe sites
   agree, as in the lab's H64LP maps.
 
-  P = makeSyntheticProbe(nChan, File=f) also writes the JSON (the shape
-  kilosort.io.load_probe accepts, see pipeline/probes/README.md) to F.
+  P = makeSyntheticProbe(nChan, File=f) also writes the JSON to F through
+  writeProbeMap (the shape kilosort.io.load_probe accepts, see
+  pipeline/probes/README.md).
 
   See also makeSyntheticRecording, makeSyntheticProject.
+```
+
+</details>
+
+### syntheticModel
+
+```matlab
+M = syntheticModel(S, D, Fs, nSamp, probe, opts)
+```
+
+Resolve a SyntheticDesign against a schedule: spike trains, LFP, the signal.
+
+Source: [pipeline/syntheticModel.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/syntheticModel.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `S` | `(1,1) struct` | *(required)* |  |
+| `D` | `(1,1) SyntheticDesign` | *(required)* |  |
+| `Fs` | `(1,1) double` | *(required)* | `mustBePositive` |
+| `nSamp` | `(1,1) double` | *(required)* | `mustBeInteger, mustBePositive` |
+| `probe` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Artifacts` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  M = syntheticModel(S, D, Fs, nSamp, PROBE) draws, from the current
+  random stream, everything random in design D (the NaN unit values,
+  latency jitter, spike times, oscillation phases) for a recording of
+  nSamp samples at Fs with the events of schedule S (syntheticTaskSchedule
+  or syntheticSessionSchedule), on the sites of PROBE (struct with xc, yc:
+  one site per channel). makeSyntheticRecording writes M; the app's
+  Synthetic tab previews it, so a preview shows the spikes that are then
+  written (same seed, same model).
+
+  Clocks (see documentation/README.md, "Time and indexing conventions"):
+  S.events and the trial Onset / Offset are seconds with t = row/Fs, as
+  readers return them (row = round(t * Fs)); an edge at row r happened at
+  (r - 1)/Fs, which is where responses are aligned (plus their latency),
+  and sample row r of the signal lies at (r - 1)/Fs. A line already on at
+  the first sample has no onset there, one still on at the last sample
+  no offset.
+
+  Options
+    Artifacts   true: a burst (22 % in) and a saturating step (63 % in)
+
+  M fields
+    Fs, nSamp, nCh, xc, yc (the sites), duration, lineNames, trialLine,
+    design (D), background
+    rows          struct: line -> [k x 2] 1-based [first last] ON rows
+                  (overlapping intervals merged, clipped to the recording)
+    trialRows     [nTrials x 2] each trial's rows, NaN outside the recording
+    units         struct array: id (0-based), name, peakChannel,
+                  amplitudeUV, widthMs, baselineHz, event, edge, shape,
+                  gain, latencyMs, durationMs, jitterMs, parameter,
+                  tuning, modulation ("driven" | "suppressed" | "none"),
+                  samples (1-based rows of the spikes' troughs), scales
+                  (per-spike amplitude factors), template ([nt x nCh] uV),
+                  and per event: eventTimes (s), starts (response start,
+                  s), durations (s), eventScale (0..1), eventTrial
+    lfp           struct array: the LFP row's values plus gain (1 x nCh),
+                  peakChannel and per event eventTimes, starts,
+                  durations, phases, eventScale, eventTrial
+    artifacts     [k x 2] rows; artifactKinds ("burst" | "saturate")
+    nt, p0        template length and the trough's row in it
+    signal(s0, n)     [n x nCh] uV of rows s0+1 .. s0+n; call in order
+                      (the slow noise carries its filter state)
+    window(s0, n)     the same for any window, without touching that state
+    expectedRate(u, tau, idx)   mean model rate (Hz) of unit u at TAU s
+                      from its events IDX (default all)
+    componentWave(c, tau, idx)  mean noiseless waveform (uV, gain 1) of LFP
+                      component c at TAU s from its events IDX
+    componentEnvelope(c, tau, idx)  its mean amplitude envelope
+
+  See also makeSyntheticRecording, SyntheticDesign, syntheticTaskSchedule,
+  syntheticSessionSchedule.
+```
+
+</details>
+
+### syntheticSessionSchedule
+
+```matlab
+S = syntheticSessionSchedule(source, opts)
+```
+
+A synthetic-recording schedule from a real Epsych2 session.
+
+Source: [pipeline/syntheticSessionSchedule.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/syntheticSessionSchedule.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `source` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Timing` | `(1,1) string` | `"auto"` | `mustBeMember(opts.Timing, ["auto" "recording" "session"])` |
+| `TrialLine` | `(1,1) string` | `""` |  |
+| `TrialDuration` | `(1,1) string` | `""` |  |
+| `Lines` |  | `[]` |  |
+| `LeadSeconds` | `(1,1) double` | `5` | `mustBeNonnegative` |
+| `TailSeconds` | `(1,1) double` | `5` | `mustBeNonnegative` |
+| `Events` |  | `[]` |  |
+| `ProbeFile` | `(1,1) string` | `""` |  |
+| `ProgressFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  S = syntheticSessionSchedule(DS) takes the Epsych2 session associated
+  with dataset DS (an EphysDataset with a BehaviorFile) and returns the
+  schedule makeSyntheticRecording writes a recording from (Session=S): its
+  digital lines, its trials with their parameters, and the session itself
+  (Data + Info), which is written, as a copy, next to the synthetic
+  recording. The source is only read.
+  S = syntheticSessionSchedule(FILE) does the same from a session .mat
+  alone (Timing "session").
+
+  Timing: where the events come from
+    "recording"  the dataset's recorded digital lines (digitalEvents, cached
+                 next to its outputs; the first read can take a while),
+                 with its line polarity applied, and its trial pairing
+                 (pairTrials, with the reviewed cuts): the synthetic
+                 recording has the same lines, at the same times, over the
+                 same length as the real one
+    "session"    rebuilt from the session alone. Each trial ends at its
+                 computerTimestamp (without timestamps, trials follow one
+                 another ITIDur ms apart, else 2 s) and lasts TrialDuration
+                 ms; the trial line (TrialLine) is on for it, and every
+                 row of Lines adds a line that goes on Onset ms after the
+                 trial starts for Duration ms. Onset, Duration and
+                 TrialDuration are expressions over the trial's numeric
+                 parameters (e.g. "StimDelay + RespWinDelay"); a trial
+                 where one is not a number gets no interval on that line
+    "auto"       (default) "recording" when DS can give its lines, else
+                 "session"
+
+  Options
+    Timing         "auto" | "recording" | "session"
+    TrialLine      session timing: the trial line's name (default: the
+                   dataset's TrialConfig.TrialLine, else "InTrial")
+    TrialDuration  session timing: ms expression ("" = automatic: to the end
+                   of the response window when the session has StimDelay,
+                   RespWinDelay and RespWinDur, else 2000)
+    Lines          session timing: table with string columns Name, Onset,
+                   Duration (ms expressions); [] = automatic (Stim from
+                   StimDelay / StimDur, RespWindow from RespWinDelay /
+                   RespWinDur, Trough at RespLatency into the window)
+    LeadSeconds    5: session timing, recording before the first trial
+    TailSeconds    5: ... and after the last
+    Events         recording timing: a digitalEvents struct to use
+    ProbeFile      the probe for a dataset without its own (the config's
+                   default probe); S.probeFile is the one to use
+    ProgressFcn    forwarded to digitalEvents
+
+  S fields: the schedule (kind, lineNames, trialLine, events, duration,
+  trials; see syntheticTaskSchedule) plus
+    Data, Info       the session as saved
+    behaviorFile     its file
+    timing           "recording" | "session"; note: why "auto" chose it
+    source           dataset name (or the session file's stem)
+    sourceFolder     the dataset's folder ("" for a file)
+    subject          the session's subject
+    sessionStart     Info.StartTime (NaT when absent)
+    acqTime          when the recording started (the dataset's, or
+                     rebuilt: session start + the first trial - lead)
+    Fs, nSamples, nChannels   the dataset's (NaN when unknown)
+    probeFile        its own probe, else ProbeFile
+    ownProbe         true when probeFile is the dataset's own
+    cuts             the pairing's cuts (recording timing), else [0 0]s
+    invertedLines    the lines the source's config inverts (polarity was
+                     applied to events, so the writer inverts them back)
+    trialDuration, rules   the expressions used (session timing)
+    summary          one line describing the schedule
+
+  See also makeSyntheticRecording, syntheticTaskSchedule, SyntheticDesign,
+  EphysDataset.pairTrials, readEpsychSession.
+```
+
+</details>
+
+### syntheticTaskSchedule
+
+```matlab
+S = syntheticTaskSchedule(opts)
+```
+
+The built-in AM-detection task as a synthetic-recording schedule.
+
+Source: [pipeline/syntheticTaskSchedule.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/syntheticTaskSchedule.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `NumTrials` | `(1,1) double` | `12` | `mustBeInteger, mustBeGreaterThanOrEqual(opts.NumTrials, 4)` |
+| `Scenario` | `(1,1) string` | `"clean"` | `mustBeMember(opts.Scenario, ["clean" "late-start" "early-stop" "spurious"])` |
+
+<details><summary>Help text</summary>
+
+```text
+  S = syntheticTaskSchedule(Name=Value) draws (from the current random
+  stream) the trials of an Epsych2 AM-detection session and the six
+  digital lines of the lab's rig while it runs, in RHX order: Trough
+  (nose pokes), Platform, Stim, InTrial (the trial line), RespWindow,
+  Commutator (never active). Scenario says how the recording covers the
+  session (see makeSyntheticRecording). Times are seconds on the
+  recording's clock (0 = its first sample); intervals outside the
+  recording are clipped or dropped when it is written.
+
+  Options
+    NumTrials   12 (at least 4)
+    Scenario    "clean" | "late-start" | "early-stop" | "spurious"
+
+  S fields (the schedule every synthetic recording is written from; see
+  also syntheticSessionSchedule)
+    kind          "task"
+    lineNames     the six lines, in bit order
+    trialLine     "InTrial"
+    events        struct: line -> [k x 2] seconds [on off]
+    duration      recording length (s)
+    trials        table, one row per Epsych2 trial: Onset, Offset (s, the
+                  InTrial interval; outside the recording when the
+                  scenario cut it) and the numeric parameters (TrialType,
+                  Depth, StimDelay, ..., RespCode, RespLatency)
+    Data          the Epsych2 Data struct array (computerTimestamp still
+                  to be set from trialEnd, when the start time is known)
+    Info          [] (makeSyntheticRecording writes it)
+    trialEnd      [nTrials x 1] each trial's end, s after the session start
+    sessionLead   65: the session starts this long before the recording
+    scenario, expectedCuts (trials / intervals [start end])
+
+  See also makeSyntheticRecording, syntheticModel, SyntheticDesign.
+```
+
+</details>
+
+### benchmarkDetection
+
+```matlab
+R = benchmarkDetection(opts)
+```
+
+Score spike and artifact detection against synthetic ground truth.
+
+Source: [pipeline/benchmarkDetection.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/benchmarkDetection.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Folder` | `(1,1) string` | `""` |  |
+| `Keep` | `(1,1) logical` | `false` |  |
+| `Seeds` | `(1,:) double` | `1:2` | `mustBeInteger, mustBeNonnegative` |
+| `NumTrials` | `(1,1) double` | `8` | `mustBeInteger, mustBeGreaterThanOrEqual(opts.NumTrials, 4)` |
+| `NumChannels` | `(1,1) double` | `8` | `mustBeInteger, mustBePositive` |
+| `AmplitudesUV` | `(1,:) double` | `[40 60 90 140 200]` | `mustBePositive` |
+| `Channels` | `(1,:) double` | `[]` | `mustBeInteger, mustBePositive` |
+| `WidthMs` | `(1,1) double` | `0.2` | `mustBePositive` |
+| `RateHz` | `(1,1) double` | `10` | `mustBePositive` |
+| `Background` | `(1,1) struct` | `struct()` |  |
+| `Format` | `(1,1) string` | `"traditional"` |  |
+| `DetectOptions` | `(1,1) struct` | `EphysPipelineConfig.detectOptions(EphysPipelineConfig.defaults("Spikes"))` |  |
+| `ArtifactConfig` | `(1,1) struct` | `EphysDataset.defaultArtifactConfig()` |  |
+| `ToleranceMs` | `(1,1) double` | `0.5` | `mustBePositive` |
+| `DuplicateMs` | `(1,1) double` | `3` | `mustBePositive` |
+| `VisibleFraction` | `(1,1) double` | `0.5` | `mustBePositive` |
+| `MarginMs` | `(1,1) double` | `2` | `mustBeNonnegative` |
+| `HighSNR` | `(1,1) double` | `6` | `mustBePositive` |
+| `ReportFile` | `(1,1) string` | `""` |  |
+| `ProgressFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  R = benchmarkDetection(Name=Value) writes synthetic recordings
+  (makeSyntheticRecording) whose truth is known - every unit's spike rows
+  and template on every site, every artifact period - runs the spike
+  detector (EphysDataset.detectSpikes over the whole recording) and the
+  automatic artifact detector (EphysDataset.analyzeArtifacts) on them,
+  and scores both against that truth.
+
+  The recordings: units of the given trough amplitudes (raw, on the peak
+  site; the template spreads over the neighbouring sites as the generator
+  draws it), firing without events at RateHz, over the generator's
+  default background (white noise, 1/f noise, LFP rhythms, line noise)
+  and its two artifacts (a 150 ms burst and a 400 ms saturating step).
+
+  Spikes. The true artifact periods are erased first (detectSpikes'
+  ArtifactIntervals), so the two detectors are scored apart; true spikes
+  and detections within MarginMs of an artifact period are left out.
+    per unit, on its peak channel:
+      recall       its spikes with a detection within ToleranceMs
+      snr          its template's trough, band-passed as detection does,
+                   over the channel's noise level (info.noise; NaN for the
+                   "percentile" and "absolute" methods)
+    per channel, each detection is one of:
+      matched      within ToleranceMs of a spike of a unit visible there
+                   (template trough at least VisibleFraction x the
+                   channel's threshold)
+      duplicate    not matched, but within DuplicateMs of such a spike: a
+                   second crossing of the same spike (the band-passed
+                   waveform's later lobes, past MinPeriodMs)
+      isolated     neither: a noise crossing
+    precision = matched / all detections; duplicateHz, isolatedHz per
+    second of scored recording; duplicatesPerSpike per visible spike.
+  Artifacts (analyzeArtifacts with ArtifactConfig, Enabled):
+    per true period: found (a detected interval overlaps it), coverage
+    (the fraction of it detected), onsetMs / offsetMs (detected minus
+    true edge; negative = earlier); falseArtifacts lists the detected
+    intervals that overlap no true period.
+
+  Options
+    Folder          where to write the recordings (default: a new folder
+                    under tempdir, removed at the end unless Keep)
+    Keep            false: true keeps the recordings
+    Seeds           1:2, one recording per seed
+    NumTrials       8: the recording's length in trials of the built-in
+                    task (makeSyntheticRecording)
+    NumChannels     8 (one shank of 25 um pitch, makeSyntheticProbe)
+    AmplitudesUV    [40 60 90 140 200]: one unit per entry
+    Channels        their peak channels (default: spread over the
+                    channels, the largest unit last)
+    WidthMs         0.2: trough width (Gaussian sigma)
+    RateHz          10
+    Background      struct of SyntheticDesign background fields to change
+    Format          "traditional" (default: 30 s *.rhd files, which are
+                    the detectors' chunks) | any makeSyntheticRecording format
+    DetectOptions   detectSpikes options (default: the pipeline's,
+                    EphysPipelineConfig.detectOptions of the default
+                    Spikes section)
+    ArtifactConfig  EphysDataset artifact settings (default:
+                    EphysDataset.defaultArtifactConfig, Enabled)
+    ToleranceMs     0.5    DuplicateMs  3    VisibleFraction  0.5
+    MarginMs        2
+    HighSNR         6: summary.recallHighSNR is the lowest recall of the
+                    units at or above this SNR
+    ReportFile      "": write R as JSON here (writeJsonFile)
+    ProgressFcn     ProgressFcn(message)
+
+  R fields
+    units      table: seed, unit, channel, amplitudeUV, snr, thresholdUV,
+               spikes, detected, recall
+    channels   table: seed, channel, detections, matched, duplicates,
+               isolated, precision, visibleSpikes, duplicatesPerSpike,
+               duplicateHz, isolatedHz, thresholdUV, noiseUV
+    artifacts  table: seed, kind, startS, endS, found, intervals,
+               coverage, onsetMs, offsetMs
+    falseArtifacts  table: seed, startS, endS
+    summary    recallHighSNR, recallByUnit (mean over seeds), precision,
+               maxDuplicatesPerSpike, maxIsolatedHz, artifactRecall,
+               artifactMinCoverage, artifactMaxEdgeMs, falseArtifacts
+    settings   the options used; provenance (ephysProvenance)
+
+  See also test_DetectionBenchmark, makeSyntheticRecording,
+  EphysDataset.detectSpikes, EphysDataset.analyzeArtifacts.
+```
+
+</details>
+
+### probeMapProblems
+
+```matlab
+problems = probeMapProblems(probe)
+```
+
+Why Kilosort4 could not read a probe map, when it could not.
+
+Source: [pipeline/probeMapProblems.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/probeMapProblems.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `probe` |  | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  PROBLEMS = probeMapProblems(PROBE) checks PROBE, a Kilosort4 probe .json
+  file or its decoded struct, against what kilosort.io.load_probe and
+  run_kilosort (Kilosort 4.1.7) read from a JSON probe, and returns one
+  line per problem as a string column, empty when Kilosort4 reads the
+  probe. Every problem here fails inside Kilosort4, some only after the
+  .bin has been written, so EphysDataset.runKilosort refuses such a probe
+  before writing anything (EphysDataset:runKilosort:BadProbe), writeProbeMap
+  refuses to write one, and the Probe tab and DatasetTracker.probeMeta flag
+  it.
+
+  A probe map is a JSON object with
+    chanMap   the 0-based .bin row of every site (integers)
+    xc, yc    the site positions in um
+    kcoords   the shank of every site (all 0 on a single shank). Kilosort4
+              places templates per shank and has no default for the field.
+    n_chan    the total channel count, a positive integer
+    notes     optional text
+  chanMap, xc, yc and kcoords are finite numeric vectors of one and the
+  same length, at least one site. Any other field must not be a list:
+  Kilosort4 reads every JSON array in the file as one value per site, so a
+  list of site names, say, stops the probe loading. Text, a number and a
+  nested object are left alone.
+
+  A one-site map decodes to scalars in MATLAB, which this check cannot tell
+  from bare numbers in the file; writeProbeMap writes every site array as a
+  JSON list, which is what Kilosort4 needs.
+
+  See also writeProbeMap, EphysDataset.runKilosort, DatasetTracker.probeMeta.
+```
+
+</details>
+
+### writeProbeMap
+
+```matlab
+writeProbeMap(file, probe)
+```
+
+Write a Kilosort4 probe map .json.
+
+Source: [pipeline/writeProbeMap.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/writeProbeMap.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `file` | `(1,1) string` | *(required)* |  |
+| `probe` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  writeProbeMap(FILE, PROBE) writes the probe struct PROBE (chanMap, xc,
+  yc, kcoords, n_chan and an optional notes; see probeMapProblems) to FILE
+  as pretty-printed JSON through writeJsonFile (atomic). The site arrays
+  are written as JSON lists whatever their length: jsonencode alone writes
+  a one-element array as a bare number, which Kilosort4 rejects (it wants
+  a list per site array), so a one-site probe, or a derived probe with one
+  channel left after EphysDataset.runKilosort's exclusions, would not load.
+  The fields are written in the order notes, chanMap, xc, yc, kcoords,
+  n_chan, then any others.
+
+  A probe Kilosort4 could not read is refused (writeProbeMap:BadProbe, the
+  message lists the problems) and FILE is left as it is.
+
+  Every probe map written from MATLAB goes through here: makeSyntheticProbe,
+  ProbeDesignerApp (Save) and EphysDataset.runKilosort (the derived
+  _excluded probe). probe_tool.py writes its own JSON from Python, where
+  json.dump writes lists whatever their length.
+
+  See also probeMapProblems, writeJsonFile, EphysDataset.runKilosort.
 ```
 
 </details>
@@ -1983,19 +3049,48 @@ Source: [pipeline/writeJsonFile.m](https://github.com/dstolz/ephys_analysis/blob
 
 </details>
 
+### stringifyNonFinite
+
+```matlab
+v = stringifyNonFinite(v)
+```
+
+Replace non-finite numbers with "Inf" / "-Inf" / "NaN" strings.
+
+Source: [pipeline/stringifyNonFinite.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/stringifyNonFinite.m)
+
+<details><summary>Help text</summary>
+
+```text
+  V = stringifyNonFinite(V) recurses into structs (struct arrays too) and
+  cells. A numeric array holding at least one non-finite value becomes a
+  cell array (each element a number or a string), which jsonencode writes
+  as a JSON array of mixed numbers and strings. jsonencode would write
+  them as null, which does not survive a round trip; a reader that knows
+  each field's type (EphysPipelineConfig.normalizeSection) turns the
+  strings back into numbers.
+
+  writeJsonFile(..., NonFinite="string") applies it; so does the
+  provenance written into JSON outputs (ephysProvenance).
+
+  See also writeJsonFile, ephysProvenance.
+```
+
+</details>
+
 ### readNPY
 
 ```matlab
 [data, shape] = readNPY(filename, opts)
 ```
 
-Read a little-endian NumPy .npy array (numeric or bool).
+Read a little-endian NumPy .npy array (numeric, bool or unicode text).
 
 Source: [pipeline/readNPY.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/readNPY.m)
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `filename` | `(1,1) string` | *(required)* |  |
+| `filename` |  | *(required)* |  |
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -2007,7 +3102,8 @@ Source: [pipeline/readNPY.m](https://github.com/dstolz/ephys_analysis/blob/main/
   DATA = READNPY(FILENAME) reads a NumPy array file written by Kilosort4 /
   phy (spike_times.npy, spike_clusters.npy, templates.npy, ...) and returns
   it as a MATLAB array of the matching shape and class. The common dtypes are
-  supported (int/uint 8..64, float32/64, bool) in either C or Fortran order.
+  supported (int/uint 8..64, float32/64, bool, and fixed-width unicode
+  '<Un', returned as a string array) in either C or Fortran order.
   Numeric data is assumed little-endian, which is what NumPy writes on x86.
 
   [DATA, SHAPE] = READNPY(FILENAME) also returns the shape recorded in the
@@ -2019,9 +3115,14 @@ Source: [pipeline/readNPY.m](https://github.com/dstolz/ephys_analysis/blob/main/
   DATA = READNPY(FILENAME, Range=[FIRST LAST]) reads only elements
   FIRST..LAST (1-based, LAST clipped to the array length) of a 1-D array
   as a column, seeking past the rest; SHAPE is still the whole array's.
-  Range=[1 0] reads nothing and just returns the shape.
+  Range=[1 0] reads nothing and just returns the shape, of an array of
+  any shape.
 
-  See also EphysPreprocessingApp.loadReviewResults, ChronuxDataset.spikes.
+  FILENAME may also be the id of a file open for reading ('l' machine
+  format) positioned at the start of an array, e.g. a member stored in a
+  .npz (readNPZ); the file is left open.
+
+  See also EphysPipelineApp.loadReviewResults, ChronuxDataset.spikes, readNPZ.
 ```
 
 </details>
@@ -2029,24 +3130,30 @@ Source: [pipeline/readNPY.m](https://github.com/dstolz/ephys_analysis/blob/main/
 ### writeNPY
 
 ```matlab
-writeNPY(filename, data, descr)
+nBytes = writeNPY(filename, data, descr, opts)
 ```
 
-Write a numeric array as a little-endian NumPy .npy file.
+Write a numeric, logical or text array as a little-endian NumPy .npy file.
 
 Source: [pipeline/writeNPY.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/writeNPY.m)
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `filename` | `(1,1) string` | *(required)* |  |
+| `filename` |  | *(required)* |  |
 | `data` |  | *(required)* |  |
 | `descr` | `(1,1) string` | `""` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Shape` | `(1,1) string` | `"auto"` | `mustBeMember(opts.Shape, ["auto" "full" "vector" "scalar" "transpose"])` |
 
 <details><summary>Help text</summary>
 
 ```text
   writeNPY(filename, data) writes DATA in C order with a dtype inferred
-  from its class (int8..int64, uint8..uint64, single, double, logical).
+  from its class (int8..int64, uint8..uint64, single, double, logical;
+  string / char / cellstr as fixed-width unicode '<Un', n the longest
+  text, BMP characters only).
   writeNPY(filename, data, descr) forces the NumPy dtype string, e.g.
   '<i8', '<i4', '<f4', '<f8', '<u2', '|b1'; DATA is cast to it.
 
@@ -2056,7 +3163,142 @@ Source: [pipeline/writeNPY.m](https://github.com/dstolz/ephys_analysis/blob/main
   READNPY; it exists so tests and tools can build phy / Kilosort4 fixtures
   (spike_times.npy, templates.npy, ...) without NumPy.
 
-  See also readNPY.
+  Shape=... says how the MATLAB shape maps to NumPy's:
+    "auto"       (default) a vector 1-D, anything else its full shape
+    "full"       the full MATLAB shape, so a [1 x 2] row stays (1, 2)
+    "vector"     1-D (n,) whatever the shape
+    "scalar"     0-d, shape (); DATA must hold one element
+    "transpose"  a 2-D DATA written as DATA.' (shape (columns, rows))
+                 without forming the transpose: its column-major bytes
+                 are the transpose's C order
+  FILENAME may also be the id of a file open for writing (fopen with
+  'ieee-le'): the array is written at the current position and the file
+  is left open. NBYTES is the number of bytes written.
+
+  See also readNPY, writeNPZ.
+```
+
+</details>
+
+### readNPZ
+
+```matlab
+S = readNPZ(file, vars)
+```
+
+Read a NumPy .npz archive into a struct.
+
+Source: [pipeline/readNPZ.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/readNPZ.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `file` | `(1,1) string` | *(required)* |  |
+| `vars` | `(1,:) string` | `string.empty(1,0)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  S = readNPZ(FILE) returns one field per <name>.npy member of FILE, read
+  by readNPY (numeric, bool and unicode text arrays; a 0-d array comes
+  back as a scalar, a 1-D array as a column). Members that are not .npy
+  are skipped.
+  S = readNPZ(FILE, VARS) returns only the members named in VARS.
+
+  Stored members (numpy.savez, writeNPZ) are read in place from the
+  archive, so reading one small member of a large file is quick; an
+  archive with compressed members (numpy.savez_compressed) is extracted
+  to a temporary folder first. zip64 archives are read.
+
+  See also writeNPZ, readNPY.
+```
+
+</details>
+
+### writeNPZ
+
+```matlab
+info = writeNPZ(file, S, opts)
+```
+
+Write the fields of a struct as a NumPy .npz archive.
+
+Source: [pipeline/writeNPZ.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/writeNPZ.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `file` | `(1,1) string` | *(required)* |  |
+| `S` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Shapes` | `(1,1) struct` | `struct()` |  |
+| `Descr` | `(1,1) struct` | `struct()` |  |
+| `Zip64` | `(1,1) logical` | `false` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  writeNPZ(FILE, S) writes each field of the scalar struct S as a
+  <field>.npy member of FILE (writeNPY), the archive numpy.load reads:
+      d = numpy.load(FILE); d["<field>"]
+  The archive is uncompressed (as numpy.savez writes it), so writing
+  costs the disk time only, and uses zip64 wherever a member or the
+  archive passes 4 GB. FILE is written as given: write to a temporary
+  name and rename it when a half-written archive must never show.
+
+  writeNPZ(FILE, S, Shapes=T) gives writeNPY's Shape for the fields
+  named in struct T ("auto" | "full" | "vector" | "scalar" |
+  "transpose"); the others use "auto" (a vector 1-D, anything else its
+  full MATLAB shape). Pass "full" for a [k x 2] table that may have one
+  row, "vector" for a list that may have one element, "scalar" for a
+  0-d value.
+  writeNPZ(FILE, S, Descr=T) forces a field's NumPy dtype (writeNPY's
+  DESCR), e.g. struct('index', "<i8").
+
+  writeNPZ(FILE, S, Zip64=true) writes zip64 records whatever the sizes
+  (to test readers on them without writing 4 GB).
+
+  INFO: file, bytes, members (the .npy names, in field order).
+
+  The member CRCs are computed with java.util.zip.CRC32 (MATLAB's JVM).
+
+  See also writeNPY, readNPZ.
+```
+
+</details>
+
+### readNewLines
+
+```matlab
+[lines, pos] = readNewLines(file, pos)
+```
+
+The whole lines a growing text file has gained since byte POS.
+
+Source: [pipeline/readNewLines.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/readNewLines.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `file` | `(1,1) string` | *(required)* |  |
+| `pos` | `(1,1) double` | `0` | `mustBeNonnegative, mustBeInteger` |
+
+<details><summary>Help text</summary>
+
+```text
+  [LINES, POS] = readNewLines(FILE, POS) reads FILE from byte offset POS
+  and returns its complete (newline-terminated) lines as a string column,
+  with the offset just after the last of them, so the next call resumes
+  there. A partial last line waits for the next call. Each line is
+  reduced to what a terminal shows: the CR of a CRLF ending is dropped
+  (Python on Windows writes CRLF to a redirected stdout), and a line that
+  carriage returns overwrite (tqdm progress bars) is reduced to its
+  final state. Blank lines are left out. A file that is missing or
+  cannot be read gives no lines and POS unchanged.
+
+  The pipeline app streams each background Kilosort4 run's
+  ks4_run.log into its status box with it (pollKSRuns).
+
+  See also EphysDataset.sortRunState.
 ```
 
 </details>
@@ -2076,33 +3318,355 @@ Source: [pipeline/read_Intan_RHD2000_file_modified.m](https://github.com/dstolz/
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Verbosity` | `(1,1) string` | `"high"` | `mustBeMember(options.Verbosity,["silent","high"])` |
+| `Notch` | `(1,1) logical` | `true` | false: amplifier data as stored, without the software notch |
 
-### run_all_tests
+### ephysVersion
 
 ```matlab
-results = run_all_tests(names)
+info = ephysVersion()
 ```
 
-Run every function-style test suite in this folder and in analysis/.
+The version of this code: its release number and git checkout.
 
-Source: [pipeline/run_all_tests.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/run_all_tests.m)
+Source: [pipeline/ephysVersion.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ephysVersion.m)
 
 <details><summary>Help text</summary>
 
 ```text
-  run_all_tests            runs all test_*.m suites found next to this file
-                           and in the repository's analysis folder
-  run_all_tests(names)     runs only the named suites (string array)
+  INFO = ephysVersion() returns a struct with
+    Version     the release number, "major.minor.patch", read from the
+                VERSION file at the repository root ("" when that file is
+                missing or does not hold a major.minor.patch number, with
+                the warning ephysVersion:BadVersionFile). Raise it there
+                when a release is cut (see CHANGELOG.md).
+    Commit      short hash of the commit checked out ("" when git cannot
+                tell: a zip download, or no git on the PATH)
+    CommitDate  that commit's date, yyyy-MM-dd ("" likewise)
+    Branch      the branch checked out ("" when detached or unknown)
+    Dirty       true when tracked files have uncommitted changes
+    Describe    git describe --tags --always --dirty: the nearest release
+                tag, the commits since it and the commit, e.g.
+                "v0.1.0-12-g34e8f4a-dirty"; just the commit while no tag
+                exists ("" when git cannot tell)
+    Folder      the repository folder
+    Text        all of it on one line, e.g.
+                "0.1.0 (commit 34e8f4a on main, 2026-09-22)"
 
-  Each suite prints PASS/FAIL lines and raises an error when any check
-  fails. A test_*.m that is a matlab.unittest.TestCase class (e.g.
-  test_CopySessions) is run with runtests and fails when any test fails.
-  This runner catches per-suite errors, prints a summary, and errors
-  at the end when any suite failed, so it can drive `matlab -batch` and CI:
+  The Help menu's About item (showAbout), bug reports (issueReport) and
+  the provenance every output records (ephysProvenance) show it.
 
-    matlab -batch "cd('C:\src\ephys_analysis\pipeline'); run_all_tests"
+  See also ephysProvenance.
+```
 
-  Returns a table (Suite, Passed, Seconds, Message).
+</details>
+
+### ephysProvenance
+
+```matlab
+p = ephysProvenance(opts)
+```
+
+What an output records about the code and the run that wrote it.
+
+Source: [pipeline/ephysProvenance.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ephysProvenance.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Config` |  | `[]` |  |
+| `RunId` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  P = ephysProvenance() returns a struct with
+    software    "ephys_analysis"
+    version     the release number (ephysVersion: the VERSION file)
+    commit      the git commit checked out ("" when git cannot tell)
+    branch      its branch ("" when detached or unknown)
+    dirty       true when tracked files had uncommitted changes, so the
+                commit alone does not reproduce the code
+    describe    git describe --tags --always --dirty
+    code        all of it on one line (ephysVersion().Text)
+    matlab      MATLAB's version string; platform (computer), host, user
+    created     when P was made, yyyy-MM-ddTHH:mm:ss
+    runId       the pipeline run that wrote the output ("" outside a run)
+    configFile  the pipeline config's file ("" when none or not saved)
+    config      the pipeline config that drove the run, as a plain struct
+                (EphysPipelineConfig.toStruct; struct([]) when none):
+                EphysPipelineConfig.fromStruct(P.config) rebuilds it
+
+  P = ephysProvenance(Config=CFG, RunId=ID) fills config, configFile and
+  runId (EphysPipeline.run passes them to every writer).
+
+  Every output writer stores P: the .mat files in their conversion or
+  export struct (field provenance), the JSON ones (the .bin sidecar,
+  settings.json, the kCSD meta, run records) as an object with
+  non-finite numbers written as strings (provenanceForJson).
+
+  See also ephysVersion, EphysPipeline.run, provenanceForJson.
+```
+
+</details>
+
+### provenanceForJson
+
+```matlab
+q = provenanceForJson(p)
+```
+
+ephysProvenance's struct, ready to write into a JSON file.
+
+Source: [pipeline/provenanceForJson.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/provenanceForJson.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `p` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  Q = provenanceForJson(P) writes non-finite numbers in P (and in its
+  config) as the strings "Inf" / "-Inf" / "NaN", as a config file holds
+  them, so the config survives jsonencode; an empty config becomes [].
+
+  See also ephysProvenance, stringifyNonFinite.
+```
+
+</details>
+
+### platformSupport
+
+```matlab
+out = platformSupport(feature, opts)
+```
+
+Which features depend on the operating system, and one error for those that cannot run here.
+
+Source: [pipeline/platformSupport.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/platformSupport.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `feature` | `(1,1) string` | `""` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Require` | `(1,1) logical` | `false` |  |
+| `ErrorId` | `(1,1) string` | `"platformSupport:Unsupported"` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  T = platformSupport() is the support matrix, one row per feature that
+  depends on the operating system (documentation/platforms.md shows the
+  same table): Feature (the key), Description, Uses (what it relies on),
+  Windows, macOS and Linux ("yes": tested there; "untested": the code
+  has a path for that platform that has not been run there; "no": not
+  available), Alternative (what to do where it is not available) and Here
+  (true when it can run on this machine: not "no").
+  TF = platformSupport(FEATURE) is Here for one feature.
+  platformSupport(FEATURE, Require=true) raises platformSupport:Unsupported
+  when FEATURE cannot run here, with a message that names the feature,
+  what it uses and the alternative. ErrorId= gives the identifier instead
+  (a caller's own, kept for code that catches it).
+
+  Every Windows-only piece checks through here, so on macOS and Linux it
+  is a known gap with one kind of message, not a failure deep inside.
+
+  See also openInSystem, copySessions, CopySchedule, runLocalCleanup.
+```
+
+</details>
+
+### openInSystem
+
+```matlab
+openInSystem(target)
+```
+
+Open a folder or file the way the operating system does.
+
+Source: [pipeline/openInSystem.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/openInSystem.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `target` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  openInSystem(TARGET) shows a folder in the file browser, or opens a file
+  in its default program: winopen on Windows, open on macOS, xdg-open on
+  Linux (in the background). An error (openInSystem:Missing, or
+  openInSystem:Failed with the system's message) says why it could not.
+
+  See also platformSupport.
+```
+
+</details>
+
+### showAbout
+
+```matlab
+msg = showAbout(fig, appName)
+```
+
+The Help menu's About dialog: which version of the code is running.
+
+Source: [pipeline/showAbout.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/showAbout.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `fig` | `(1,1) matlab.ui.Figure` | *(required)* |  |
+| `appName` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  showAbout(FIG, APPNAME) opens a dialog on the app window FIG giving
+  APPNAME, the version and git checkout (ephysVersion), the repository
+  folder and the MATLAB release. "Copy" puts the same text on the
+  clipboard, for pasting into a message or an issue.
+
+  MSG = showAbout(...) also returns the text shown.
+```
+
+</details>
+
+### styleButton
+
+```matlab
+styleButton(b, role)
+```
+
+Size and colour app buttons by what they do.
+
+Source: [pipeline/styleButton.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/styleButton.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `b` |  | *(required)* |  |
+| `role` | `(1,1) string` | `"secondary"` | `mustBeMember(role, ["secondary" "primary" "confirm" "danger" "active"])` |
+
+<details><summary>Help text</summary>
+
+```text
+  styleButton(B) gives the buttons B (push or state buttons) the ordinary
+  look: text a size up from MATLAB's default on a light blue-grey face
+  that stands out from the grey panel behind it.
+
+  styleButton(B, ROLE) gives them the look of ROLE:
+    "secondary"  the ordinary look (the default)
+    "primary"    the main action of its tab or panel (Scan, Run this
+                 step, Run pipeline): blue with bold white text
+    "confirm"    accepts or saves a decision (Approve pairing, Save
+                 schedule): green with bold white text
+    "danger"     deletes or stops something (Delete files..., Cancel,
+                 Stop runs...): red with bold white text
+    "active"     a toggle that is on (Mark artifacts): amber, bold
+  Primary, confirm and danger text is larger again. A disabled button
+  fades on its own, so the colours need no change for that.
+
+  A button in a grid row sized 'fit' grows with its text; in a row of a
+  fixed height it keeps that height, so give rows that hold buttons at
+  least 26 px (30 px for a tab's main action).
+
+  EphysPipelineApp and EphysAnalysisApp give every button the
+  ordinary look and list their coloured ones in buildUI (styleButtons).
+```
+
+</details>
+
+### run_all_tests
+
+```matlab
+results = run_all_tests(names, opts)
+```
+
+Run the test suites of pipeline/ and analysis/ with matlab.unittest.
+
+Source: [pipeline/run_all_tests.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/run_all_tests.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `names` | `(1,:) string` | `string.empty(1, 0)` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `JUnit` | `(1,1) string` | `""` |  |
+| `Coverage` | `(1,1) string` | `""` |  |
+| `CoverageXML` | `(1,1) string` | `""` |  |
+| `Tag` | `(1,:) string` | `string.empty(1, 0)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  run_all_tests            runs every suite: each function-style test_*.m
+                           (as one test of LegacySuiteTest) and each
+                           matlab.unittest.TestCase class (test_CopySessions,
+                           test_BinaryReader, ...)
+  run_all_tests(NAMES)     runs only the named suites (string array)
+
+  Options
+    JUnit           file to write a JUnit XML report to, for a CI server
+                    ("" = none)
+    Coverage        folder to write an HTML code-coverage report of
+                    pipeline/ and analysis/ to ("" = none; slow)
+    CoverageXML     file to write the same coverage as Cobertura XML to
+                    ("" = none; not together with Coverage)
+    Tag             run only the TestCase tests with one of these tags
+                    (function-style suites have none)
+
+  Every app reads and writes its preferences in a temporary file for the
+  whole run (AppPrefs.useTemporary), so the run never touches your own
+  and two MATLABs can run tests at once. Each failed check of a
+  function-style suite is a failure of its own in the report
+  (LegacySuiteTest.checkFailed). The run raises an error at the end when
+  any test failed, so it can drive `matlab -batch` and CI:
+
+    matlab -batch "cd('C:\src\ephys_analysis\pipeline'); run_all_tests(JUnit='junit.xml')"
+
+  Tests that assume something this machine lacks (a toolbox, Windows,
+  Python) are skipped as Incomplete, not failed.
+
+  Returns a table, one row per suite: Suite, Passed, Seconds, Tests,
+  Failed, Skipped, Message.
+
+  See also LegacySuiteTest, findTestSuites, AppPrefs.
+```
+
+</details>
+
+### findTestSuites
+
+```matlab
+out = findTestSuites(opts)
+```
+
+The test suites of pipeline/ and analysis/.
+
+Source: [pipeline/findTestSuites.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/findTestSuites.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Kind` | `(1,1) string` | `"all"` | `mustBeMember(opts.Kind, ["all" "function" "class"])` |
+| `As` | `(1,1) string` | `"names"` | `mustBeMember(opts.As, ["names" "parameter"])` |
+
+<details><summary>Help text</summary>
+
+```text
+  NAMES = findTestSuites() lists every test_*.m in this folder and in the
+  repository's analysis folder, in folder then file-name order, as a
+  string row vector.
+
+  Options
+    Kind  "all" (default) | "function" (the function-style suites, which
+          print PASS / FAIL lines and run as LegacySuiteTest) | "class"
+          (the matlab.unittest.TestCase classes)
+    As    "names" (default) | "parameter": a scalar struct with one field
+          per suite holding its name, the form of a TestParameter
+          (LegacySuiteTest's Suite)
+
+  See also run_all_tests, LegacySuiteTest.
 ```
 
 </details>
@@ -2112,20 +3676,28 @@ Source: [pipeline/run_all_tests.m](https://github.com/dstolz/ephys_analysis/blob
 | Helper | Folder | Description |
 | --- | --- | --- |
 | `r = artifactChunk(obj, chunk, chanOrder, filt, det, Fs)` | `pipeline/@EphysDataset/private` | Detect artifacts in one streaming chunk (worker body). |
-| `bg = backgroundCommand(command, logFile, exitFile, title)` | `pipeline/@EphysDataset/private` | Wrap COMMAND to run detached with output redirected to LOG. |
+| `[score, rmsWindowMs] = artifactScore(X, method, Fs, rmsWindowMs)` | `pipeline/@EphysDataset/private` | The per-sample statistic an artifact detection method thresholds. |
+| `bg = backgroundCommand(command, logFile, exitFile, launcher, title)` | `pipeline/@EphysDataset/private` | Wrap COMMAND to run detached with output redirected to LOG. |
+| `X = bridgeRuns(X, on, off, N, center, ctx, w)` | `pipeline/@EphysDataset/private` | Fill each run of rows with a line between its edges (plus noise). |
+| `[trials, info, meta] = epocBehavior(obj, store)` | `pipeline/@EphysDataset/private` | Trials of a TDT block from its epocs, shaped like readEpsychSession's. |
 | `[iv, given] = explicitIntervals(v)` | `pipeline/@EphysDataset/private` | Resolve an ArtifactIntervals option. |
 | `X = injectSpikes(X, idx, chan, tmpl, peakPos)` | `pipeline/private` | Add tmpl to column chan of X, tmpl(peakPos) landing on each idx. |
 | `makePhyFixture(dir0, fs, opts)` | `pipeline/private` | Write a small Kilosort4/phy results folder (test fixture). |
 | `R = mapChunks(fcn, names, opts)` | `pipeline/@EphysDataset/private` | R{i} = fcn(i) for every chunk, serially or on a process pool. |
+| `r = noiseChunk(obj, chunk, chanOrder, filt, Fs, reference)` | `pipeline/@EphysDataset/private` | Per-channel noise level of one streaming chunk (worker body). |
 | `[pool, nWorkers] = parallelChunkPool(plan, nChan, maxWorkers, copies, who)` | `pipeline/@EphysDataset/private` | Process pool and in-flight cap for mapping PLAN's chunks. |
+| `refuseRecordingFiles(obj, targets, who)` | `pipeline/@EphysDataset/private` | Error before a writer would open one of the recording's files. |
 | `in = resolveExportInputs(obj, opts, who)` | `pipeline/@EphysDataset/private` | Shared input resolution for the export&lt;Format&gt; methods. |
 | `ok = setFileModifiedTime(file, t)` | `pipeline/private` | Set a file's modification time (best effort, via Java). |
+| `[M, units] = templateConversion(folder, nC)` | `pipeline/@EphysDataset/private` | X * M puts [nS x nC] whitened Kilosort4 data in UNITS. |
 | `writeDat(ffn, data, prec)` | `pipeline/private` | Write a flat little-endian binary .dat file (split-format fixture). |
 | `writeInfoRHD(ffn, numAmp, Fs, numAux, opts)` | `pipeline/private` | Write a header-only info.rhd for the split layouts (test fixture). |
 | `W = writeOpenEphysBinary(session, meta)` | `pipeline/private` | Streaming writer of an Open Ephys GUI Binary session (test data). |
 | `W = writeOpenEphysLegacy(session, meta)` | `pipeline/private` | Streaming writer of an Open Ephys format session (test data). |
 | `W = writeOpenEphysNWB(session, meta)` | `pipeline/private` | Streaming writer of an Open Ephys NWB 2 session (test data). |
 | `writeQString(fid, str)` | `pipeline/private` | Qt QString: uint32 length in BYTES, then uint16 per char. |
-| `writeRhdChannel(fid, nativeName, customName, nativeOrder, signalType)` | `pipeline/private` | One channel record of an RHD2000 header (test fixture). |
+| `writeRhdChannel(fid, nativeName, customName, nativeOrder, signalType, enabled)` | `pipeline/private` | One channel record of an RHD2000 header (test fixture). |
 | `writeRhdHeader(fid, Fs, ch, opts)` | `pipeline/private` | Write the header of an Intan RHD2000 file (test fixture). |
 | `writeSyntheticRHD(ffn, ampRaw, digRaw, Fs, spb, opts)` | `pipeline/private` | Write a valid RHD2000 file with embedded data (test fixture). |
+| `files = writeTDTBlock(folder, spec)` | `pipeline/private` | Write a TDT Synapse block (TSQ / TEV / Tbk / SEV) for tests. |
+| `W = writeTDTStream(action, W, varargin)` | `pipeline/private` | Streaming writer of a TDT Synapse block (synthetic recordings). |

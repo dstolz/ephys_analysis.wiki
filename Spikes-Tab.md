@@ -1,103 +1,52 @@
-The **Spikes** tab writes one `<Name>_spikes.mat` per dataset with spike times from two sources:
+<!-- Generated from documentation/EphysPipelineApp.md ("## Spikes") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
-- **threshold detection** on the raw recording, one spike train per channel;
-- the **sorted units** of the dataset's Kilosort4 / phy output, one spike train per unit, each labelled with its subject and recording.
+# Spikes
 
-![Spikes tab with a detection preview](images/app-spikes-tab.png)
+Threshold-detected spike events per dataset with `EphysDataset.spikesToMat`,
+`Spikes.*`, written to `<Name>_spikes.mat`
+([format](File-Formats#spikes-mat-ephysdatasetspikestomat-the-spikes-step)).
+This step does not read the sorted units: they stay in the
+sorting folder, where Export and the analysis read them.
 
-## Source
+Detection streams the whole recording one chunk at a time. For each channel
+it filters the chunk, takes a threshold from the filtered noise, finds the
+threshold crossings, aligns each to its extremum, keeps a minimum period
+between events, drops events above the maximum amplitude and, when asked,
+cuts the waveforms ([Spike detection](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#spike-detection)). It
+is a detector, not a sorter: a spike seen on several channels is detected
+once on each. Chunk joins are not detection boundaries, so no event is lost
+or counted twice at a join.
 
-| Control | Meaning | Config field |
-| --- | --- | --- |
-| **Enable the Spikes step** | include this step in runs | `Spikes.Enabled` |
-| **Source** | **Threshold detection**, **Sorted units (Kilosort / phy)** or **Both** | `Spikes.Source` (`"detect"`, `"sorted"`, `"both"`) |
+![The Spikes tab with a detection preview](images/app-spikes-tab.png)
 
-Controls that don't apply to the chosen source are greyed out.
-
-## Threshold detection
-
-Detection streams the whole recording one chunk at a time. For each channel it:
-
-1. **filters** the chunk;
-2. computes a **threshold** from the filtered noise;
-3. finds **threshold crossings** and **aligns** each one to its extremum;
-4. enforces a **minimum period** between events;
-5. optionally **caps** event amplitudes;
-6. optionally cuts **waveforms**.
-
-It is a detector, not a sorter: a spike seen on several channels is detected once on each.
-
-| Group | Controls (defaults) | Meaning |
-| --- | --- | --- |
-| **Detection: filter** | **Band-pass before detecting** (on), **Band (Hz)** 500–5000, **Filter order** 4 | zero-phase Butterworth band-pass; the upper edge must be below Nyquist |
-| **Detection: threshold** | **Polarity** `negative`, **Method** `mad`, **Threshold** blank = the method's default, **Max amplitude (uV)** `Inf` | see the table below; events whose amplitude exceeds the maximum are rejected |
-| **Detection: events** | **Align** `trough`, **Align window (ms)** 1, **Min period (ms)** 1 | each crossing moves to its extremum (`trough`, `peak`, `extremum` or `none` = the crossing sample) within the window. Two events closer than the minimum period keep the earlier one |
-| **Detection: waveforms** | **Save waveforms** (off), **Window (ms)** −0.5 to 1.5, **Waveform source** `filtered`, **Edge handling** `nan` | snippets around each aligned sample, cut from the filtered or raw trace. A window past the recording start or end is NaN-padded, or the event is dropped (`drop`) |
-| **Detection: channels and artifacts** | **Channels** `all` / `all except manifest exclusions` / `list` (e.g. `1-16, 20`); **Reject events inside artifact periods** (on) | which recording channels to detect on; drop events inside [artifact periods](Artifacts-Tab#in-a-run) |
-| **Detection: chunking** | **Max chunk samples** blank = auto, **Edge pad (ms)** blank = auto | chunk size cap for split Intan, Open Ephys and binary recordings (traditional Intan `*.rhd` files are read one file per chunk), and the context carried across chunk joins |
-
-**Polarity** sets the direction: `negative` crosses below −threshold, `positive` above +threshold, `both` on \|x\|. The threshold is always a positive magnitude, computed per channel from the filtered signal:
-
-| Method | Threshold | Default value |
-| --- | --- | --- |
-| `mad` | value × robust SD, where robust SD = median(\|x − median(x)\|) / 0.6745 | 4 |
-| `std` | value × standard deviation | 4 |
-| `rms` | value × RMS | 4 |
-| `percentile` | the value-th percentile of \|x\| | 99.9 |
-| `absolute` | value in µV | none: you must set it |
-
-`mad` is the default because large spikes inflate the standard deviation and RMS and so raise the very threshold they are measured against.
-
-**Chunks and thresholds.**
-- **Thresholds are estimated per chunk**, so they follow slow changes in noise; the saved `info` holds one threshold per chunk and channel. Use `absolute` for one fixed threshold across the recording.
-- **Chunk joins are not detection boundaries.** Each chunk is processed with real signal carried over from its neighbour, so no event is lost or counted twice at a join.
-- A flat or empty channel gets an infinite threshold and no detections, with a warning.
-- Spike times are seconds from the start of the recording, `t = (sample − 1)/Fs`.
-
-**Parallel.** With **Parallel** ticked on the [Run tab](Run-and-Flow-Tabs#run-tab), chunks are detected on a process pool. The result is identical to a serial run.
-
-## Sorted units
-
-| Control (default) | Meaning | Config field |
-| --- | --- | --- |
-| **Groups** (`good, mua`) | keep only units with these labels (phy's curated labels when they exist, else Kilosort4's) | `Spikes.Groups` |
-| **Include noise** (off) | also keep units labelled `noise` | `Spikes.IncludeNoise` |
-| **Template waveforms** (on) | read `templates.npy` for each unit's peak channel and template waveform | `Spikes.Templates` |
-
-Sorted units come from the dataset's associated sorted output ([Sorting tab](Sorting-Tab#sorted-output)). Every unit carries a **label** such as `su042_1255_260908T1039`: class and cluster id, subject, recording start. A dataset whose name does not match the **Name pattern** ([Project tab](Project-Tab#name-pattern-and-token-columns)) cannot label its units. Its row plans as `error: unit identity`, and the run refuses to write units without their recording.
-
-## Output
-
-| Control | Meaning | Config field |
-| --- | --- | --- |
-| **Output folder** | blank = each dataset's output folder | `Spikes.OutputDir` |
-| **File suffix** | default `_spikes` | `Spikes.Suffix` |
-| **Overwrite existing** | otherwise an existing file is skipped | `Spikes.Overwrite` |
-| MAT version | `-v7.3` or `-v7` | `Spikes.MatVersion` |
-
-## Preview
-
-**Dataset** + **Preview** runs detection on the first *N* seconds of the active dataset (**10 s** by default, set in the field next to the button) with the tab's settings. It lists per channel: **Ch**, **Name**, **Threshold (uV)**, **Events**, **Rate (Hz)**. Use it to tune the threshold before a run. The preview writes nothing. It is off when **Source** is *Sorted units*.
-
-**Run this step** runs only the Spikes step on the ticked datasets and switches to the Run tab.
-
-## The file
-
-`<Name>_spikes.mat` holds:
-
-- `detected`: spike times per channel, waveforms when saved, and the detection info and options used;
-- `units`: the sorted units, one row per unit, with labels, channels, positions and times;
-- `conversion`: provenance.
-
-A source you did not request is `[]`. See [Output files](Output-Files#spikes) for every field, and [Loading outputs](Loading-Outputs) for `unitTable`, which turns units into a table.
-
-## Scripting
-
-```matlab
-ds = EphysDataset("D:\EPHYS\SUBJ-ID-1255\SUBJ-ID-1255_260908_103949");
-[ts, wf, info] = ds.detectSpikes(ThresholdMethod="mad", Threshold=4.5, Band=[300 6000]);   % whole recording
-out = ds.spikesToMat(Source="both", DetectOptions=struct('Threshold', 4.5));
-U   = ds.readSortedUnits(Groups=["good" "mua"]);
-```
-
-More in [Working with datasets](Working-with-Datasets#spike-detection).
+- **Filter** (band-pass on, 500–5000 Hz, order 4), **Threshold** (method
+  `mad` (a robust SD, median(|x − median(x)|)/0.6745, times the value),
+  `std`, `rms`, `percentile` (of |x|) or `absolute` (µV); value blank = the
+  method's default, 4, or 99.9 for `percentile`, none for `absolute`;
+  polarity `negative` / `positive` / `both`; max amplitude `Inf`;
+  **Noise measured over**, `Spikes.ThresholdScope`: *each chunk*
+  (default) or *the whole recording*, one threshold per channel from a first
+  pass over the recording, see
+  [detectSpikes](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#whole-recording-mode); off for *absolute*),
+  **Events** (align `trough` / `peak` / `extremum` / `none` within 1 ms; min
+  period 1 ms, keeping the earlier of two closer events), **Waveforms** (off;
+  window −0.5 to 1.5 ms, source `filtered` / `raw`, edge handling `nan`
+  (pad) / `drop`), **Channels & artifacts** (all / manifest
+  exclusions / list; **Artifact periods**, `Spikes.ArtifactMode`: *Reject the
+  events inside them* (default), *Erase them before detection (the cleaned
+  recording)*, whose samples then stay out of the thresholds and are bridged
+  by a line for the band-pass, so an artifact neither rings into the samples
+  around it nor raises the threshold, or *Ignore them*; the periods are the
+  manual ones, plus the automatic detection while it is enabled and the
+  Artifacts tab's *Apply in spike detection* is ticked, see
+  [In a run](Artifacts-Tab#in-a-run)), **Chunking**
+  (chunk cap, edge pad; the parallel switch is on the Run tab), **Output**
+  (folder, suffix `_spikes`, MAT version, overwrite).
+- **Dataset** + **Preview**: detects on the first *n* seconds (10 by
+  default, the field beside the button) of the active dataset with the tab's
+  settings, and lists per channel **Ch**, **Name**, **Threshold (uV)**,
+  **Events** and **Rate (Hz)**, to tune the threshold before a run. It writes
+  nothing, and neither rejects nor erases the artifact periods, whatever
+  *Artifact periods* says. The preview's thresholds are always its window's own; with *the
+  whole recording* its label says so.
+- **Run this step** runs `EphysPipeline.runSpikeDetection`.

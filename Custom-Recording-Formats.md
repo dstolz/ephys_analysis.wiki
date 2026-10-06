@@ -1,9 +1,9 @@
-Nothing above the reader layer knows about any acquisition system. Two systems are read out of the box: **Intan** RHD recordings (`IntanReader`) and **Open Ephys GUI** sessions in all three of its record engines (`OpenEphysReader`, [below](#open-ephys-sessions)). Any other system can feed the pipeline in one of two ways:
+Nothing above the reader layer knows about any acquisition system. Three systems are read out of the box: **Intan** RHD recordings (`IntanReader`), **Open Ephys GUI** sessions in all three of its record engines (`OpenEphysReader`, [below](#open-ephys-sessions)) and **TDT** Synapse blocks (`TDTReader`, [below](#tdt-synapse-blocks)). A fourth reader, `BinaryReader`, reads the universal binary format. Any other system can feed the pipeline in one of two ways:
 
 1. **Convert the recording to the universal binary format** — a flat binary file plus a `recording.json` descriptor. Nothing to program;
 2. **Write a reader class** for the format you already have, so no conversion is needed. See [Extending the pipeline](Extending-the-Pipeline#adding-an-acquisition-reader).
 
-Once a folder is recognized, everything works: scanning, artifacts, sorting through SpikeInterface, derived signals, spike detection, exports and the GUI.
+Once a folder is recognized, everything works: scanning, artifacts, sorting with Kilosort4, derived signals, spike detection, exports and the GUI.
 
 ## The universal binary format
 
@@ -54,7 +54,9 @@ The data file is **channel-major per sample**: all channels of sample 1, then al
 | `events` | no | `{"InTrial": [[t_on, t_off], ...]}` in seconds (`t = row/Fs`), when you have intervals but no raw digital file |
 | `acq_date`, `source` | no | acquisition time; free-form provenance |
 
-Only `recording.json` marks a folder as a recording, so the `.bin` + sidecar that `toBin` writes into an output folder is never mistaken for one.
+Only `recording.json` marks a folder as a recording, so the `.bin` + sidecar that `toBin` writes into an output folder is never mistaken for one. The schema is also in [File formats](File-Formats#universal-recording-format-recordingjson).
+
+The sort never writes over the recording: `toBin` refuses a `.bin` or sidecar path that is one of the recording's own files. When the data file is `<Name>.bin` and the outputs go next to it (no output root), the Sorting step's file is therefore `<Name>_ks4.bin`, with a `<Name>_ks4.json` sidecar.
 
 ## Converting data you have in MATLAB
 
@@ -89,6 +91,8 @@ d  = ds.readData();                       % microvolts, events included
 
 Scaling: store what your system gives you and describe it. For raw ADC counts, set `gain_to_uV` (and `offset` when the counts are unsigned). For data already in microvolts, use `"dtype": "single"` with `gain_to_uV = 1`.
 
+The Kilosort4 `.bin` keeps the recording's own resolution when it can. Readers report how their samples are stored (`EphysReader.storageFormat`: microvolts per stored unit, class, offset), and `EphysDataset.binScale` writes the `.bin` at 1 / `gain_to_uV` units per µV when the data are `int16` with no offset (or `uint16` with an offset of 32768), so the `.bin` holds your own integers and nothing is quantised again. Floating-point, `int32` or `uint32` data, and other offsets, get the default of 1/0.195 units per µV. The sidecar's `scale_source` says which applied; `ds.Scale` set to a number overrides both ([Writing a Kilosort4 .bin](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#writing-a-kilosort4-bin)).
+
 ## Digital inputs
 
 Two ways, whichever you have:
@@ -105,8 +109,7 @@ Lines that are active low are handled by naming them in `Signals.InvertedLines` 
 | Scanning, metadata, manifests | yes |
 | Streaming, random access | yes (bounded sample windows) |
 | Artifacts, spike detection, derived signals, exports | yes |
-| Sorting through SpikeInterface | yes: the driver reads the flat file with `read_binary` using the descriptor's dtype, channel count, rate, gain and offset, and names the channels by their channel numbers |
-| Native Kilosort4 (`Sorting.Engine = "kilosort"`) | yes: the recording is written to a `.bin` first |
+| Sorting with Kilosort4 | yes: the recording is written to a `.bin` first (`<Name>.bin`, or `<Name>_ks4.bin` next to a data file of that name), at the recording's own resolution when it can be |
 | Auxiliary (accelerometer) inputs, board ADC | no: the format has amplifier and digital channels only |
 
 ## Checking a converted recording
@@ -119,15 +122,18 @@ plot(d.t(1:3000), d.amplifier(1:3000, 1));       % microvolts
 ds.digitalEvents().events                         % the lines the pipeline sees
 ```
 
-To be sure a sorting run will read it, write a dry run and check it in the sorting environment:
+To see what a sorting run will get, write the `.bin` and a dry run:
 
 ```matlab
 ds.ProbeFile = "C:\src\ephys_analysis\pipeline\probes\linear16_example.json";
 ds.PythonExe = "C:\Users\me\miniconda3\envs\kilosort\python.exe";
-res = ds.runSpikeInterface(DryRun=true);
+info = ds.toBin();                    % the .bin Kilosort4 sorts, with its .json sidecar
+info.scale, info.scaleSource          % units per uV, and why (the sidecar's scale_source)
+info.nClipped                         % samples clipped to the int16 range
+res = ds.runKilosort(DryRun=true);    % settings.json + run_ks4.py in kilosort4\dryrun; no Python started
 ```
 
-then run the printed driver with `--check` ([Python drivers](Python-Drivers)).
+Check the channel count, rate, `data_dtype`, `bin_scale` and probe in `res.settingsPath` ([Python drivers](Python-Drivers#run_ks4py)). A sort then runs on that `.bin` with `ds.runKilosort(BinFile=info.filename)`, or writes it again with a plain `ds.runKilosort()`.
 
 ## Generating test data in this format
 
@@ -135,7 +141,7 @@ then run the printed driver with `--check` ([Python drivers](Python-Drivers)).
 T = makeSyntheticRecording("D:\scratch\demo_binary", Format="binary", Fs=20000, NumChannels=8);
 ```
 
-See [Synthetic test data](Synthetic-Test-Data).
+The other built-in formats are written the same way (`Format="openephys-binary"`, `"tdt"`, ...). See [Synthetic test data](Synthetic-Test-Data).
 
 ## Open Ephys sessions
 
@@ -169,7 +175,45 @@ Things to know:
 - **Samples.** A recording's rows are its stored samples: samples the GUI dropped are not zero-filled (a warning lists the gaps). The Open Ephys format zero-pads each recording's last 1024-sample record, and those samples are part of the data.
 - **TTL lines at a recording start.** A line already high when a recording starts is seen from Binary always, from NWB when that recording has any TTL edge, and from the Open Ephys format only when its first edge there is falling. Intervals are split at recording boundaries.
 - **Start time** comes from the GUI's Software Time message.
-- **Sorting.** Both Kilosort4 engines read all three formats. The SpikeInterface engine needs `h5py` in the sorting environment for NWB (`conda install -n kilosort h5py`); the native engine does not ([Python drivers](Python-Drivers)).
+- **Sorting.** All three formats sort the same way: MATLAB reads the recording and writes the `.bin` Kilosort4 sorts, so the sorting environment needs nothing for NWB. Headstage data keep their 0.195 µV resolution in the `.bin`.
 - In `"separate"` mode the session's Epsych2 file is in the session folder, not the part folder, so the behavior step finds it through `Behavior.SearchDirs` by start time.
 
 `makeSyntheticProject(root, Format="openephys-binary")` (or `"openephys-legacy"`, `"openephys-nwb"`) writes a complete synthetic Open Ephys project with the config above ([Synthetic test data](Synthetic-Test-Data)).
+
+## TDT Synapse blocks
+
+`TDTReader` reads a block folder of a TDT tank as Synapse (or OpenEx) writes it, from the files themselves: no TDT SDK is needed, and the parsing follows TDT's own readers (`TDTbin2mat` / `SEV2mat`, `tdt.read_block`). The **block folder** (one `*.tsq`, or `*.sev` files without one) is the dataset; the tank folder is not. `RecordingFormat` is `"tdt"` and the manifest's `reader` is `"tdt"`.
+
+| File | Holds |
+| --- | --- |
+| `<name>.tsq` | the event headers: block start and stop, one header per stream chunk, snippet, epoc event and scalar |
+| `<name>.tev` | the samples of the stream chunks |
+| `<name>.Tbk` | store notes: whether a store is enabled, a secondary epoc's primary, the sampling rate |
+| `*.sev` | one file per channel of a stream stored as discrete files (Synapse, OpenEx, an RS4); long recordings split by hour |
+
+What to set in the config:
+
+| Setting | Why |
+| --- | --- |
+| `Project.NamePattern = TDTReader.DefaultNamePattern` | `"{SubjectID}-{Date:yyMMdd}-{Time:HHmmss}"` matches Synapse's block names (`Subject-yymmdd-hhmmss`), so units get labels |
+| `Acquisition.TDT.Stream` | the stream store read as the amplifier channels (`"Wav1"`); blank reads the stream with the most channels, the highest rate among those (`TDTReader:SeveralStreams` warns when several have that many) |
+| `Acquisition.TDT.GainToMicrovolts` | microvolts per stored value. `NaN` (the default) is 1e6 for float streams, which TDT stores in volts; a stream stored as integers carries no scale, so it needs this (`TDTReader:NeedGain` otherwise) |
+| `Signals.LineNames = ["PC0_=Trough" "PC3_=InTrial" ...]` | every epoc store is one digital line, named by the store; name them so `Behavior.TrialLine` and the exports use your names |
+
+```matlab
+cfg.Project.NamePattern = TDTReader.DefaultNamePattern;
+cfg.Acquisition.TDT.Stream = "Wav1";
+cfg.Signals.LineNames = ["PC2_=Stim" "PC3_=InTrial"];
+ds = EphysDataset(blockFolder, ReaderOptions=cfg.Acquisition);
+```
+
+Things to know:
+
+- **Channels.** Channels are named `Ch<k>` from the store's channel number; `Ch13` has channel number 12. There are no AUX or ADC channels.
+- **Samples.** Rows are the stored samples, starting `ds.Reader.StreamStart` seconds after the block start. A TEV stream whose chunk times jump warns (`TDTReader:Gaps`) and is not zero-filled; a SEV stream with gaps in its RS4 log is refused (`TDTReader:SevGaps`).
+- **Epocs.** Each epoc covers the stream rows from its onset to the row before its offset (`t = row/Fs`, as every reader's events), built as TDT's readers build them (buddy offset stores, onset-only stores, secondary epocs). `ds.Reader.readEpocs()` returns every epoc store as TDT's readers do, with each epoc's interval on the recording clock.
+- **Trials.** Without an Epsych2 session, a block whose trial line is one of its epoc stores takes its trials from the epocs ([Behavior and trial pairing](Behavior-and-Trial-Pairing#tdt-epocs-as-trials)).
+- **Sorting.** Float streams get the default `.bin` scale (1/0.195 units per µV); the `.bin` sidecar's `scale_source` says so.
+- **Not read:** snippet stores (Synapse's online sorting), scalar stores, `Notes.txt`, the RS4 `"rawpacked"` format (`TDTReader:Unsupported`) and stores the `.Tbk` marks disabled.
+
+The full description is in [EphysDataset: TDT Synapse blocks](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#tdt-synapse-blocks). `makeSyntheticProject(root, Format="tdt")` writes a synthetic TDT project with the config above ([Synthetic test data](Synthetic-Test-Data)).

@@ -24,12 +24,12 @@ cfg = EphysAnalysisConfig.load("am_quicklook.json");
 | `Name`, `Description` | free text | `"Untitled"`, `""` |
 | `Source` | `Mode` `"project"` (a pipeline project: `Root`, `OutputRoot`, `NamePattern`, `Recordings` — the Open Ephys recording mode, as the pipeline config's `Acquisition.OpenEphys.Recordings` — `Selection` `"all"` \| `"list"`, `Datasets`) or `"folders"` (`Folders`: the output folders themselves) | `defaults("Source")` |
 | `Defaults` | `EventRef`, `Window` and `Selection`, used by every plot whose `ref` / `window` / `selection` is `"default"` | `defaults("Defaults")` |
-| `Plots` | struct array, one entry per plot (`defaults("Plot")`): `id`, `kind`, `enabled`, `source`, `units`, `channels`, `ref`, `window`, `selection`, `bins`, `baseline`, `layout`, `withRaster`, `histStyle`, `maskAfterStop`, `param`, `seriesParam`, `value`, `order`, `metric`, `correlation`, `style` | `emptyPlots()` |
+| `Plots` | struct array, one entry per plot (`defaults("Plot")`): `id`, `kind`, `enabled`, `title`, `source`, `units` (with the `quality` and `response` filters), `channels`, `ref`, `window`, `selection`, `bins`, `measure`, `baseline`, `auroc`, `layout`, `withRaster`, `rasterSort`, `histStyle`, `fill`, `fillAlpha`, `normalize`, `stack`, `stackSpacing`, `maskAfterStop`, `param`, `seriesParam`, `value`, `order`, `metric`, `correlation`, `waveform`, `style`, `aesthetics` (rules remembered by the plot aesthetics editor) | `emptyPlots()` |
 | `Export` | figure files: `Formats` (png / eps / svg / pdf), `Folder` and `FilenamePattern` with `{Token}` placeholders ([`figureFileName`](API-Analysis-Functions#figurefilename)), `Dpi`, `FigureSizeCm` | `defaults("Export")` |
 | `Report` | one HTML and / or multi-page PDF report per run, or per dataset | `defaults("Report")` |
 | `File`, `LoadWarnings` | transient: where the config was loaded from or saved to, and the unknown fields `load` dropped | |
 
-`defaults(section)` also returns the building blocks: `"EventRef"`, `"EpochWindow"`, `"TrialSelection"`, `"UnitSelection"`, `"Style"` and `"Plot"`.
+`defaults(section)` also returns the building blocks: `"EventRef"`, `"EpochWindow"`, `"TrialSelection"`, `"UnitSelection"`, `"Style"`, `"Auroc"` (a plot's auROC baseline settings), `"Waveform"` (its unit waveform boxes) and `"Plot"`.
 
 The constants name the allowed values: `Kinds` (`psth`, `raster`, `evoked`, `rate`, `tuning`, `heatmap`, `probemap`, `corrmap`), `SpikeSources` (`units`, `detected`), `SignalSources` (`LFP`, `MUA`, `SPIKE`, `AUX`), `Sections`, and `Schema` / `Version` (`"ephys-analysis-config"`, 1). `EphysAnalysisConfig.plotKinds()` is a table of what each kind accepts: its sources, layouts (the first is the default), window modes (`"fixed"`, and `"between"` for rate, tuning and corrmap) and whether it is aligned to events (probemap is not).
 
@@ -87,6 +87,7 @@ Tested by [`test_EphysAnalysisConfig.m`](https://github.com/dstolz/ephys_analysi
 | `Kinds` | = `["psth" "raster" "evoked" "rate" "tuning" "heatmap" "probemap" "corrmap"]` | Constant |  |
 | `SpikeSources` | = `["units" "detected"]` | Constant |  |
 | `SignalSources` | = `["LFP" "MUA" "SPIKE" "AUX"]` | Constant |  |
+| `WaveformLocations` | = `["northeast" "north" "northwest" "west" "southwest" "south" "southeast" "east"]` | Constant | Where in a unit's tile its waveform box sits (a plot's waveform.location). |
 | `ListFields` | = `["response" "pairingFlags" "groupBy" "classes" "groups" "Formats" "Datasets" "Folders"]` | Constant | String fields that are lists even when their default has one element. |
 
 #### Constructor
@@ -164,8 +165,10 @@ Source: [analysis/@EphysAnalysisConfig/EphysAnalysisConfig.m](https://github.com
     Plots     struct array, one entry per plot (defaults("Plot")): id,
               kind (see Kinds / plotKinds), enabled, source, units,
               channels, ref, window, selection, bins, baseline, layout,
-              withRaster, histStyle, maskAfterStop, param, seriesParam, value,
-              order, metric, correlation, style
+              withRaster, rasterSort, histStyle, fill, fillAlpha, normalize, stack,
+              stackSpacing, maskAfterStop, param, seriesParam, value,
+              order, metric, correlation, measure, auroc, waveform,
+              aesthetics, style
     Export    figure files: Formats (png / eps / svg / pdf), Folder and
               FilenamePattern with tokens, Dpi, FigureSizeCm
     Report    one HTML and / or multi-page PDF report per run (or per
@@ -249,7 +252,7 @@ Source: [analysis/@EphysAnalysisConfig/defaults.m](https://github.com/dstolz/eph
   Config sections   Source, Defaults, Export, Report, Plot (one entry of
                     Plots)
   Building blocks   EventRef, EpochWindow, TrialSelection, UnitSelection,
-                    Style
+                    Style, Auroc, Waveform
 
   See also EphysAnalysisConfig, EphysAnalysisConfig.normalizeSection.
 ```
@@ -337,7 +340,8 @@ Source: [analysis/@EphysAnalysisConfig/normalizePlot.m](https://github.com/dstol
   the string "default" -- use the config's Defaults.EventRef /
   Defaults.Window / Defaults.Selection (see plotFor) -- or a struct,
   normalized as an EventRef / EpochWindow / TrialSelection. An empty value
-  means "default".
+  means "default". aesthetics is a list of rules (role, group, property,
+  value), normalized by PlotAesthetics.normalizeRules.
 
   See also EphysAnalysisConfig.defaults, EphysAnalysisConfig.plotFor.
 ```
@@ -533,17 +537,34 @@ Source: [analysis/@EphysAnalysisConfig/validate.m](https://github.com/dstolz/eph
     Defaults  the event reference, window and selection are valid (a
               filter that does not parse is a warning: it is checked
               against each dataset's trials when it runs)
-    Plots     at least one enabled; kind is one of Kinds; source fits the
+    Plots     at least one enabled; ids stay distinct as file names
+              ({Plot} replaces characters outside A-Z a-z 0-9 _ - . by
+              "_", and Windows ignores case); kind is one of Kinds; source fits the
               kind (units / detected for spike kinds, LFP / MUA / SPIKE /
               AUX for signal kinds); layout fits the kind; "between"
               windows only for rate / tuning / corrmap, and with a stop
               event; tuning names its parameter; groupBy <= 2; BinSec > 0;
               pre <= post; baseline mode fits the kind and its window is
-              [b0 b1] with b0 < b1; psth histStyle; probemap value;
-              heatmap order; corrmap order, metric and correlation; style
+              [b0 b1] with b0 < b1; psth histStyle, normalize,
+              fillAlpha (0-1 or NaN) and stackSpacing (> 0); probemap value;
+              heatmap order ("modulation" with an auROC baseline);
+              corrmap metric and correlation; a baseline Mode "auroc"
+              (psth and heatmap of spikes) and its auroc settings
+              (method, windows, whole-bin window and step, modulation
+              window, cutoff, threshold, test, nResamples, correction,
+              alpha, modulatedOnly with a cutoff, the toolbox); an
+              enabled units.response test (test, param, windows,
+              direction, correction, alpha, test "auroc"'s settings, and
+              the Statistics and Machine Learning Toolbox it needs);
+              a waveform mode other than off: its location, scale (0-3)
+              and maxSpikes, and a warning when the plot draws no unit
+              tiles (a raster, a PSTH or tuning grid of spikes); style
               values
     Export    formats are png / eps / svg / pdf; Dpi, FigureSizeCm; the
-              folder and file-name patterns use known tokens
+              folder and file-name patterns use known tokens; a warning
+              when the files of two enabled plots, or of two datasets,
+              would get the same names (no {Plot} -- or {Kind} for plots
+              of different kinds -- no {Name} / {OutputFolder})
     Report    Format html / pdf / both; EmbedFormat png / svg; Dpi;
               FileName; the folder pattern
 

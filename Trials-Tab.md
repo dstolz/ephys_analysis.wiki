@@ -1,155 +1,169 @@
-The **Trials** tab pairs each Epsych2 trial with an interval of the trial digital line in the recording. You check the result and approve it. The approved pairing gives every trial its onset and offset on the recording's clock, in seconds and in samples. Those land in `<Name>_behavior.mat`.
+<!-- Generated from documentation/EphysPipelineApp.md ("## Trials") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
-A dataset needs an associated Epsych2 session first; see [Behavior (Epsych2) sessions](Project-Tab#behavior-epsych2-sessions). A session copied by the [Copy tab](Copy-Tab) has its behavior file in the recording folder, and Scan associates it on its own.
+# Trials
 
-With many datasets, you need not open each one: **Prefetch ticked** reads the digital lines of every ticked dataset in one go, and with **Auto approve when the counts match** on, every pairing that needs no cuts is approved on the way. Only the ones left over need a look here.
+Review how each trial is paired with an interval of the trial digital line,
+and approve it ([How trials are paired](#how-trials-are-paired)). The
+approved pairing gives every trial its onset and offset on the recording's
+clock, in seconds and in samples, which `<Name>_behavior.mat` holds. The
+trials come from the dataset's trial source: its Epsych2 session
+([Behavior (Epsych2) sessions](Project-Tab#behavior-epsych2-sessions)), or, for a TDT
+block without one, the epocs of the store named as the trial line
+(`EphysDataset.behaviorSource`; those pair one to one with their own line and
+are approved as paired). A dataset with neither has nothing to load.
 
-![Trials tab with an approved pairing: 12 trials, 12 intervals](images/app-trials-clean.png)
+With many datasets, **Prefetch ticked** reads the digital lines of every
+ticked dataset in one go, and with **Auto approve when the counts match** on,
+every pairing that needs no cuts is approved on the way. Only the ones left
+need a look here.
+
+![The Trials tab with an approved pairing: 12 trials, 12 intervals](images/app-trials-clean.png)
+
+| Control | What it does |
+| --- | --- |
+| Dataset + **Load** | the active dataset. Load reads its digital lines (`digitalEvents`: cached on disk after the first read, kept in memory while it stays active) and pairs the trials in order, reusing the cuts recorded in the manifest when they still match. Choosing another dataset clears the pairing shown, including cuts not yet approved |
+| **Prefetch ticked** | reads and caches the digital lines of every ticked dataset that has a trial source ([Prefetching many datasets](#prefetching-many-datasets)) |
+| **Reset cuts** | shows the pairing without cuts: every trial with every interval in order. It writes nothing: the recorded cuts stay in the manifest until **Approve pairing** or **Mark unreviewed** |
+| **Approve pairing** / **Mark unreviewed** | `setTrialPairing(P, "approved" / "unreviewed")`: saves the shown cuts in the manifest, and rewrites an existing `<Name>_behavior.mat` with them (the status bar says so). Without that file, run the behavior step or press **Write behavior .mat** |
+| **Write behavior .mat** | `behaviorToMat(Pairing=P)` now, without running the step |
+| **Trial source to workspace** | loads the trial source into the base workspace: the associated Epsych2 session file as saved (`Data`, `Info`) as `epsych_<Name>`, or a TDT block's epoc stores (`TDTReader.readEpocs`, one element per store) as `epocs_<Name>`; an alert and the status bar give the variable's name. A variable of that name is replaced |
+| **Behavior to workspace** | loads the `behavior` struct of `<Name>_behavior.mat` (trials with the pairing columns, `info`, `meta`, `pairing`, ...) into the base workspace as `behavior_<Name>`, the same way. The file must exist: run the behavior step or press **Write behavior .mat** first |
+| **Pair trials in the behavior step**, **Trial line** | `Behavior.PairTrials`, `Behavior.TrialLine` |
+| **Auto approve when the counts match** | `Behavior.AutoApprove` (off by default): approve a pairing as soon as it is paired, when it needs no cuts ([Auto approval](#auto-approval)) |
+| Lines table (**Native**, **Name**, **Intervals**, **Inverted**) | one row per digital line: its native name (`DIGITAL-IN-04`, Open Ephys `TTL4`), its name, and its interval count. Edit **Name** to rename a line ([Naming digital lines](#naming-digital-lines)); tick **Inverted** for a line whose TTL logic is inverted ([Line polarity](#line-polarity)) |
+| **Resolve a count mismatch** | four spinners: trials and trial-line intervals to cut from the start and from the end before pairing. They belong to the dataset (its manifest), not to the config; cuts that would drop more than there is are refused. They are enabled once a pairing is loaded |
+| Trials table | trial, `TrialIndex`, interval, onset / offset (s), onset / offset sample, flag (orange = partial: the interval touches the recording start or end; grey = cut; red = unpaired), the other lines overlapping the trial. Click a header to sort, drag it to move the column. Right-click for **Parameter columns** (the loaded trials' parameters in alphabetical order: Epsych2 parameters, or the other epoc stores' values at each trial onset; tick one, e.g. `TrialType` or a response code, to show it after Flag), **Remove "*name*"** (on a parameter column) and **Reset column order**. The chosen parameters and the column order are preferences, so they apply to every dataset and the next session; a parameter a session lacks is not shown there (the menu lists it as *not in these trials*) and returns to its place for sessions that have it. Values that are not one number, text or date per trial are shown as text. A header click's sort is kept when the table refreshes (Load, a cut, a setting or a column change), for every dataset and the next session; the flag colours follow their rows, and right-click → **Clear sort** returns to trial order ([Sorted tables](App-Overview#sorted-tables)) |
+| Plot | the digital lines over the recording: one bar per event, from its onset to its offset. A normal line's bars run from each rising edge to the next falling edge; an inverted line's (row label `(inverted)`) from each falling edge to the next rising edge. The trial line's bars are coloured by pairing state (paired, partial, cut, unpaired), and dotted lines across every row mark its onsets and offsets. Right-click the plot to show or hide those lines (shown by default) and the grid lines (hidden by default), and for **Trial labels**: the loaded trials' parameters in alphabetical order (`TrialIndex` included). A ticked parameter writes each paired trial's value above the trial line, starting at the trial's onset; with several ticked, each label reads `name=value, name=value` in the order ticked, and the plot title names them. **No labels** clears them. Like the table's parameter columns, the choice is a preference: it applies to every dataset and the next session, and a parameter a session lacks is listed as *not in these trials* and not written. Zoom and pan are horizontal only: the mouse wheel zooms time in and out about the cursor, dragging pans time |
+
+The summary line under the buttons says whether the pairing is
+**APPROVED**, **APPROVED automatically (the counts match)**, **recorded, NOT
+REVIEWED** or **NOT RECORDED - review, then Approve**; whether a recorded
+pairing went stale (the session, the trial line, its polarity or its
+intervals changed: its cuts are dropped); and, with a **WARNING**, when the
+numbers of trials and intervals differ, naming any partial intervals.
+Changing a setting or a cut re-pairs at once. Cuts are not saved until you
+press **Approve pairing** (or **Mark unreviewed**).
+
+![The Trials tab with a count mismatch: 12 trials, 10 intervals, the first partial](images/app-trials-mismatch.png)
 
 ## How trials are paired
 
-Epsych2 holds a digital line high for the duration of every trial: `InTrial` by default, recorded as an Intan digital input of the same name (on Open Ephys, a TTL line you [name](#naming-digital-lines) `InTrial`). The pairing rule is deliberately simple:
+Epsych2 holds a digital line on for the duration of every trial: `InTrial` by
+default, recorded as an Intan digital input of that name (on Open Ephys, a TTL
+line you [name](#naming-digital-lines) `InTrial`). The rule
+([details](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#pairing-trials-with-the-trial-line)):
 
-- **In order.** Trial 1 pairs with the first interval of the trial line, trial 2 with the second, and so on. The Epsych2 computer timestamps are **not** used. Every interval is assumed to be one trial.
-- **Count check.** The only thing to verify is that the number of Epsych2 trials equals the number of intervals. When they differ, the first `min(trials, intervals)` still pair in order, and the summary shows a red **WARNING**.
-- **Cuts resolve a mismatch.** You drop trials or intervals from the **start** or the **end** before pairing. Cuts belong to the dataset: they are saved in its manifest, not in the config.
-- **Edge intervals.** An interval that begins at the first sample of the recording, or ends at the last, is **partial**. The line was already on when the recording started, or still on when it stopped. Partial intervals are flagged, and the warning names them, because they are usually what has to be cut.
-
-Typical causes of a mismatch:
+- **In order.** Trial 1 pairs with the first interval of the trial line,
+  trial 2 with the second, and so on. The Epsych2 timestamps are not used:
+  every interval is taken to be one trial.
+- **Count check.** The only thing to check is that the numbers of trials and
+  intervals are equal. When they differ, the first `min(trials, intervals)`
+  still pair in order, and the summary warns.
+- **Cuts resolve a mismatch.** Trials or intervals are dropped from the start
+  or the end before pairing (**Resolve a count mismatch**). Cuts belong to the
+  dataset: they are saved in its manifest, not in the config.
+- **Edge intervals.** An interval that begins at the first sample of the
+  recording, or ends at the last, is partial: the line was already on when
+  the recording started, or still on when it stopped. Partial intervals are
+  flagged, and the warning names them, because they are usually what has to
+  be cut.
 
 | What happened | What you see | Cut |
 | --- | --- | --- |
-| Recording started after the behavior session began | fewer intervals; the first may be partial | the trials that ran before the recording started, from the start. A partial first interval is the trial the recording started in: cut it as well, or keep it paired with its trial |
-| Recording stopped before the session ended | fewer intervals; the last may be partial | the last trials, and a partial last interval, from the end |
-| The line pulsed once before the first trial (e.g. when the protocol loaded) | one extra short interval | one interval from the start |
-| An inverted line idle at its active level before Epsych2 started | an extra partial first interval | one interval from the start |
+| the recording started after the session began | fewer intervals; the first may be partial | the trials that ran before the recording, from the start. A partial first interval is the trial the recording started in: cut it as well, or keep it paired with its trial |
+| the recording stopped before the session ended | fewer intervals; the last may be partial | the last trials, and a partial last interval, from the end |
+| the line pulsed once before the first trial | one extra short interval | one interval from the start |
+| an inverted line was at its active level before Epsych2 started | an extra partial first interval | one interval from the start |
 
-## Controls
+The [synthetic test project](Synthetic-Tab#synthetic-test-project) has one dataset of each
+of the first three kinds, and a clean one.
 
-| Control | Effect |
-| --- | --- |
-| **Dataset** | the active dataset |
-| **Load** | reads the dataset's digital lines and pairs its trials. Recorded cuts are reused when they still match. The digital lines are cached in `<Name>_events.mat` after the first read |
-| **Prefetch ticked** | reads and caches the digital lines of every ticked dataset that has an Epsych2 session ([below](#prefetching-many-datasets)) |
-| **Reset cuts** | shows the pairing with no cuts. Writes nothing: the recorded cuts stay in the manifest until you approve or mark unreviewed |
-| **Approve pairing** | saves the shown cuts in the manifest with status `approved` |
-| **Mark unreviewed** | saves the shown cuts with status `unreviewed` |
-| **Write behavior .mat** | writes `<Name>_behavior.mat` with the shown pairing now, without running the behavior step |
-| **Epsych2 to workspace** | loads the session file as saved (`Data`, `Info`) into the base workspace as `epsych_<Name>`. Characters that are not valid in a variable name become `_` |
-| **Behavior to workspace** | loads the `behavior` struct of `<Name>_behavior.mat` into the base workspace as `behavior_<Name>`. The file must exist |
+![The Trials tab after cutting three trials and one interval from the start](images/app-trials-resolved.png)
 
-**Reset cuts**, **Approve pairing**, **Mark unreviewed** and **Write behavior .mat** are enabled once a pairing is shown. The cut spinners are enabled after **Load**.
+## Auto approval
 
-### Digital lines and pairing panel
+With **Auto approve when the counts match** ticked (`Behavior.AutoApprove`,
+off by default), a pairing is approved as soon as it is paired (**Load**, a
+setting change, **Prefetch ticked**, the behavior step) when it is not
+approved yet, it cuts nothing, and the trials and the trial-line intervals
+are equal in number, at least one
+(`EphysDataset.autoApproveTrialPairing`). The manifest marks the approval as
+automatic (`auto_approved`), the summary reads *APPROVED automatically (the
+counts match)* and the Project table *pairing approved (auto)*; an existing
+`<Name>_behavior.mat` is rewritten with the approved pairing. A count
+mismatch, and a pairing whose cuts resolved one, still need **Approve
+pairing**: those cuts are yours to approve. **Reset cuts** and cut edits never
+approve; approving by hand replaces the automatic mark.
 
-| Control | Effect | Config field |
-| --- | --- | --- |
-| **Pair trials in the behavior step** | the behavior step pairs trials when it runs | `Behavior.PairTrials` |
-| **Auto approve when the counts match** | approve a pairing as soon as it is paired, when it needs no cuts ([below](#auto-approval)). Off by default | `Behavior.AutoApprove` |
-| **Trial line** | the digital line that marks trials (default `InTrial`) | `Behavior.TrialLine` |
-| lines table: **Native**, **Name**, **Intervals**, **Inverted** | every digital line: its native (hardware) name, the name it goes by, and its interval count. Edit **Name** to rename a line ([below](#naming-digital-lines)). Tick **Inverted** for lines whose TTL logic is inverted ([below](#line-polarity)) | `Signals.LineNames`, `Signals.InvertedLines` |
-| **Resolve a count mismatch (this dataset)** | four spinners: Epsych2 trials and trial-line intervals to cut from the **start** and the **end**. Cutting more than there is is refused | the dataset's manifest |
+Equal counts do not prove the pairing right: a missing trial at one end and a
+spurious pulse at the other also give equal counts. Leave the box off to look
+at every dataset.
 
-Changing a setting or a cut re-pairs at once. Cuts are only saved when you press **Approve pairing** or **Mark unreviewed**.
+## Naming digital lines
 
-### Auto approval
+Every digital line has a native name, from the hardware (Intan
+`DIGITAL-IN-04`, Open Ephys `TTL4`), and a name it goes by. Intan RHX names
+the lines at acquisition (`InTrial`); Open Ephys does not, so its lines are
+`TTL1`, `TTL2`, ... until you name them. Editing a line's **Name** in the
+lines table writes a `Signals.LineNames` entry `native=name` (`TTL4=InTrial`),
+which is part of the config, so it applies to every dataset. A name equal to
+the line's default, or a blank cell, removes the entry. A name must be a valid
+MATLAB name, and two lines cannot share one. The pairing is redone at once
+from the lines already read, without reading the recording again, and the
+trial line and the inverted lines follow the new name
+([Digital-line names](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#digital-line-names)). Names apply to
+the pairing and to the events the Signals step writes, and so to the exports.
 
-With **Auto approve when the counts match** ticked, a pairing is approved the moment it is paired (on **Load**, a setting change, **Prefetch ticked**, or in the behavior step) when all of these hold:
+## Line polarity
 
-- it cuts nothing;
-- the Epsych2 session has as many trials as the trial line has intervals (at least one);
-- it is not approved already.
-
-The manifest marks such an approval as automatic. The summary line then reads **APPROVED automatically (the counts match)**, and the Project table's **Behavior** column `pairing approved (auto)`. A count mismatch still needs you, and so does a pairing whose cuts resolved one: those cuts are yours to approve. **Reset cuts** and cut edits never approve anything. Approving by hand replaces the automatic mark.
-
-Equal counts do not prove the pairing is right: a missing trial at one end and a spurious pulse at the other would also give equal counts. Leave the box off if you want to look at every dataset. The synthetic project's `clean` dataset is approved this way when the box is ticked.
-
-### Naming digital lines
-
-Every digital line has a native name, from the hardware (Intan `DIGITAL-IN-04`, Open Ephys `TTL4`), and a name it goes by. Intan RHX lets you name the lines at acquisition (`InTrial`); Open Ephys does not, so its lines are `TTL1`, `TTL2`, … until you name them.
-
-Type a name in the **Name** cell of the lines table. That writes an entry `native=name` into `Signals.LineNames` (for example `TTL4=InTrial`), which is part of the config, so it applies to every dataset. The pairing is redone at once from the lines already read, without reading the recording again. The trial line and the inverted lines follow the new name. Setting the name back to the line's default, or clearing the cell, removes the entry. A name must be a valid MATLAB name, and two lines cannot share one.
-
-Names apply everywhere events are produced: the pairing, the events in the Signals step's files, and so the exports. The Signals tab's **Label field** does not undo them.
-
-### Prefetching many datasets
-
-**Prefetch ticked** reads the digital lines of every ticked dataset (Select column of the Project table) that has an Epsych2 session, one after the other, and caches each in `<Name>_events.mat`. A later **Load**, the pairing and the behavior step then take them from the cache instead of reading the recording. A dataset whose cache is still current is only checked. Datasets without a session are skipped; with nothing ticked, the button asks you to tick some.
-
-- The progress dialog names the dataset and the file being read. **Cancel** stops before the next file and keeps what was cached.
-- With **Auto approve when the counts match** on, each dataset is also paired, and the pairings that qualify are approved.
-- The status bar sums it up: how many were read, already cached, skipped or failed and, with auto approval, how many were approved automatically, already approved, or need review. An alert lists the pairings that need review (with the reason, e.g. `12 trial(s) vs 10 interval(s)`) and any failures.
-
-Reading the lines is the slow part of the Trials tab, so prefetching a day's recordings while you do something else makes the review itself quick.
-
-### Line polarity
-
-Readers return every digital line as its high runs. For a line in **Inverted** (`Signals.InvertedLines`), the line is "on" while **low**:
+Readers return every digital line as its high runs. A line ticked
+**Inverted** (`Signals.InvertedLines`) is on while low:
 
 | Polarity | On while | Onset | Offset |
 | --- | --- | --- | --- |
 | normal (default) | high | rising edge | last high sample |
 | inverted | low | falling edge | last low sample |
 
-An inverted line's intervals are the complement of its high runs, so a low stretch at either end of the recording counts as a (partial) interval. Polarity applies everywhere events are produced, not only to the pairing: the events in the Signals step's files, and so the exports. Turning a line's polarity back brings its approved pairing back.
+An inverted line's intervals are the complement of its high runs, so a low
+stretch at either end of the recording counts as a (partial) interval. The
+plot labels the line `(inverted)`. Polarity applies to the pairing and to the
+events the Signals step writes, and so to the exports
+([Digital-line polarity](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#digital-line-polarity)). Setting a
+line's polarity back brings its approved pairing back.
 
-## The summary line
+## Prefetching many datasets
 
-The line under the buttons says:
+**Prefetch ticked** reads and caches the digital lines of every ticked
+dataset (Project tab) that has a trial source (an Epsych2 session or TDT
+epocs), one after the other (`digitalEvents` for each), so a later **Load**,
+the pairing and the behavior step take them from `<Name>_events.mat` instead
+of reading the recording. A dataset whose cache is still current is only
+checked. With nothing ticked, it asks you to tick some.
 
-- whether the pairing is **APPROVED**, **APPROVED automatically (the counts match)**, **recorded, NOT REVIEWED** or **NOT RECORDED - review, then Approve**;
-- how many trials paired with how many intervals, and the cuts;
-- whether a recorded pairing went **stale**. A pairing is stale when the session, the trial line, its polarity or its intervals changed; its cuts are then dropped;
-- a **WARNING** when the counts differ, naming any partial intervals.
+- The progress dialog names the dataset and the file being read; **Cancel**
+  stops before the next file and keeps what was cached.
+- With **Auto approve when the counts match** on, each dataset is also paired,
+  and a pairing that qualifies is approved.
+- The status bar sums it up: read, already cached, skipped for want of a trial
+  source, failed; with auto approval, approved automatically, already
+  approved, need review. An alert lists the pairings that need review (with
+  the reason, e.g. `12 trial(s) vs 10 interval(s)`) and any failures.
 
-![Trials tab showing a count mismatch: 12 trials, 10 intervals, the first partial](images/app-trials-mismatch.png)
-
-## The trials table
-
-![Trials tab after cutting three trials and one interval from the start](images/app-trials-resolved.png)
-
-| Column | Meaning |
-| --- | --- |
-| **Trial** | the row number in the Epsych2 session |
-| **TrialIndex** | Epsych2's trial index |
-| **Interval** | the trial-line interval paired with the trial (`NaN` when cut or unpaired) |
-| **Onset (s)**, **Offset (s)** | on the recording clock |
-| **Onset sample**, **Offset sample** | 1-based samples at the recording rate |
-| **Flag** | `ok`; `partial` (orange: the interval touches the recording start or end); `cut` (grey); `unpaired` (red) |
-| parameter columns | Epsych2 parameters you add (below) |
-| **Other lines** | the other digital lines active during the trial, with their interval counts |
-
-Right-click the table:
-
-- **Parameter columns** lists the session's Epsych2 parameters alphabetically. Tick one (e.g. `TrialType` or a response code) to show it after **Flag**. A parameter the session lacks is listed as *not in this session*.
-- **Remove "*name*"**, on a parameter column, removes it.
-- **Reset column order** undoes column drags.
-
-The chosen columns and the column order are preferences, so they apply to every dataset and the next session. Click a header to sort; the sort is not kept when the table refreshes.
-
-## The digital-lines plot
-
-The plot draws every digital line over the recording, one bar per event from onset to offset.
-
-- The trial line's bars are coloured by pairing state: **paired**, **partial (recording edge)**, **cut** and **unpaired**.
-- Dotted lines mark its onsets and offsets across every row.
-- An inverted line is labelled `(inverted)` and its bars run from each falling edge to the next rising edge.
-- The mouse wheel zooms time about the cursor, and dragging pans time.
-
-Right-click the plot:
-
-- **Trial onset / offset lines** (shown by default) and **Grid lines** (hidden by default) toggle those overlays.
-- **Trial labels** writes each paired trial's value of the ticked Epsych2 parameters above the trial line. With several ticked, each label reads `name=value, name=value`. **No labels** clears them. The choice is a preference.
+Reading the lines is the slow part of the Trials tab, so prefetching a day's
+recordings first makes the review itself quick.
 
 ## What gets written
 
 | Action | Writes |
 | --- | --- |
-| **Load**, **Prefetch ticked** | `<output folder>/<Name>_events.mat`: a cache of the raw digital lines, keyed by the recording files, sample count and label field |
-| **Approve pairing** / **Mark unreviewed**, or an automatic approval | the dataset's manifest: status, cuts, whether the approval was automatic, a fingerprint of the session and the trial line, a summary |
+| **Load**, **Prefetch ticked** | `<output folder>/<Name>_events.mat`: a cache of the raw digital lines |
+| **Approve pairing** / **Mark unreviewed**, or an automatic approval | the dataset's manifest: the status, the cuts, whether the approval was automatic, a fingerprint of the session and the trial line, a summary |
 | editing a line's **Name** or **Inverted** | the config (`Signals.LineNames`, `Signals.InvertedLines`): save it to keep the change |
-| **Write behavior .mat**, or the behavior step with **Write behavior .mat** on | `<output folder>/<Name>_behavior.mat`: the session's trials with the pairing columns (`TrialOnset`, `TrialOffset`, sample columns at the recording rate and at each derived-signal rate, `PairingFlag`, `TrialEvents`, …) and a `pairing` summary. See [Output files](Output-Files#behavior) |
+| **Write behavior .mat**, or the behavior step with **Write behavior .mat** on | `<output folder>/<Name>_behavior.mat`: the trials with the pairing columns (`TrialOnset`, `TrialOffset`, sample columns at the recording rate and at each derived signal's rate, `PairingFlag`, `TrialEvents`, ...) and a `pairing` summary ([format](File-Formats#behavior-mat-ephysdatasetbehaviortomat-the-behavior-step)) |
 
-In a pipeline run, the behavior step reuses a recorded pairing that still matches (result status `approved` or `needs review`) and records any other as unreviewed, or approves it automatically (`auto-approved`) when **Auto approve when the counts match** is on and it qualifies. A mismatch shows as a `count mismatch` result row and a `WARNING` log line. Exports are never blocked by an unreviewed pairing: the review is yours to do.
-
-For scripting the same pairing, see [Behavior and trial pairing](Behavior-and-Trial-Pairing).
+In a run, the behavior step reuses a recorded pairing that still matches
+(result `approved` or `needs review`) and records any other as unreviewed, or
+approves it (`auto-approved`) when **Auto approve when the counts match** is
+on and it qualifies. A mismatch is a `count mismatch` result row and a
+`WARNING` log line. Exports are never blocked by an unreviewed pairing: the
+review is yours to do.

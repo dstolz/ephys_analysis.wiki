@@ -5,15 +5,15 @@
 ```matlab
 P = EphysProject("D:\EPHYS\SUBJ-ID-1255");   % finds every recording folder below, recursively
 P = EphysProject(root, Recursive=false);      % only root and the folders directly in it
-P = EphysProject(root, ReaderOptions=cfg.Acquisition);   % Open Ephys recording mode, node, stream
+P = EphysProject(root, ReaderOptions=cfg.Acquisition);   % Open Ephys recording mode, node, stream; TDT stream
 P.refresh();                                  % read headers, restore each manifest, rewrite it
 P.NumDatasets
 T = P.gatherMetadata();                       % one table row per dataset
 ```
 
-`refresh` is what the GUI's **Scan** does, so a script sees the same state as the app: probe assignments, excluded channels, manual artifact periods, sorted-output folders, behavior associations and approved trial cuts all come back from the manifests. A dataset with no behavior file also takes the one Epsych2 session file at the top of its own folder (`associateFolderBehavior`), which is where the Copy tab puts it, so copied sessions are associated without any `Behavior.SearchDirs`.
+`refresh` is what the GUI's **Scan** does, so a script sees the same state as the app: probe assignments, excluded channels, the channels left out of the common reference, manual artifact periods and hand-moved artifact bounds, sorted-output folders, behavior associations and approved trial cuts all come back from the manifests, as recorded, even while a file or folder they name is not there. A dataset with no behavior file also takes the one Epsych2 session file at the top of its own folder (`associateFolderBehavior`), which is where the Copy tab puts it, so copied sessions are associated without any `Behavior.SearchDirs`. With `Probe.AutoAssign` on, the app's Scan also applies the probe rules; from a script, `EphysPipeline.assignProbeRules(P.Datasets, subjects, probes)` does (a dataset's own probe is never replaced).
 
-Recordings are found through the reader registry: folders holding `*.rhd` files (Intan), a `recording.json` (the universal binary format), or an Open Ephys GUI session (the folder holding `Record Node <id>`). The Record Node, experiment and recording folders inside a session are never datasets.
+Recordings are found through the reader registry: folders holding `*.rhd` files (Intan), a `recording.json` (the universal binary format), an Open Ephys GUI session (the folder holding `Record Node <id>`), or a TDT Synapse block (the folder holding a `*.tsq`, or `*.sev` files). The Record Node, experiment and recording folders inside a session, and a TDT tank folder, are never datasets.
 
 ```matlab
 P.datasetKeys()                        % "SUBJ-ID-1255_260908_103949", or "sub/dir/name"
@@ -30,14 +30,14 @@ Shared settings (`ProbeFile`, `PythonExe`, `CondaEnv`, `OutputRoot`, `NamePatter
 ds = EphysDataset("D:\EPHYS\SUBJ-ID-1255\SUBJ-ID-1255_260908_103949");
 ds.Fs, ds.NumChannels, ds.Duration, ds.NumSamples
 ds.RecordingFormat        % "traditional" | "one-file-per-signal" | "one-file-per-channel" | "binary"
-                          % | "openephys-binary" | "openephys-legacy" | "openephys-nwb"
-ds.ChannelNumbers         % 0-based hardware numbers: what a probe chanMap refers to
+                          % | "openephys-binary" | "openephys-legacy" | "openephys-nwb" | "tdt"
+ds.ChannelNumbers         % 0-based hardware numbers (units.channelNumber); a probe chanMap indexes .bin rows, not these
 ds.Files                  % the recording's files
 ds.PerFile                % per-file header summary
 ds.outputFolder()         % where outputs go (OutputDir, or the recording folder)
 ```
 
-Useful properties to set: `ProbeFile`, `ExcludeChannels`, `OutputDir`, `PythonExe`, `CondaEnv`, `ManualArtifacts`, `ArtifactConfig`, `SIConfig`, `BehaviorFile`, `TrialConfig`, `NamePattern`, `ReaderOptions`. `ds.writeManifest()` saves the per-recording ones. `EphysDataset(folder, ReaderOptions=cfg.Acquisition)` passes the reader options at construction; assigning a different `ReaderOptions` later drops the reader, so the next access rebuilds it.
+Useful properties to set: `ProbeFile`, `ExcludeChannels`, `ReferenceExclude`, `OutputDir`, `PythonExe`, `CondaEnv`, `Scale` (`.bin` units per µV; `NaN`, the default, keeps the recording's own resolution when it can), `ManualArtifacts`, `ArtifactConfig` (artifact detection, the fill and the common reference), `BehaviorFile`, `TrialConfig`, `NamePattern`, `ReaderOptions`. `ds.writeManifest()` saves the per-recording ones. `EphysDataset(folder, ReaderOptions=cfg.Acquisition)` passes the reader options at construction; assigning a different `ReaderOptions` later drops the reader, so the next access rebuilds it.
 
 ### Reading data
 
@@ -62,13 +62,28 @@ end
 
 The digital lines are named after reading: a `LineNames` entry when there is one, else the custom name (`LabelField = "custom"`) or the native one (`"native"`). Both default to `ds.TrialConfig`, which the pipeline fills from `Signals.LabelField` / `Signals.LineNames`. Open Ephys lines have only native names (`TTL1`…), so name them with `LineNames` ([Pipeline configs](Pipeline-Configs#naming-digital-lines)).
 
-`ds.readWindowUV(sampleOffset, nSamp)` reads an arbitrary window when the reader supports random access (`ds.supportsRandomAccess()`: split Intan layouts, the binary format and Open Ephys sessions).
+`ds.readWindowUV(sampleOffset, nSamp)` reads an arbitrary window when the reader supports random access (`ds.supportsRandomAccess()`: every built-in reader, so every Intan layout, the binary format, Open Ephys sessions and TDT blocks).
+
+`readChunkUV` and `readWindowUV` subtract the dataset's common reference ([below](#common-reference)); pass `Reference=false` for the recording as stored. `readData` always returns it as stored.
 
 ### Filtering
 
 ```matlab
 Y = ds.filterContinuous(X, Type="bandpass", Cutoff=[300 6000], Order=4);   % zero-phase Butterworth
 ```
+
+### Common reference
+
+```matlab
+ds.ArtifactConfig.Reference = "cmr";            % "none" | "car" (mean) | "cmr" (median); a pipeline sets it from cfg.Reference
+X  = ds.readChunkUV(plan(1));                   % referenced
+X0 = ds.readChunkUV(plan(1), Reference=false);  % as stored
+ch = ds.referenceChannels();                    % the channels it is taken over
+[bad, info] = ds.suggestReferenceExclude();     % channels outside 0.3-2 x the median noise floor; changes nothing
+ds.ReferenceExclude = bad;  ds.ReferenceExcludeSource = "manual";  ds.writeManifest();
+```
+
+The reference is subtracted once, sample by sample, from every channel, and taken over every channel except `ExcludeChannels` and `ReferenceExclude` (a channel left out is still referenced). Every streaming method reads through it: artifact detection (except the `"commonmode"` detector, which looks for the very mean the reference subtracts), `toBin` (so `runKilosort` turns Kilosort4's own `do_CAR` off), `detectSpikes` and the noise levels of the artifact fill. `deriveSignals` subtracts it from the signals its `referenceSignals` option names (MUA and SPIKE by default, not the LFP). A dataset whose `ReferenceExcludeSource` is still `""` takes the suggestion when its first referenced read starts.
 
 ### Artifacts
 
@@ -79,12 +94,13 @@ ds.ArtifactConfig = cfg;
 
 S  = ds.analyzeArtifacts();                  % stream the recording and report; writes nothing
 ds.addArtifact(120.5, 121.2);                % a manual period, seconds
+ds.setArtifactAdjustment(S.intervals(3, :), S.intervals(3, :) + [-0.01 0.02]);   % widen a detected artifact by hand
 ds.writeManifest();
-iv = ds.artifactIntervals();                 % manual + automatic, merged, [k x 2] seconds
+iv = ds.artifactIntervals();                 % manual + automatic, merged, [k x 2] half-open [t0 t1) seconds
 iv = ds.artifactIntervals(IncludeAuto=false, UseParallel=true);
 ```
 
-On an in-memory block: `[mask, intervals, stats] = ds.detectArtifacts(X)` and `Y = ds.blankArtifacts(X, mask)`.
+On an in-memory block: `[mask, intervals, stats] = ds.detectArtifacts(X)` and `Y = ds.blankArtifacts(X, mask, Fill="noise")`. The periods reach every signal derived from the recording: sorting erases them in its `.bin` (`ArtifactConfig.Fill`: a line across each period plus Gaussian noise at the recording's own level by default, or `"zero"`), `deriveSignals` erases them before filtering (its `artifactIntervals` option), `spikesToMat` rejects the events inside them or erases them first (`ArtifactMode`), and `eventEpochs` leaves out of the signals the epochs that touch one (`Artifacts="drop"`).
 
 ### Spike detection
 
@@ -95,41 +111,37 @@ ts = ds.detectSpikes();                                            % whole recor
 ```
 
 - `ts{c}` holds channel *c*'s spike times in seconds; waveforms are extracted only when you ask for a second output or pass `Waveforms=true`.
-- Over the whole recording, the data is streamed; thresholds are estimated **per chunk**, and chunk joins are not detection boundaries.
+- Over the whole recording, the data is streamed; thresholds are estimated **per chunk** by default, and chunk joins are not detection boundaries. `ThresholdScope="recording"` measures each channel's noise over the whole recording first (a second pass) and detects with one threshold per channel.
+- `ArtifactIntervals=` erases those periods before detection: they stay out of the thresholds and never cross one.
 - `UseParallel=true` spreads chunks over a process pool and gives identical results.
 
 `info` reports the parameters actually used, the per-channel thresholds, noise estimates, counts and rates.
 
 ### Spike sorting from a script
 
-The pipeline's engine, straight from the raw recording:
+Kilosort4 runs natively, on a `.bin` the dataset writes from the recording:
 
 ```matlab
 ds.ProbeFile = "C:\src\ephys_analysis\pipeline\probes\H64LP_4x16lin_probemap.json";
 ds.PythonExe = "C:\Users\me\miniconda3\envs\kilosort\python.exe";
 ds.ExcludeChannels = [5 17];
-res = ds.runSpikeInterface(DryRun=true);       % write si_config.json + the driver, don't launch
-res = ds.runSpikeInterface();                  % run and wait
-res = ds.runSpikeInterface(Wait=false);        % launch in the background
-```
-
-The native engine (`Sorting.Engine = "kilosort"` in a config) runs Kilosort4 on a `.bin`, without SpikeInterface:
-
-```matlab
-res  = ds.runKilosort(DryRun=true);            % write settings.json + run_ks4.py, don't launch
-res  = ds.runKilosort();                       % write <output folder>/<Name>.bin (artifacts zeroed), then sort
+res  = ds.runKilosort(DryRun=true);            % write settings.json + run_ks4.py into kilosort4\dryrun, don't launch
+res  = ds.runKilosort();                       % write the .bin (artifact periods erased), then sort and wait
+res  = ds.runKilosort(Wait=false);             % ... in the background
 info = ds.toBin();                             % just the .bin + its JSON sidecar
 res  = ds.runKilosort(BinFile=info.filename);  % sort an existing .bin as it is
 ```
 
-It applies none of the `SIConfig` preprocessing (Kilosort4 still filters and references itself), and the probe's `chanMap` indexes `.bin` rows directly. Both engines take `ExtraSettings`, `ArtifactIntervals`, `DryRun`, `Wait`, `Device` and `Launch`, and both refuse to run when the artifact intervals cover more than half the recording (`EphysDataset.MaxSilencedFraction`): `runKilosort` checks in MATLAB (`EphysDataset:runKilosort:MostlySilenced`), `runSpikeInterface` in its Python driver.
+The `.bin` is `ds.BinFile`: `<output folder>/<Name>.bin` with its `<Name>.json` sidecar, or `<Name>_ks4.bin` / `<Name>_ks4.json` when `<Name>.bin` or `<Name>.json` is one of the recording's own files (a universal-format recording with its outputs next to it). It carries the common reference of `ArtifactConfig.Reference` (Kilosort4's own `do_CAR` is then off) and the artifact periods erased as `ArtifactConfig.Fill` says. It keeps the recording's own resolution when it can (`Scale = NaN`: `ds.binScale()`; the sidecar's `scale_source` says which), and the probe's `chanMap` indexes its rows directly. `ExtraSettings` (a config's `ks4Settings`) goes to Kilosort4; its `shank_spacing` moves the probe's shanks apart for the sort only ([Kilosort4 notes](Kilosort4-Notes#shank_spacing)). `runKilosort` refuses to run when the artifact intervals cover more than half the recording (`EphysDataset.MaxSilencedFraction`, `EphysDataset:runKilosort:MostlySilenced`).
+
+Everything else goes into `ds.kilosortDir()`, `<output folder>/kilosort4/`: the run files (`settings.json`, `run_ks4.py`, `ks4_launch.cmd` on Windows, `ks4_run.log`, `ks4_status.json`, `ks4_exit.txt`, and a derived `<probe>_excluded.json` or `<probe>_spaced.json`) and Kilosort4's phy output itself (`params.py`, `spike_*.npy`, `templates.npy`, `cluster_*.tsv`, ...). A new sort moves the earlier one's curation (phy labels, unit notes) into `previous_<yyyyMMdd_HHmmss>/` ([folder layout](File-Formats#folder-layout)).
 
 `Launch=false` writes every file of a run (the `.bin` included) and returns without starting it; `launchSorting` starts it later. `Device` picks the GPU (a torch device, passed to the driver as `--device`). Together with [`waitForSortingSlot`](API-Functions#waitforsortingslot), this sorts a batch two at a time, one run per GPU, which is what the pipeline does with `Sorting.MaxConcurrent = 2` and `Sorting.Devices = ["cuda:0" "cuda:1"]`:
 
 ```matlab
 launched = [];
 for d = P.Datasets
-    res = d.runSpikeInterface(Launch=false);                    % the run files
+    res = d.runKilosort(Launch=false);                          % the .bin and the run files
     device = waitForSortingSlot(launched, 2, Devices=["cuda:0" "cuda:1"]);
     res = d.launchSorting(res, Wait=false, Device=device);      % background, on that GPU
     launched = [launched, res];
@@ -138,26 +150,33 @@ end
 EphysDataset.stopSortRun(launched(2).statusFile);                   % end a run that is going
 ```
 
-Then read the units:
+Give each run its own GPU, or keep to one at a time: two Kilosort4 runs on one small GPU can run out of its memory.
+
+Then read the units from the sorting folder, with their quality metrics:
 
 ```matlab
-U = ds.readSortedUnits(Groups=["good" "mua"]);
-U.label(1), U.channel(1), numel(U.times{1})
+U = ds.readSortedUnits(Groups=["good" "mua"], Quality=true);   % Quality: SpikeInterface's metric definitions, computed in MATLAB, cached in quality_metrics.json
+U.label(1), U.channel(1), numel(U.times{1}), U.isiViolationsRatio(1)
+pass = unitQualityPass(U);                   % the default good-unit criteria (unitQualityCriteria)
+writeUnitQualityReport(U);                   % kilosort4/quality_report.html
 ```
 
 ### Derived signals
 
 ```matlab
-[Y, events, info] = ds.deriveSignals(dataTypeOut=["LFP" "MUA"], LFP_Fs=1000);
+[Y, events, info] = ds.deriveSignals(dataTypeOut=["LFP" "MUA"], LFP_Fs=1000, artifactIntervals=ds.artifactIntervals());
 out = ds.toMat(SeparateFiles=true, SignalOptions=struct('dataTypeOut', ["LFP" "AUX"]));
-out = ds.spikesToMat(Source="both");
+out = ds.spikesToMat(ArtifactMode="erase");   % threshold detections only; the units stay in the sorting folder
 out = ds.exportChronux();
 out = ds.exportFieldTrip();
 E   = ds.eventEpochs(EventSource="behavior", Window=[-0.2 0.5]);   % the same data, one epoch per trial
 out = ds.exportEpochs();                                          % E saved as <Name>_epochs.mat
+out = ds.exportKCSD();                                            % <Name>_kcsd.npz for kCSD-python: the LFP on the probe
+out = ds.exportNWB(PythonExe="C:\miniconda3\envs\nwb\python.exe", ...
+      Metadata=struct('Species', "Mus musculus", 'Sex', "F", 'Age', "P90D"));   % <Name>.nwb, checked by nwbinspector
 ```
 
-Each writer returns a struct with the file written, its size and how long it took, and refuses to overwrite unless `Overwrite=true`. The epoch pair is covered in [Analysis toolbox exports](Analysis-Toolbox-Exports#event-organized-epoch-data).
+`deriveSignals` erases the `artifactIntervals` periods (a straight line across each) before any signal is derived and records them in `info.artifacts`, and subtracts the common reference from the signals of `referenceSignals` (MUA and SPIKE by default). Each writer returns a struct with the file written, its size and how long it took, and refuses to overwrite unless `Overwrite=true`. The exporters that write units read them with their quality metrics (`UnitQuality=true`, the default). `exportKCSD` needs the LFP and a probe; `exportNWB` needs a Python with pynwb and nwbinspector ([Installation](Installation#optional-a-python-for-the-nwb-export)). The epoch pair is covered in [Analysis toolbox exports](Analysis-Toolbox-Exports#event-organized-epoch-data); what the [kCSD](File-Formats#kcsd-export-ephysdatasetexportkcsd-the-export-step) and [NWB](File-Formats#nwb-export-ephysdatasetexportnwb-the-export-step) files hold is in File formats.
 
 ### Behavior and trials
 
@@ -165,6 +184,7 @@ Each writer returns a struct with the file written, its size and how long it too
 ds.BehaviorFile = "D:\EPHYS\SUBJ-ID-1255\SUBJ-ID-1255_260908_103949\SUBJ-ID-1255_260908T103844.mat";
 [trials, info, meta] = ds.readBehavior();
 ds.associateFolderBehavior();            % or: take the one session file in the recording folder
+[src, store] = ds.behaviorSource();      % "epsych2", "epocs" (a TDT block's trial-line epoc store) or ""
 P = ds.pairTrials();                     % pair trials with the trial line
 ds.setTrialPairing(P, "approved");       % record the cuts in the manifest
 [P, tf] = ds.autoApproveTrialPairing(P); % or: approve only when the counts match without cuts
@@ -193,10 +213,10 @@ Guidelines that keep a custom step consistent with the pipeline:
 
 | Do | Why |
 | --- | --- |
-| Read through `readData` / `streamPlan` + `readChunkUV` | works for every recording format, and bounds memory |
+| Read through `readData` / `streamPlan` + `readChunkUV` | works for every recording format, and bounds memory; `readChunkUV` sees the common reference the pipeline steps see |
 | Write to `d.outputFolder()` and name files `<Name>_<what>.mat` | `DatasetOutputs` finds them, and output roots keep working |
 | Save with `EphysDataset.saveAtomically(file, S, "-v7.3")` | no half-written file if something fails |
-| Keep a `conversion` struct with `dataset`, `tool` and `created` | provenance, and `DatasetOutputs` uses `dataset` to tell files apart |
+| Keep a `conversion` struct with `dataset`, `tool`, `created`, `sourceFolder` (`d.Folder`) and `provenance` (`ephysProvenance()`) | provenance, and `DatasetOutputs` uses `dataset` and `sourceFolder` to tell files apart |
 | Take a `ProgressFcn` and call it per chunk | your step can report progress and be cancelled |
 | Put per-recording choices in the manifest, everything else in a config section | the GUI and scripts stay in step |
 
@@ -209,19 +229,21 @@ infos   = P.toBinAll(Filter=false);          % .bin for every dataset (errors ar
 T       = P.unitIdentities();                % how each dataset's units will be labelled
 ```
 
-For everything else (sorting with either engine, signals, spikes, exports) use [`EphysPipeline`](Running-Pipelines-from-Scripts), or loop over `P.Datasets` yourself.
+For everything else (sorting, signals, spikes, exports) use [`EphysPipeline`](Running-Pipelines-from-Scripts), or loop over `P.Datasets` yourself.
 
 ## Freeing local disk space
 
-The functions behind the app's [Clean up tab](Clean-Up-Tab) work on any dataset array. `planLocalCleanup` is the preview; `runLocalCleanup` deletes what the plan marks `remove`:
+The functions behind the app's [Clean up tab](Clean-Up-Tab) work on any dataset array. `planLocalCleanup` is the preview; `runLocalCleanup` removes what the plan marks `remove`: it deletes it (the default), sends it to the Recycle Bin (`Method="recycle"`, Windows only) or moves it (`Method="move"`, `Destination=`):
 
 ```matlab
-T = planLocalCleanup(P.Datasets);                              % one row per local file: Action, Category, Reason, ...
-T = planLocalCleanup(P.Datasets, Remove=["sorter_copy" "bin"]); % keep the raw recordings
+T = planLocalCleanup(P.Datasets);                              % one row per local file: Action, Category, Step, Reason, ...
+T = planLocalCleanup(P.Datasets, Remove=["sorter_copy" "bin"]); % keep the raw recordings and the envelopes
+T = planLocalCleanup(P.Datasets, Remove="spikes");              % what one step wrote, to run it again
 R = runLocalCleanup(T, LogFcn=@disp);                          % Status: removed | skipped | failed
+R = runLocalCleanup(T, Method="move", Destination="E:\archive");   % each file to E:\archive\<key>\...
 ```
 
-Three kinds of file can go: `raw` (recording files the Copy tab copied, and only while their source still holds a file of the same size), `sorter_copy` (Kilosort4's `recording.dat` / `temp_wh.dat`) and `bin` (the `.bin` and sidecar `toBin` wrote). Pipeline outputs, sorted output, manifests and Epsych2 files are always kept. Each file is checked again just before it is deleted, and each dataset gets a `<Name>_cleanup.json` record ([File formats](File-Formats#clean-up-record)).
+By default four kinds of file can go: `raw` (recording files the Copy tab copied, and only while their source still holds a file of the same size), `sorter_copy` (Kilosort4's `temp_wh.dat`), `bin` (the `.bin` and sidecar `toBin` wrote) and `envelope` (the Visualize tab's `<Name>_envelope_<what>.dat` caches). `Remove=` can also name the pipeline steps `sorting`, `signals`, `spikes`, `behavior`, `artifacts` and `export`, for everything that step wrote. Manifests, the clean-up record, Epsych2 files, files another recording wrote and the outputs of the steps not named are always kept. Each file is checked again just before it is removed, and each dataset gets a `<Name>_cleanup.json` record ([File formats](File-Formats#clean-up-record)).
 
 ## Related
 

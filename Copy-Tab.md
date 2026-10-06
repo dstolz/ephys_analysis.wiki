@@ -1,170 +1,317 @@
-The **Copy** tab copies a subject's recording sessions from the source (the lab NAS, or any folder tree laid out the same way) to local session folders: by hand, or automatically at an interval with a [scheduled copy](#scheduled-copy). It is the first tab because you normally copy the data before you do anything else with it. If your recordings are already local, skip to the [Project tab](Project-Tab).
+<!-- Generated from documentation/EphysPipelineApp.md ("## Copy") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
-A session is two files written by different programs, possibly on different computers with different clocks:
+# Copy
 
-| Part | Where it is on the source |
+Copies recording sessions from the source to local session folders: by hand,
+or at an interval with a [scheduled copy](#scheduled-copy). Recordings that
+are already local need no copy: start on the [Project](Project-Tab#project) tab. Each
+session is two separate artifacts, written by different software (possibly on
+different PCs and clocks):
+
+| Artifact | Source path |
 | --- | --- |
-| Epsych2 (ePsych) behavior file | `<ePsych root>/<SUBJ>/<SUBJ>_<yyMMdd>T<HHmmss>.mat` |
-| the recording: an Intan RHX recording folder | `<recording root>/<SUBJ>/<SUBJ>_<yyMMdd>_<HHmmss>/` |
-| or an Open Ephys GUI session folder (holding `Record Node <id>`) | `<recording root>/<SUBJ>/<SUBJ>_<yyyy-MM-dd>_<HH-mm-ss>[<appended text>]/` |
+| ePsych behavior file | `<ePsych root>/<SUBJ>/<SUBJ>_<yyMMdd>T<HHmmss>.mat` |
+| Intan RHX recording folder | `<recording root>/<SUBJ>/<SUBJ>_<yyMMdd>_<HHmmss>/` |
+| Open Ephys GUI session folder | `<recording root>/<SUBJ>/<SUBJ>_<yyyy-MM-dd>_<HH-mm-ss>[<appended text>]/` (holding `Record Node <id>`) |
+| TDT Synapse block | `<recording root>/<SUBJ>/<SUBJ>-<yyMMdd>-<HHmmss>/` (a tank named by the subject, holding the block's `.tsq` / `.tev`) |
 
-The tab finds both parts from their names, pairs each recording with its behavior file, and copies each pair to `<Destination>/<SUBJ>/<recording folder name>/`. Nothing on the source is ever modified, renamed, moved or deleted.
+A recording folder is recognised by its name (the name patterns
+`{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}`,
+`{SubjectID}_{Date:yyyy-MM-dd}_{Time:HH-mm-ss}*` and
+`{SubjectID}-{Date:yyMMdd}-{Time:HHmmss}` (TDT), with the subject ID matched
+exactly), and read by whichever reader claims it. A session is copied to
+`<Destination>/<SUBJ>/<recording folder name>/`: the recording folder's
+whole contents (for Open Ephys, the Record Nodes and everything under them),
+the ePsych file under its original name,
+`session_manifest.json` and `session_copy_robocopy.log`. Scanning the
+destination as a project associates that ePsych file with the recording
+(`associateFolderBehavior`), so the **Behavior** column is filled without
+any behavior search folders.
 
-![Copy tab: a scheduled copy that has run, then Find sessions and Preview](images/app-copy-tab.png)
+![The Copy tab after Find sessions and Preview](images/app-copy-tab.png)
 
-## Find the sessions
+The tab only collects
+settings and shows results. The pairing rules are in
+[`findCopySessions`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/findCopySessions.m) and the copy rules in
+[`copySessions`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/copySessions.m), which work the same from a
+script:
 
-1. Enter the **Subject ID** exactly as it appears in the file names, e.g. `SUBJ-ID-1255`. Subjects are matched exactly: `SUBJ-ID-125` never matches `SUBJ-ID-1255_...`.
-2. Pick **From**, and **To** for a range of days. Leave **To** blank (*same day*) for one day. A session that crosses midnight is listed under either day.
-3. Check the three roots:
+```matlab
+T = findCopySessions("SUBJ-ID-1255", "260916");                 % or [datetime datetime]
+T = findCopySessions("SUBJ-ID-12*", "260916");                  % every subject whose folder matches
+T = findCopySessions("", "260916");                             % every subject
+R = copySessions(T(T.Status == "paired", :));               % dry run (the default)
+R = copySessions(T(T.Status == "paired", :), DryRun=false, Verify="hash");
+T = stitchCopySessions(T, [2 3]);                               % one recording, two ePsych files
 
-   | Field | Default |
-   | --- | --- |
-   | **ePsych root** | `S:/RIG3_Backup_2025/epsych_files/Data` |
-   | **Recording roots** | `S:/RIG3_Backup_2025/intan_files/Data`. Several roots are separated by `;` (e.g. an Intan share and an Open Ephys share); **Browse...** adds one to the list |
-   | **Destination** | `D:/EPHYS` |
+[R, job] = copySessions(T, DryRun=false, Background=true);   % returns at once
+while ~job.Done
+    [R, job] = copySessions(job);                           % poll; no waiting
+end
+```
 
-4. Press **Find sessions**. It pairs by name, reads each recording's **Duration** from its headers (for **Min duration**), then the **Trials** of the listed ePsych files. A header that cannot be read is logged and leaves the cell blank.
+`findCopySessions` errors with `findCopySessions:RootNotFound` when a root is
+not a folder (the source drive is not mounted, say). `copySessions` is a dry
+run unless `DryRun=false`. It copies `recording_only` and `epsych_only` rows
+only with `IncludeUnpaired=true`, never copies an ambiguous row, and with
+`MinQuietTime` skips a row whose source changed less than that long ago.
 
-A recording folder is recognised by its name: `<SUBJ>_<yyMMdd>_<HHmmss>` (Intan RHX) or `<SUBJ>_<yyyy-MM-dd>_<HH-mm-ss>` with any appended text (the Open Ephys GUI's session folder), with the subject matched exactly. An Open Ephys session is one row however many recordings it holds: it is copied whole (every Record Node and everything under it), and its duration is that of all its recordings.
+| Control | Meaning |
+| --- | --- |
+| Subject ID, From, To | the subjects and an inclusive range of days (To blank = one day). **Subject ID** takes one or more IDs and patterns separated by spaces or commas. An ID is matched exactly: `SUBJ-ID-125` never matches `SUBJ-ID-1255_...`. In a pattern `*` stands for any run of characters and `?` for any one character, matched against the whole names of the subject folders under the roots (case sensitive, as the file names are): `SUBJ-ID-12*` is `SUBJ-ID-120`, `SUBJ-ID-1255`, ..., `SUBJ-ID-12?` only the 10-character ones. Blank (or `*`) is every subject, i.e. every folder directly under the ePsych root and the recording roots. Each subject is paired on its own, and the table lists one subject after another |
+| ePsych root, Recording roots, Destination | defaults `S:/RIG3_Backup_2025/epsych_files/Data`, `S:/RIG3_Backup_2025/intan_files/Data`, `D:/EPHYS`. **Recording roots** is a list separated by `;` (e.g. an Intan share and an Open Ephys share); its **Browse...** adds a folder to the list. Each box is an editable drop-down: type a folder or pick one of the last 10 entered in that box (typed, picked or browsed to; newest first, each folder once whatever its case or slashes; for Recording roots, whole `;` lists). **Forget...** opens that box's list to remove entries from it (the box keeps what it shows, and no folder is touched). The lists are kept with the other Copy tab preferences |
+| Max lead (min), Max lag (min) | an ePsych file is a candidate for a recording when it starts no more than *lead* before it (default 10) and no more than *lag* after it (default 2, for clock skew) |
+| Ambiguity margin (s) | default 30; see below |
+| Min duration (min) | default 2. A recording shorter than this is never paired; see below. 0 pairs every recording |
+| Find sessions | pair by name, using the **Duration** of each recording (from its headers: Intan `.rhd` headers and `.dat` sizes, the Open Ephys sample counts of every recording in the session) for the minimum; then read the **Trials** (elements of the ePsych file's `Data`) of the listed sessions. A header that cannot be read is logged and leaves the cell blank. **Format** says which reader reads the folder (Intan, Open Ephys, Binary; blank when none does) |
+| Verify | checked once a session has been copied. `size`: every copy has its source's size and modified time (to 2 s): robocopy gives a file its full size as soon as it starts it and the source's time only once it has finished it, so the size alone would pass a file stopped part way; `hash`: also a SHA-256 checksum of the source and the copy (reads every file twice more, in the engine), not read again for a session whose manifest already records matching checksums |
+| If it exists | a destination folder that exists, is not empty and does not match the source (by size and time): `resume` (default) completes it, copying only the files that are missing or differ; `skip` leaves it alone; `error` reports it as `failed`. One that already matches is reported `already_present`. A file that is not in the source is never touched. A row whose session folder already holds another behavior file (the other pairing's: stitched against not stitched) fails whatever this says: remove that file by hand to copy the row |
+| Stitch selected rows | merges the selected rows (click, then Ctrl- or Shift-click) into one `stitched` session: they must hold exactly one recording folder and at least two ePsych files. See [Stitching](#stitching-epsych-files) |
+| Unstitch | puts the selected stitched rows back as Find sessions paired them |
+| Preview (dry run) | reports what a copy would do, including a free-space check, how much of a partial copy is already there and how much is left to copy; writes nothing |
+| Copy selected | copies the ticked rows **in the background**: the app stays usable, a progress panel opens above the table and the table's **Result** column tracks each row (see [Watching a copy](#watching-a-copy)). The button becomes **Cancel copy**, which stops at once: robocopy is ended, or the SHA-256 being taken stops part way, and the row becomes `cancelled`. The file being copied or checksummed is left part way; what has been copied is kept, and **Copy selected** (`resume`) completes it later |
+| After copying, open the copied sessions as the project | after a batch in which no session failed, sets the Project root to the folder holding the copied (and already present) sessions, scans it and makes the first copied session the active dataset (for an Open Ephys session split into one dataset per recording, its first part folder) |
 
-The table lists one row per recording plus one row per ePsych file that has no recording. Rows are sorted by time. The summary line counts them, e.g. `2 paired, 0 stitched, 1 recording only, 1 ePsych only, 3 ambiguous; 2 ticked.`
+The table lists one row per recording, and one per ePsych file that has no
+recording, one subject after another, each by time. The line above it counts
+the rows:
+`2 paired, 0 stitched, 1 recording only, 1 ePsych only, 3 ambiguous; 2 ticked.`
+The log under the table records every step, including
+the names in the subject folders that did not parse: those are skipped,
+never guessed at.
 
 | Column | Meaning |
 | --- | --- |
-| **Copy** | tick to include the row in Preview / Copy selected |
-| **Status** | `paired`, `stitched`, `recording_only`, `epsych_only` or `ambiguous` (below) |
-| **Recording folder** | the recording folder |
-| **Format** | which reader reads it: `Intan`, `Open Ephys` or `Binary` (blank when none does) |
-| **Recording time** | the start time in the folder name |
-| **Duration** | recording length, read from its headers (Intan `.rhd` headers and `.dat` sizes; Open Ephys sample counts) |
-| **ePsych file**, **ePsych time** | the behavior file and the start time in its name (a stitched row lists every file, joined by `+`) |
-| **Trials** | number of trials in the ePsych file (the total for a stitched row) |
-| **ePsych - recording** | the time difference (negative: behavior started first, which is normal) |
-| **Destination** | the local folder the session goes to |
-| **Result**, **Message** | what Preview or Copy did with the row |
-| **Note** | why a row is unpaired or ambiguous; each file's start for a stitched row |
+| Copy | tick to include the row in **Preview** and **Copy selected** |
+| Status | `paired`, `stitched`, `recording_only`, `epsych_only` or `ambiguous` (see **Pairing** below) |
+| Recording folder, Format | the recording folder, and which reader reads it (`Intan`, `Open Ephys`, `Binary`; blank when none does) |
+| Recording time, Duration | the start time in the folder name, and the length read from the headers |
+| ePsych file, ePsych time, Trials | the behavior file, the start time in its name, and its number of trials (for a stitched row every file, joined by `+`, and the total) |
+| ePsych - recording | the time between the two starts (negative: the behavior started first, which is normal) |
+| Destination | the local session folder |
+| Result, Message | what Preview or the copy did with the row: `planned` (Preview), `copying`, `copied`, `already_present`, `skipped`, `failed` or `cancelled` |
+| Note | why a row is unpaired or ambiguous; for a stitched row, each file's start |
 
-The log pane under the table records every step, including names in the subject folders that did not parse. Those are skipped, never guessed at.
+## Watching a copy
 
-## How recordings and behavior files are paired
+While a batch is in flight a progress panel sits between the options and the
+table, and closes again when the batch is done:
 
-Only the timestamps in the names are used. An ePsych file is a candidate for a recording when it starts no more than **Max lead (min)** before the recording (default 10 minutes) and no more than **Max lag (min)** after it (default 2 minutes, which allows for clock skew between the computers).
+| | |
+|---|---|
+| headline | what is being done to which session: `Copying session 2 of 4   SUBJ-ID-1255_260914_101756`, or `Verifying (SHA-256) ...` during the checksum pass and `Stitching ePsych files for ...` while a stitched row is written |
+| bar + percentage | the whole batch, counting the checksum pass as the two extra reads it is (`Verify=hash` makes copying the first third of the work) |
+| detail line | the bytes of the batch that have moved, then the file the engine is on: `4.9 GB of 11.2 GB   amplifier.dat` |
+| rate + time left | measured from the bytes themselves over the last 15 s, and from the fraction and how long it has taken so far. Neither is shown until there is enough of the copy to measure |
+| **Result** column | the session being copied shows its own percentage (`copying 42%`, `verifying 42%`), the sessions behind it in the batch show `waiting`, and each becomes `copied` / `already_present` / `failed` when the batch is verified, or `cancelled` |
+| **Copy** tab button | goes blue (busy) for as long as a copy is running, so it is visible from whichever tab the app has moved on to |
 
-All candidates are resolved together, one-to-one, nearest |Δt| first. A file therefore goes to the recording it is closest to, not to whichever recording happened to be listed first. When a file has a second candidate whose |Δt| is within **Ambiguity margin (s)** (default 30 s) of the best one, the pairing is not trusted. Every file in that connected group of candidates is marked `ambiguous`, and none of them is paired.
+The copy percentage moves file by file, never ahead of what has been
+copied: robocopy says nothing until it exits, so while it runs the engine
+looks at the session's destination files about once a second and counts the
+ones that are finished (the source's size and modified time). A large file
+counts only once it is finished. The checksum percentage moves within a file,
+as far as each SHA-256 has read. Closing the app stops the watching, not the
+copy (see [`copySessions`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/copySessions.m)).
 
-A recording shorter than **Min duration (min)** (default 2; 0 pairs every recording) takes no part in the pairing, so an aborted recording can neither claim the ePsych file nor make the real recording ambiguous. It is listed as `recording_only` with the reason in **Note**. A recording whose headers cannot be read has no known duration and is paired as usual.
+**Pairing.** Names are parsed with strict, fully anchored patterns; any other
+name in the subject folders is skipped and listed in the log. Candidate
+pairs are resolved one-to-one across all of them at once, nearest |Δt| first,
+so a file never goes to whichever session happened to be listed first. If a
+file has a second candidate whose |Δt| is within the ambiguity margin of the
+best one, every file linked to it by a candidate pair is marked **ambiguous**
+and none of them is paired. Rows spanning midnight appear under either day.
+A recording shorter than **Min duration** takes no part in the
+pairing, so an aborted recording can neither claim the ePsych file nor make
+the real recording ambiguous. It is listed as `recording_only` with the reason in
+**Note**. A recording whose headers cannot be read has no known duration and
+is paired as usual. An Open Ephys session is one row whatever its number of
+recordings: it is copied whole, and its duration is that of all of them.
 
 | Status | Row colour | Ticked after Find | Copied |
 | --- | --- | --- | --- |
 | `paired` | white | yes | yes |
 | `stitched` | blue | yes, when stitched | yes, with its ePsych files stitched into one |
-| `recording_only` (recording without behavior), `epsych_only` (behavior without recording, e.g. an aborted session) | orange | no | only if you tick it |
-| `ambiguous` | red | no, and it cannot be ticked | never: pair these files by hand, or stitch them |
+| `recording_only`, `epsych_only` | orange | no (tick by hand) | only when ticked |
+| `ambiguous` | red | no; cannot be ticked | never: pair these files by hand, or stitch them |
+
+**Copying.** Nothing in the source tree is modified, renamed, moved or deleted.
+Before anything is copied, the free space under Destination is checked against
+what is left to copy (the whole size of each missing or unfinished file,
+nothing for a finished one), and the copy stops if there is too little.
+
+The copying itself does not happen in MATLAB. `copySessions` plans the batch,
+writes it as a job file and launches
+[`copy_engine.ps1`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/copy_engine.ps1) detached (Windows PowerShell
+5.1, which ships with Windows), which runs
+`robocopy <src> <dest> [files] /E /Z /MT:8 /R:3 /W:5 /NP /LOG+:<log>` **once
+per source folder** rather than once per file — a folder of 200 files costs one
+robocopy call instead of 200, which is worth seconds to minutes per session.
+`/MIR`, `/MOV` and `/PURGE` are never used, so a file in the destination that is
+not in the source is left alone; `/E` keeps empty source subfolders. Exit codes
+8 and above, and negative ones, are failures. A robocopy ended from Task
+Manager or `taskkill` exits with code 1 as if all went well, so after each
+session the engine checks every file whose source has not changed since
+robocopy started: one that is not finished fails the session. The engine reports one JSON line per file, which the
+app tails; MATLAB keeps the decisions (what may be copied, what counts as
+verified, the ePsych stitching, the manifest).
+
+Because the engine is a separate process, the copy is non-blocking: the app
+polls it twice a second and everything else stays usable. A copy even survives
+closing the app — it finishes on its own, and the app says so before it closes.
+
+**Resuming.** `/Z` makes robocopy finish a partially transferred file instead of
+starting again, and it skips a file that is already there with the same size and
+timestamp. With `If it exists = resume` a destination that holds part of a
+session is therefore completed rather than refused: the missing files are
+copied, the short or mismatched ones finished, and the rest left untouched. A
+file robocopy was stopped in has its full size but not the source's time, so
+it is copied again. This
+is what makes a cancelled copy, a full disk or a dropped network share
+recoverable — press **Copy selected** again. `skip` and `error` keep the old
+behaviour and never write into such a folder.
+
+**Verification.** A whole session is copied before any of it is checked, so a
+session that fails verification keeps its complete partial copy and is marked
+`failed`. MATLAB checks each destination file's size and modified time itself;
+with `hash` the
+engine is then run a second time to take the SHA-256 of every source and
+destination file, except for a session found complete whose manifest records a
+finished copy with matching checksums: it is `already_present` and its files
+are not read again. Each session is handled separately, so one failure does not
+stop the others. The failed sessions of a batch are listed, with the reason,
+in one alert. `session_manifest.json` is written for every session copied
+or found present (not by **Preview**); one that records a finished copy is kept
+while the session is found complete, and one left by a cancelled or failed
+copy is replaced. The manifest
+([schema](File-Formats#copy-manifest-session_manifestjson)) records the
+source and destination paths, the reader of the recording, both times and Δt,
+the pairing status, every file's size (and hashes),
+how many files were already present, `ifExists`, for a stitched session the
+stitched file and each source ePsych file with its trial count
+(`epsych.stitch`), the copy start and finish times, the host, the user, and the
+function version and git commit.
 
 ## Stitching ePsych files
 
-When ePsych was stopped and started again during one recording, the recording has several ePsych files, and pairing gives it at most one of them. Select the recording's row and the rows holding its other ePsych files (click, then Ctrl- or Shift-click) and press **Stitch selected rows**. Rows of any status can be merged, including ambiguous rows and a row stitched earlier; the rows must hold exactly one recording folder and at least two ePsych files. **Unstitch** puts the selected stitched rows back as Find sessions paired them. Stitching and unstitching only change the table.
+When ePsych was stopped and started again during one recording, the
+recording has several ePsych files, and pairing gives it at most one of them.
+Select the recording's row and the rows holding its other ePsych files, and
+press **Stitch selected rows**
+([`stitchCopySessions`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/stitchCopySessions.m)).
+Rows of any status can be merged, including ambiguous rows and a row stitched
+earlier. The files are always stitched in chronological order, whatever order
+the rows are selected in. The stitched row keeps the recording folder and its
+destination. **ePsych file** lists every file joined by `+`, **ePsych time**
+and **ePsych - recording** belong to the earliest file, **Trials** is the total, and
+**Note** gives each file's start relative to the recording. Stitching and
+unstitching only change the table. **Preview** stitches the files in memory, so
+files that cannot be stitched (different subjects, a session that starts
+before the previous one's last trial, no start time) fail the row there,
+before anything is copied.
 
-The files are always stitched in chronological order, whatever order the rows are selected in. The copy writes them as one Epsych2 session, `<earliest file name>_stitched.mat`, in place of the individual files, so the session folder holds a single behavior file as usual. **Preview** stitches the files in memory, so files that cannot be stitched (different subjects, a session that starts before the previous one's last trial, no start time) fail the row before anything is copied. The stitched file is checked right after it is written: it must list the same source files and sizes and hold as many trials as they do; with `hash`, its `Data` and `Info` must also equal a fresh stitch of the sources.
-
-## Preview and copy
-
-| Control | Effect |
-| --- | --- |
-| **Verify** | checked once a session has been copied. `size`: every copy has its source's size. `hash`: also a SHA-256 checksum of the source and the copy (reads every file twice more) |
-| **If it exists** | for a destination folder that exists, is not empty and does not match the source: `resume` (default) completes it, copying only the files that are missing or differ; `skip` leaves it alone; `error` reports it as `failed`. One that already matches is reported `already_present`. A file that is not in the source is never touched |
-| **Preview (dry run)** | reports what a copy would do, including a free-space check and how much of a partial copy is already there. Writes nothing |
-| **Copy selected** | copies the ticked rows **in the background**: the app stays usable while the files move. The button becomes **Cancel copy**, which stops after the file being copied; what has been copied is kept, and `resume` completes it later |
-| **After copying, open the copied sessions as the project** | after a copy with no failed session, sets the Project root to the folder holding the copied (and already present) sessions, scans it and makes the first copied session the active dataset (for an Open Ephys session read as one dataset per recording, its first part) |
-
-**How a copy works.**
-
-- Before anything is written, the free space under **Destination** is checked against the total size, and the copy stops if there is too little.
-- The copying runs outside MATLAB, in a detached copy engine (`copy_engine.ps1`, Windows PowerShell), which runs `robocopy` once per source folder rather than once per file, in restartable mode with retries, and never with mirror, move or purge options. The robocopy log goes to `session_copy_robocopy.log` in the session folder. Because the engine is a separate process, a copy even survives closing the app; the app says so before it closes.
-- **Resuming.** robocopy finishes a partially transferred file instead of starting it again, and skips a file that is already there with the same size and timestamp. With **If it exists** = `resume`, a destination that holds part of a session is therefore completed rather than refused. This makes a cancelled copy, a full disk or a dropped network share recoverable: press **Copy selected** again.
-- A whole session is copied before any of it is verified, so a session that fails verification keeps its complete partial copy and is marked `failed`. Each session is handled separately, so one failure does not stop the others. Failed sessions raise one alert that lists why.
-- A session that another copy is writing at that moment (a scheduled copy, or a copy in another MATLAB) is `skipped`, with a message saying so. Copy it again once the other copy has finished.
-
-**Watching a copy.** While a batch is in flight, a progress panel opens above the table: what is being done to which session (`Copying session 2 of 4 ...`, `Verifying (SHA-256) ...`, `Stitching ePsych files for ...`), a bar and percentage for the whole batch, the bytes that have moved, the file the engine is on, the rate and the time left. The **Result** column shows the session in flight with its own percentage and the sessions behind it as `waiting`. The **Copy** button in the tab strip turns blue for as long as a copy runs, so it can be seen from any tab.
-
-**Results.** The **Result** column shows `planned` (Preview), `copying`, `copied`, `already_present`, `skipped`, `failed` or `cancelled`.
-
-**Session manifest.** Each copied session folder gets a `session_manifest.json`. It records:
-
-- the source and destination paths, the reader of the recording, and both start times with their difference;
-- the pairing status;
-- every file's size (and checksums when computed), and how many files were already there;
-- for a stitched session, the stitched file and each source ePsych file with its trial count;
-- the copy start and finish times, `verify` and `ifExists`;
-- the computer, the user, and the function version and git commit.
-
-See [File formats](File-Formats#copied-session-folder) for every field.
+The copy writes the ePsych files as one Epsych2 session,
+`<earliest file name>_stitched.mat`, in place of the individual files
+([`stitchEpsychSessions`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#epsych2-sessions)). The session folder
+therefore holds a single behavior file, which Scan associates with the recording
+and the Trials tab pairs like any other. That file is checked right after it is
+written. It must list the same source file names and sizes and hold as many
+trials as they do. With `hash`, its `Data` and `Info` must also equal a fresh
+stitch of the sources, and the SHA-256 of every source and of the file are
+recorded. A destination that already holds a stitched file made from other
+versions of the sources is `skipped` (or `failed`), like any other differing
+copy. A session folder copied earlier with the other pairing (its ePsych file
+unstitched, or stitched when this row is not) fails the row: remove that
+behavior file by hand first.
 
 ## Scheduled copy
 
-The **Scheduled copy** panel sets up a Windows Task Scheduler task that copies new sessions at an interval. The task starts MATLAB in the background (`MATLAB.exe -batch`: no desktop, no window), which finds and copies the new sessions and exits. Neither the app nor MATLAB has to be open, so sessions keep arriving in the destination for as long as the computer is on.
+The **Scheduled copy** panel sets up a Windows Task Scheduler task that copies
+new sessions at an interval ([`CopySchedule`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/CopySchedule.m)). The
+task starts MATLAB in the background (`MATLAB.exe -batch`: no desktop, no
+window), which finds and copies the new sessions and exits. Neither the app nor
+MATLAB has to be open, so sessions keep arriving in the destination for as long
+as the computer is on.
 
-A schedule copies with the roots, destination, pairing options, **Verify** and **If it exists** above, as they are when it is saved. The panel holds only what is its own:
+A schedule copies with the roots, destination, pairing options, **Verify** and
+**If it exists** above, as they are when it is saved. The panel holds only what
+is its own:
 
 | Control | Meaning |
 | --- | --- |
-| **Subjects** | subject IDs separated by spaces or commas; each is searched as **Find sessions** searches it. Blank: the Subject ID above |
-| **Every (min)** | how often Windows starts a run, 5 to 1440 (default 60). Runs are on the clock: every 60 min is on the hour, every 15 min on the quarter hours |
-| **Days back** | each run searches this many days, ending today (default 3; 1 = today only). A session already copied is recognised by its sizes and left alone, so looking back costs little. It is how a run missed while the computer was off, or the source unreachable, is caught up |
-| **Quiet (min)** | a session whose source changed within this many minutes is left for a later run (default 15), so a recording that is still being written, or still being synced to the source, is never copied half way. Every file and folder of the session counts |
-| **Run** | **while I am signed in** (default): whenever you are signed in to Windows, with the screen locked too; no password. **even when I am signed out**: also after a restart or a sign-out. Windows asks for your password once, in a console window of its own, and keeps it with the task; the app never sees it (see below) |
-| **Save schedule** | saves the settings and creates (or replaces) the task |
-| **Remove** | deletes the task. Copies already made, the log and the last run's summary are kept |
-| **Run now** | has Windows start a run at once, in the background |
-| **Open log** | the schedule's log: every run, every session |
+| Subjects | subject IDs and patterns separated by spaces or commas, searched as **Find sessions** searches them; `*` alone is every subject. Each run looks at the subject folders on the source again, so a subject that matches is copied from the first run after its folder appears. Blank: the Subject ID above; blank there too: `*` |
+| Every (min) | how often Windows starts a run, 5 to 1440 (default 60). Runs are on the clock: every 60 min is on the hour, every 15 min on the quarter hours |
+| Days back | each run searches this many days, ending today (default 3; 1 = today only). A session already copied (its `session_manifest.json` records a finished copy, or Clean up has removed files from it) is left alone, so looking back costs little, and a run never copies files back; a recording copied on its own that now pairs still gains its ePsych file. It is how a run missed while the computer was off, or the source unreachable, is caught up |
+| Quiet (min) | a session whose source changed within this many minutes is left for a later run (default 15), so a recording that is still being written, or still being synced to the source, is never copied half way. Every file and folder of the session counts |
+| Run | **while I am signed in** (default): whenever you are signed in to Windows, with the screen locked too; no password. **even when I am signed out**: also after a restart or a sign-out. Windows asks for your password once, in a console window of its own, and keeps it with the task; the app never sees it. Save again after a password change. Some accounts are not allowed to run tasks while signed out: Windows then refuses, and the status line says so. Mapped drive letters do not exist outside a sign-in, so in this mode their paths are saved as UNC paths (`S:/...` becomes `\\server\share\...`) |
+| Save schedule | saves the settings and creates (or replaces) the task |
+| Remove | deletes the task. Copies already made, the log and the last run's summary are kept |
+| Run now | has Windows start a run at once, in the background |
+| Open log | the schedule's log: every run, every session |
 
-The line under the controls says when the next run is and how the last one went, e.g. `Every 60 min, while you are signed in: SUBJ-ID-1255 to D:/EPHYS. Next run 15:00. Last run 14:00: 2 copied, 3 ambiguous, 2 unpaired.` Hover over it for the settings and what the last run did with each session it did not find already copied. It is refreshed when the Copy tab is shown and, while a run is under way, every few seconds. Problems are shown in red: a failed run, a password Windows no longer accepts, a task disabled in Task Scheduler, or code or a MATLAB that has moved.
+The line under the controls says when the next run is and how the last one
+went, e.g. `Every 60 min, while you are signed in: SUBJ-ID-1255 to D:/EPHYS.
+Next run 15:00. Last run 14:00: 1 copied, 3 already present.` Its tooltip lists
+the settings and what the last run did with each session it did not find
+already copied. It is refreshed when the Copy tab is shown and, while a run is
+under way, every few seconds. Problems are shown in red: a failed run, a
+password Windows no longer accepts, a task disabled in Task Scheduler, or code
+or a MATLAB that has moved.
 
-**What a run copies**: the paired sessions of the days searched, with the same checks as **Copy selected**. A run leaves these alone, and reports them in the log and on the status line:
+**What a run copies**: the paired sessions of the days searched, with the same
+checks as **Copy selected**. A run leaves these alone, and reports them in the
+log and on the status line:
 
 | Status | Session |
 | --- | --- |
-| `ambiguous` | an ambiguous pairing, never copied automatically (as on the tab) |
+| `already_present` | a session copied before: its `session_manifest.json` records a finished copy, or Clean up removed files from it (`<Name>_cleanup.json`). It is left as it is even when files are missing from it: copying files back is done on the Copy tab. A recording copied on its own before its ePsych file existed is the exception: once it pairs, the run adds the ePsych file |
+| `ambiguous` | an ambiguous pairing, never copied automatically (as on the Copy tab) |
 | `unpaired` | recording only or ePsych only |
-| `needs_stitching` | a paired recording with another ePsych file that starts during it: ePsych was restarted. Stitch the files on this tab and copy it from here |
-| `stitched_by_hand` | a session copied by hand with stitched ePsych files (its `session_manifest.json` says so): copying its paired row would add a second behavior file to the folder |
+| `needs_stitching` | a paired recording with another ePsych file that starts during it: ePsych was restarted. Stitch the files on the Copy tab and copy it from there |
+| `stitched_by_hand` | a session copied by hand with stitched ePsych files (its `session_manifest.json` says so), also when a later ePsych file starts during the recording: copying its paired row would add a second behavior file to the folder |
 | `skipped` | its source changed within the quiet time, or another copy is writing it at that moment. A later run takes it |
 
-**Running while signed out.** A task that runs while nobody is signed in needs your password, and Windows asks for it when you save; save the schedule again after your password changes. Some accounts (for example on a managed domain) are not allowed to run tasks while signed out: Windows then refuses, and the status line says so; use **while I am signed in** instead. Mapped drive letters such as `S:` do not exist outside a sign-in, so in this mode the roots are saved as the share's UNC path (`\\server\share\...`).
+**Two copies never write one session.** Every copy batch in flight (from the
+app, a script or a scheduled run) keeps a job folder under
+`%LOCALAPPDATA%\ephys_analysis\copy_jobs`, and a batch skips a session that
+another batch is writing at that moment, saying so in its **Message**. This
+matters when **Copy selected** runs while a scheduled run copies the same
+session: copy it again once the other batch has finished.
 
-**The task** is `\ephys_analysis\Copy sessions (<user>)` in Task Scheduler. It never runs twice at once, runs on battery, starts a run missed while the computer was off or asleep as soon as it is back, and stops a run after 12 h. It runs the code and the MATLAB it was saved from, so save the schedule again after moving the code or changing MATLAB. MATLAB starts in the schedule's folder (`%LOCALAPPDATA%\ephys_analysis\copy_schedule`), whose empty `startup.m` it runs instead of yours. That folder also holds the settings, the log, the last run's summary and MATLAB's own output of the last run; see [Output files](Output-Files#copied-sessions-and-the-scheduled-copy).
+**The task** is `\ephys_analysis\Copy sessions (<user>)` in Task Scheduler. It
+never runs twice at once, runs on battery, starts a run missed while the
+computer was off or asleep as soon as it is back, and stops a run after 12 h. It
+runs the code and the MATLAB it was saved from, so save the schedule again after
+moving either. MATLAB starts in the schedule's folder,
+`%LOCALAPPDATA%\ephys_analysis\copy_schedule`, and runs the empty `startup.m`
+kept there instead of yours. That folder also holds the settings, the log, the
+last run's summary and MATLAB's own output of the last run (see
+[What the app writes to disk](App-Overview#what-the-app-writes-to-disk)). The same from a
+script:
+
+```matlab
+sch = CopySchedule;                        % this Windows user's schedule
+s = CopySchedule.defaults();               % roots, pairing, EveryMin=60, LookBackDays=3, QuietMin=15, ...
+s.Subjects = ["SUBJ-ID-1255" "SUBJ-ID-13*"];   % or "*": every subject
+sch.save(s);                               % write the settings, create the task
+st = sch.status();                         % next run, last run, problems
+sch.startNow();                            % a run now, in the background
+out = CopySchedule.copyNew(s);             % one run's work, in this MATLAB
+sch.remove();
+```
 
 ## After copying
 
-A copied session folder holds the recording (the Intan files, or the Open Ephys Record Nodes), the ePsych `.mat` under its original name (or the one stitched file), `session_manifest.json` and `session_copy_robocopy.log`. It is an ordinary recording folder: scan it on the [Project tab](Project-Tab). A dataset with no behavior file associated takes the one Epsych2 file in its own folder when it is scanned, so the **Behavior** column is filled without any behavior search folders. An Open Ephys session needs the Open Ephys options and name pattern of the [Project tab](Project-Tab#open-ephys-sessions).
+A copied session folder is an ordinary recording folder: scan it on the
+[Project](Project-Tab#project) tab (**After copying, open the copied sessions as the
+project** does that). An Open Ephys session needs the Open Ephys name pattern
+there ([Open Ephys sessions](Project-Tab#open-ephys-sessions)). Because
+`session_manifest.json` records where each file came from and its size, the
+[Clean up](Clean-Up-Tab#clean-up) tab can later remove the local raw recording of a
+preprocessed session while the source still holds every file with the same
+size, and the clean-up record says where to copy it back from. Copying it
+again with **If it exists** = `resume` copies only the missing files.
 
-Because `session_manifest.json` records where each file came from and its size, the [Clean up tab](Clean-Up-Tab) can later delete the local raw recording of a preprocessed session, when the source still holds every file with the same size, and tell you where to copy it back from.
-
-The tab's settings (subject, roots, pairing and copy options, but not the dates) are saved in the app preferences. The scheduled copy keeps its own settings file, which its task reads.
-
-## From a script
-
-The tab only collects settings and shows results. The same work is done by functions, which work the same from a script:
-
-```matlab
-T = findCopySessions("SUBJ-ID-1255", "260916");              % one day ("yyMMdd"), or [datetime datetime]
-T(T.Status ~= "paired", :)                                    % look at what did not pair
-R = copySessions(T(T.Status == "paired", :));                 % dry run (the default)
-R = copySessions(T(T.Status == "paired", :), DryRun=false, Verify="hash");
-T = stitchCopySessions(T, [2 3]);                             % one recording, two ePsych files
-
-[R, job] = copySessions(T, DryRun=false, Background=true);    % returns at once
-while ~job.Done
-    [R, job] = copySessions(job);                             % poll; no waiting
-end
-
-sch = CopySchedule;                                           % this Windows user's scheduled copy
-s = CopySchedule.defaults();                                  % roots, pairing, EveryMin=60, LookBackDays=3, QuietMin=15, ...
-s.Subjects = ["SUBJ-ID-1255" "SUBJ-ID-1256"];
-sch.save(s);                                                  % write the settings, create the task
-st = sch.status();                                            % next run, last run, problems
-out = CopySchedule.copyNew(s);                                % one run's work, in this MATLAB
-```
-
-`findCopySessions` errors with `findCopySessions:RootNotFound` when a root is not a folder (for example, when the source drive is not mounted). `copySessions` defaults to a dry run; pass `DryRun=false` to copy. It copies unpaired rows only with `IncludeUnpaired=true`, never copies ambiguous rows, and skips a row whose source changed less than `MinQuietTime` ago. See [Functions](API-Functions#copysessions) for every option, and [CopySchedule](API-CopySchedule) for the scheduled copy.
+The tab's settings (the subjects, roots, pairing and copy options, not the
+dates) are preferences. The scheduled copy keeps its own settings file, which
+its task reads.

@@ -8,36 +8,37 @@ Source: [analysis/@EphysAnalysisApp/EphysAnalysisApp.m](https://github.com/dstol
 EphysAnalysisApp                         % the last config, or defaults
 EphysAnalysisApp("D:\EPHYS")             % a pipeline project root
 EphysAnalysisApp("D:\EPHYS", OutputRoot="E:\out", NamePattern="...", Recordings="separate")
+EphysAnalysisApp("D:\EPHYS", Datasets=["subj1/day1" "subj1/day2"])   % only these ticked (root-relative keys)
 EphysAnalysisApp("D:\out\subj1_day1")    % one dataset's output folder
 EphysAnalysisApp("am_quicklook.json")    % an analysis config
 app = EphysAnalysisApp(...);             % keep a handle
 ```
 
-`openSource(source, ...)` decides what `source` is. `OutputRoot`, `NamePattern` and `Recordings` (the Open Ephys recording mode) fill the Data tab's project settings. The preprocessing app opens this one from **File → Open analysis app**, and this app's **File → Open preprocessing app** goes the other way.
+`openSource(source, ...)` decides what `source` is. `OutputRoot`, `NamePattern` and `Recordings` (the Open Ephys recording mode) fill the Data tab's project settings; `Datasets` ticks only those datasets (the config's selection). The [pipeline app](API-EphysPipelineApp) opens this one from **File → Open analysis app** and from its Project tab's Tools panel (the ticked datasets), and this app's **File → Open pipeline app** (`onOpenPipelineApp`) goes the other way.
 
 ## Tabs
 
 | Tab | Holds |
 | --- | --- |
 | Data | where the datasets are: a pipeline project (root + output root) or a list of output folders; **Scan**; a table of what each dataset holds (signals, units, detections, behavior, trials, pairing); the active dataset's files, digital lines, behavior and units |
-| Alignment | the config's `Defaults`: the event reference (any digital line or `Trial`; onset / offset; first / last / all / nth; trial or recording scope), the epoch window (fixed, or between the event and a stop event) and the trial selection (filter, response words, pairing flags, up to two `groupBy` parameters), with a live count of epochs and groups on the active dataset |
-| Plots | add (psth, raster, evoked, rate, tuning, heatmap, probemap, corrmap), remove, duplicate, reorder and enable plots; an editor whose rows follow the kind; the plot's own event / window / selection when **use defaults** is off; a preview on the active dataset (auto-preview while a preview takes under `AutoPreviewSeconds` = 2 s) |
-| Export | figure formats, folder and file-name pattern, the report (HTML / PDF), **Validate**, **Plan**, **Run** over the ticked datasets (cancelable), results, open the report or the folder |
+| Alignment | the config's `Defaults`: the event reference (any digital line or `Trial`; onset / offset; first / last / all / nth; trial or recording scope), the epoch window (fixed, or between the event and a stop event) and the trial selection (filter, response words, pairing flags, up to two `groupBy` parameters), with a live count of epochs and groups on the active dataset (and of those dropped for touching an artifact period) |
+| Plots | add (psth, raster, evoked, rate, tuning, heatmap, probemap, corrmap), remove, duplicate, reorder and enable plots; an editor in collapsible sections whose rows follow the kind (units and channels with **Good units only** and **Responsive only**, the auROC baseline, the raster sort, unit waveforms, appearance); the plot's own event / window / selection when **Use default** is off; a preview on the active dataset (auto-preview while a preview takes under `AutoPreviewSeconds` = 2 s), whose right-click **Edit aesthetics...** opens `PlotAestheticsDialog` |
+| Export | figure formats, folder and file-name pattern, the report (HTML / PDF / both), **Validate**, **Plan**, **Run** over the ticked datasets (cancelable), results, open the report or the folder |
 | Log | what the runner reported |
 
-The File menu has New / Open / Open recent / Save / Save As / Generate script (compact \| standalone, through [`EphysAnalysisScript`](API-EphysAnalysisScript)) / Open preprocessing app / Close. The Help menu opens the wiki page of the tab shown (`WikiURL`), the documentation home and the analysis quick start.
+The File menu has New / Open / Open recent / Save / Save As / Generate script (compact \| standalone, through [`EphysAnalysisScript`](API-EphysAnalysisScript)) / Open pipeline app / Close. The Help menu opens the wiki page of the tab shown (`WikiURL`, `helpURL`: the tabs' headings of [Analysis app](Analysis-App)), the documentation home, the analysis quick start, [Analysis configs](Analysis-Configs) and About (`showAbout`).
 
 ## The config model
 
-As in the preprocessing app, every tab has a `gather…` / `apply…` pair: `gatherConfig` builds the config from the controls, `applyConfig` pushes one into them, and `onConfigChanged` re-gathers after an edit and marks the title with `*` while there are unsaved changes (`confirmDiscard` asks before they are lost). The Alignment controls are built by `buildAlignControls` and reused by the plot editor for a plot's own event, window and selection.
+As in the pipeline app, every tab has a `gather…` / `apply…` pair: `gatherConfig` builds the config from the controls, `applyConfig` pushes one into them, and `onConfigChanged` re-gathers after an edit and marks the title with `*` while there are unsaved changes (`confirmDiscard` asks before they are lost). The Alignment controls are built by `buildAlignControls` and reused by the plot editor for a plot's own event, window and selection; `syncPlotEditor` decides which rows a plot shows and which are greyed out.
 
 ## Preferences
 
-`getpref` group `EphysAnalysisApp` (`PrefGroup`): `FigurePosition`, `LastConfigFile`, `RecentConfigs`, `ScriptFolder`, `AutoPreview`, and `PreviewMaxMB` (signal previews of larger extracts wait for the **Preview** button). The config itself is never a preference.
+Group `EphysAnalysisApp` (`PrefGroup`), kept through [`AppPrefs`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/AppPrefs.m) (a temporary file during the tests): `FigurePosition`, `LastConfigFile`, `RecentConfigs`, `ScriptFolder`, `AutoPreview`, `PreviewMaxMB` (signal previews of larger extracts wait for the **Preview** button) and `PlotSectionsCollapsed` (the plot editor's collapsed sections). The aesthetics editor keeps two more groups: `PlotAesthetics` (the remembered rules, one per plot kind) and `PlotAestheticsDialog`. The config itself is never a preference.
 
 ## Tests
 
-[`test_EphysAnalysisApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_EphysAnalysisApp.m) drives the app headlessly on a fixture.
+[`test_EphysAnalysisApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_EphysAnalysisApp.m) drives the app headlessly on a fixture; [`test_PlotAesthetics.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_PlotAesthetics.m) covers the aesthetics editor.
 
 ## Reference
 
@@ -75,8 +76,10 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 | Property | Type / default | Description |
 | --- | --- | --- |
+| `PlotEditorGrid` | `matlab.ui.container.GridLayout` | the editor's column of sections |
+| `PlotSections` | `struct` = `struct([])` | the editor's sections (formSection), top to bottom |
 | `PlotEditor` | `struct` = `struct()` | plot-editor controls by field |
-| `PlotAlignControls` | `struct` = `struct()` | the plot's own event / window / selection |
+| `PlotAlignControls` | `struct` = `struct()` | the plot's event / window / selection (buildAlignControls) |
 
 **Export tab**
 
@@ -141,21 +144,22 @@ Every method is public unless marked. The constructor is defined in the class fi
 | `OutputRoot` | `(1,1) string` | `""` |  |
 | `NamePattern` | `(1,1) string` | `""` |  |
 | `Recordings` | `(1,1) string` | `""` |  |
+| `Datasets` | `(1,:) string` | `string.empty(1,0)` |  |
 
 **UI construction**
 
 | Method | Description |
 | --- | --- |
-| [`buildUI(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildUI.m) | The figure, menus, the five tabs and the status bar. |
+| [`buildUI(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildUI.m) | The figure, menus, the five tabs and the status bar; every button |
 | [`buildMenus(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildMenus.m) | File and Help menus. |
 | [`buildDataTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildDataTab.m) | Config name, where the datasets are, the datasets table and the active dataset. |
 | [`buildAlignTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildAlignTab.m) | The config's Defaults (event, window, selection) and a live epoch count. |
-| [`buildPlotsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildPlotsTab.m) | Plot list, plot editor (rows follow the kind) and the preview. |
+| [`buildPlotsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildPlotsTab.m) | Plot list, plot editor (collapsible sections) and the preview. |
 | [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildExportTab.m) | Export and Report sections; Validate, Plan, Run, results. |
 | [`buildLogTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildLogTab.m) | What the runner and the app reported, one line each. |
-| [`C = buildAlignControls(obj, parent, changed)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildAlignControls.m) | Event-reference, window and trial-selection controls in PARENT. |
+| [`C = buildAlignControls(obj, parents, changed)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildAlignControls.m) | Event-reference, window and trial-selection controls in three containers. |
 | [`applyAlignControls(~, C, ref, win, sel)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/applyAlignControls.m) | Show an event reference, window and selection in a control set. |
-| [`[ref, win, sel] = gatherAlignControls(~, C)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/gatherAlignControls.m) | The event reference, window and selection a control set shows. |
+| [`[ref, win, sel] = gatherAlignControls(~, C, ref, win, sel)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/gatherAlignControls.m) | The event reference, window and selection a control set shows. |
 | [`fillAlignItems(obj, C)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/fillAlignItems.m) | List the active dataset's lines and trial parameters in a control set. |
 
 **Config model**
@@ -177,7 +181,8 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`p = gatherPlotEditor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/gatherPlotEditor.m) | The selected plot as the editor shows it (normalized). |
 | [`applyPlotEditor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/applyPlotEditor.m) | Show the selected plot in the editor (items follow its kind). |
 | [`applyPlotEditorDefaults(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/applyPlotEditorDefaults.m) | Show the Defaults in the plot's alignment panels that use them. |
-| [`syncPlotEditorEnable(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/syncPlotEditorEnable.m) | Enable the editor rows the selected plot's kind and source use. |
+| [`syncPlotEditor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/syncPlotEditor.m) | Show, enable and list the plot editor's rows for the selected plot. |
+| [`layoutPlotEditor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/layoutPlotEditor.m) | Pack the plot editor's shown sections to the top and size them. |
 | [`refreshPlotList(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/refreshPlotList.m) | The plot list: "&lt;id&gt;  (&lt;kind&gt;)", disabled plots marked "(off)". |
 
 **File menu**
@@ -192,7 +197,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`addRecentConfig(obj, file)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/addRecentConfig.m) | Put FILE at the top of the recent list and rebuild the menu. |
 | [`refreshRecentMenu(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/refreshRecentMenu.m) | Rebuild File &gt; Open recent from RecentConfigs (files that still exist). |
 | [`onGenerateScript(obj, kind, file)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onGenerateScript.m) | Write a compact or standalone script for the working config. |
-| [`onOpenPreprocessingApp(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onOpenPreprocessingApp.m) | Launch EphysPreprocessingApp (the pipeline GUI). |
+| [`onOpenPipelineApp(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onOpenPipelineApp.m) | Launch EphysPipelineApp (the pipeline GUI). |
 | [`openSource(obj, source, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/openSource.m) | Open what the app was launched with: a config, a project root or an output folder. |
 | [`p = defaultConfigFolder(~)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/defaultConfigFolder.m) | Where analysis configs are offered by default: analysis/analysis_configs. |
 
@@ -227,8 +232,12 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onDuplicatePlot(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onDuplicatePlot.m) | Copy the selected plot under a new id, right after it. |
 | [`onMovePlot(obj, step)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onMovePlot.m) | Move the selected plot up (-1) or down (+1) the list (the run and report order). |
 | [`onPlotSelected(obj, k)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onPlotSelected.m) | Edit plot K (its edits so far are already in the config). |
+| [`onPlotSectionToggled(obj, name)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onPlotSectionToggled.m) | Collapse the plot editor's section NAME, or expand it again. |
+| [`onPlotAlignEdited(obj, part)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onPlotAlignEdited.m) | A value of the plot's event reference, window or selection was edited. |
+| [`onPlotDefaultToggled(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onPlotDefaultToggled.m) | A "Use default" box of the plot's event, window or selection was toggled. |
 | [`refreshPreview(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/refreshPreview.m) | Compute and draw the selected plot on the active dataset. |
 | [`onPreviewPage(obj, step)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onPreviewPage.m) | Show the previous (-1) or next (+1) page of the preview (no recompute). |
+| [`rememberAesthetics(obj, id, rules)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/rememberAesthetics.m) | Keep the aesthetics editor's rules with plot ID (its aesthetics field). |
 | [`onAutoPreviewToggled(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onAutoPreviewToggled.m) | Auto-preview on: draw now. |
 | [`autoPreview(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/autoPreview.m) | Redraw the preview when the Plots tab shows, Auto is on and the last one was quick. |
 

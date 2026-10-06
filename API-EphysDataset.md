@@ -1,11 +1,11 @@
-`EphysDataset` is the core class of the pipeline: one object is one recording folder, and every processing step (reading, filtering, artifacts, spike detection, sorting, derived signals, exports, epochs, behavior, manifest) is a method on it. Everything above it — `EphysProject`, `EphysPipeline`, the GUI, the tracker — acts on recordings through this class. This page is the developer reference for its concepts and conventions; the full property and option tables are in the [Reference](#reference) section at the end.
+`EphysDataset` is the core class of the pipeline: one object is one recording folder, and every processing step (reading, filtering, the common reference, artifacts, spike detection, sorting, derived signals, exports, epochs, behavior, manifest) is a method on it. Everything above it — `EphysProject`, `EphysPipeline`, the pipeline app, the tracker — acts on recordings through this class. This page is the developer reference for its concepts and conventions; the full property and option tables are in the [Reference](#reference) section at the end.
 
 ## One recording, one object
 
 - **One folder.** The constructor takes a folder of contiguously recorded data. `Name` defaults to the folder leaf and is what every output file is named after.
 - **A handle class.** `EphysDataset` inherits `handle`, so a dataset passed to a function, stored in `EphysProject.Datasets` or captured in a callback is the same object, and setting a property on it is visible everywhere.
-- **Acquisition-agnostic.** The class knows no file format. All raw access is delegated to a `Reader` — an [`EphysReader`](API-Readers) subclass (`IntanReader`, `BinaryReader`, `OpenEphysReader` or any registered reader) — chosen by the registry when the folder is scanned and built with `ReaderOptions`. `discoverFiles`, `refreshMetadata`, `readData`, `streamPlan`, `readChunkUV`, `readWindowUV`, `supportsRandomAccess` and `detectFormat` are thin wrappers over the reader; everything else works on the reader-independent structures those return.
-- **Source files are never modified.** Every write goes to a new file: a `.bin`, a `.mat`, a JSON sidecar, a Kilosort4 run folder. The only file this class writes into the recording folder itself is `<Name>_manifest.json`.
+- **Acquisition-agnostic.** The class knows no file format. All raw access is delegated to a `Reader` — an [`EphysReader`](API-Readers) subclass (`IntanReader`, `BinaryReader`, `OpenEphysReader`, `TDTReader` or any registered reader) — chosen by the registry when the folder is scanned and built with `ReaderOptions`. `discoverFiles`, `refreshMetadata`, `readData`, `streamPlan`, `readChunkUV`, `readWindowUV`, `supportsRandomAccess` and `detectFormat` are thin wrappers over the reader; everything else works on the reader-independent structures those return.
+- **Source files are never modified.** Every write goes to a new file: a `.bin`, a `.mat`, a NumPy archive, an NWB file, a JSON sidecar, a Kilosort4 run folder. `toBin` and `matrixToBin` refuse a target that is one of the recording's own files. The manifest, `<Name>_manifest.json`, always goes into the recording folder; every other output goes to `outputFolder()` (`OutputDir`, or the recording folder when that is `""`).
 
 Source: [`pipeline/@EphysDataset/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/@EphysDataset).
 
@@ -15,30 +15,32 @@ Source: [`pipeline/@EphysDataset/`](https://github.com/dstolz/ephys_analysis/tre
 ds = EphysDataset("D:\EPHYS\SUBJ-ID-1255\SUBJ-ID-1255_260908_103949");
 ds.Fs, ds.NumChannels, ds.Duration, ds.NumSamples
 ds.RecordingFormat          % "traditional" | "one-file-per-signal" | "one-file-per-channel" | "binary"
-                            % | "openephys-binary" | "openephys-legacy" | "openephys-nwb"
+                            % | "openephys-binary" | "openephys-legacy" | "openephys-nwb" | "tdt"
 ds.PerFile                  % per-file header summary
 
-% --- Kilosort4 through SpikeInterface (the default Sorting.Engine) ---
+% --- Kilosort4 on a .bin ---
 ds.ProbeFile       = "C:\src\ephys_analysis\pipeline\probes\H64LP_4x16lin_probemap.json";
 ds.PythonExe       = "C:\Users\dstolz\miniconda3\envs\kilosort\python.exe";
 ds.ExcludeChannels = [5 17];
-res = ds.runSpikeInterface(DryRun=true);   % write si_config.json + the script only
-res = ds.runSpikeInterface();              % run and wait
-res = ds.runKilosort();                    % or natively: write the .bin, then Kilosort4
+res = ds.runKilosort(DryRun=true);         % settings.json + run_ks4.py in kilosort4\dryrun only
+res = ds.runKilosort();                    % write the .bin (artifacts erased), run Kilosort4, wait
 
-% --- derived signals, spikes, exports ---
+% --- derived signals, sorted units, spikes, exports ---
 out = ds.toMat(SignalOptions=struct('dataTypeOut', ["LFP" "MUA"]));
-out = ds.spikesToMat(Source="both");
-U   = ds.readSortedUnits(Groups=["good" "mua"]);
+U   = ds.readSortedUnits(Groups=["good" "mua"], Quality=true);
+out = ds.spikesToMat();                    % <Name>_spikes.mat: threshold detections only
 out = ds.exportChronux();
 out = ds.exportFieldTrip();
 E   = ds.eventEpochs(EventSource="behavior", Window=[-0.2 0.5]);   % in memory
 out = ds.exportEpochs();                   % the same, as <Name>_epochs.mat
+out = ds.exportKCSD();                     % <Name>_kcsd.npz (needs a probe)
+out = ds.exportNWB(PythonExe="C:\Users\dstolz\miniconda3\envs\nwb\python.exe", ...
+    Metadata=struct('Species', "Mus musculus", 'Sex', "F", 'Age', "P90D"));   % <Name>.nwb
 
 ds.writeManifest();                        % persist probe, exclusions, artifacts, associations
 ```
 
-The dataset name must match `NamePattern` for anything that reads sorted units (`readSortedUnits`, `spikesToMat(Source="sorted"|"both")`, either exporter with units). See [Unit labels and identity](#unit-labels-and-identity).
+The dataset name must match `NamePattern` for anything that reads sorted units (`readSortedUnits`, `unitQuality`, the exporters with units). See [Unit labels and identity](#unit-labels-and-identity).
 
 For many recordings with one set of settings use [`EphysPipeline`](API-EphysPipeline); for one-off work use this class directly ([Working with datasets](Working-with-Datasets)).
 
@@ -47,13 +49,14 @@ For many recordings with one set of settings use [`EphysPipeline`](API-EphysPipe
 ```matlab
 ds = EphysDataset(folder)                       % discover files + parse headers
 ds = EphysDataset(folder, AutoMetadata=false)   % discover files only (cheap)
-ds = EphysDataset(folder, Name=..., ProbeFile=..., PythonExe=..., OutputDir=..., ReaderOptions=...)
+ds = EphysDataset(folder, Name=..., ProbeFile=..., PythonExe=..., CondaEnv=..., Scale=..., ...
+                  Dtype=..., OutputDir=..., Manifest=..., ReaderOptions=...)
 ds = EphysDataset()                             % empty object, for arrays and preallocation
 ```
 
 A folder that does not exist raises `EphysDataset:NoFolder`. An empty `folder` returns an empty object without touching the disk. The constructor always calls `discoverFiles`, and `refreshMetadata` as well unless `AutoMetadata=false`. Constructor options are in the [Reference](#reference).
 
-`discoverFiles` asks `EphysReader.forFolder(Folder, Options=ReaderOptions)` for the first registered reader that claims the folder and copies its `RecordingFormat`, `Files`, `NumFiles` and `AcqDate`. `ReaderOptions` is the pipeline config's `Acquisition` section (for example `OpenEphys.Recordings` / `RecordNode` / `Stream`, see [API: Readers](API-Readers)); each reader reads its own sub-struct. Setting it to a different value drops the reader, so the next access rebuilds it with the new options (call `refreshMetadata` for fresh metadata). When nothing claims the folder, `Reader` stays `[]` and `RecordingFormat` is `"unknown"`; any method that needs raw data then fails with `EphysDataset:NoReader` through the shared guard `requireReader(what)`.
+`discoverFiles` asks `EphysReader.forFolder(Folder, Options=ReaderOptions)` for the first registered reader that claims the folder and copies its `RecordingFormat`, `Files`, `NumFiles` and `AcqDate`. `ReaderOptions` is the pipeline config's `Acquisition` section (`OpenEphys.Recordings` / `RecordNode` / `Stream`, `TDT.Stream` / `GainToMicrovolts`; see [API: Readers](API-Readers) and [Reader options](Pipeline-Configs#reader-options-acquisition)); each reader reads its own sub-struct. Setting it to a different value drops the reader, so the next access rebuilds it with the new options (call `refreshMetadata` for fresh metadata). When nothing claims the folder, `Reader` stays `[]` and `RecordingFormat` is `"unknown"`; any method that needs raw data then fails with `EphysDataset:NoReader` through the shared guard `requireReader(what)`.
 
 `refreshMetadata` re-runs discovery and asks the reader for header-only metadata — no amplifier matrix is ever allocated. With no files it warns (`EphysDataset:refreshMetadata:NoFiles`) and returns.
 
@@ -76,47 +79,50 @@ A folder that does not exist raises `EphysDataset:NoFolder`. An empty `folder` r
 | `Fs` | amplifier sample rate (Hz) |
 | `NumChannels` | amplifier channel count |
 | `ChannelNames` / `NativeNames` | custom / native (hardware) name per amplifier channel |
-| `ChannelNumbers` | 0-based hardware number per amplifier channel — the value a probe `chanMap` refers to (Intan `"A-012"` → 12, Open Ephys `"CH13"` → 12) |
-| `DigInNames` / `DigInNativeNames` | digital-line custom / native names (`DIGITAL-IN-04`, `TTL4`); formats without custom names (Open Ephys) repeat the native name. These are the reader's names, before [line naming](#digital-line-naming) |
+| `ChannelNumbers` | 0-based hardware number per amplifier channel (Intan `"A-012"` → 12, Open Ephys `"CH13"` → 12, TDT `Ch13` → 12), reported with the sorted units as `channelNumber`. Not what a probe `chanMap` indexes: its values are `.bin` rows (positions) |
+| `DigInNames` / `DigInNativeNames` | digital-line custom / native names (`DIGITAL-IN-04`, `TTL4`, a TDT epoc store such as `PC0_`); formats without custom names (Open Ephys, TDT) repeat the native name. These are the reader's names, before [line naming](#digital-line-naming) |
 | `Duration` | total duration (s) |
-| `AcqDate` | recording start taken from the files (a file time, not the name) |
-| `NumFiles` | number of recording files or parts (1 for the split Intan layouts and for a binary recording; one per recording for Open Ephys) |
-| `PerFile` | struct array, one element per file or part: `name`, `bytesPerBlock`, `numDataBlocks`, `numAmplifierSamples`, `recordTime`, `numAmplifierChannels`, `numBoardDigIn`, `headerBytes`, `datenum`, `partialBlock`, `dataPresent` (Open Ephys adds `experiment`, `recording`, `numGaps`) |
+| `AcqDate` | recording start, from the reader: the time in the Intan RHX name (else worked back from a file's modification time), `recording.json`'s `acq_date`, the Open Ephys Software Time message, or the TDT block start |
+| `NumFiles` | number of recording files or parts (1 for the split Intan layouts, a binary recording and a TDT block; one per recording for Open Ephys) |
+| `PerFile` | struct array, one element per file or part: `name`, `bytesPerBlock`, `numDataBlocks`, `numAmplifierSamples`, `recordTime`, `numAmplifierChannels`, `numBoardDigIn`, `headerBytes`, `datenum`, `partialBlock`, `dataPresent` (Open Ephys adds `experiment`, `recording`, `numGaps`; a TDT block has one entry with `store`, `storage`, `numAmplifierSamples`) |
 
 **Per-dataset state** — written to `<Name>_manifest.json` and restored by `applyManifest`, so a rescan recovers prior work
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `ProbeFile` | `""` | Kilosort4 probe `.json`. Validated, never generated here |
-| `ExcludeChannels` | `[]` | 1-based amplifier channels to drop from sorting |
-| `ManualArtifacts` | `zeros(0,2)` | `[tStart tEnd]` seconds, recording-relative |
-| `SortingDir` | `""` | an explicit sorted-output folder; `""` = auto-discover |
+| `ProbeFile` | `""` | Kilosort4 probe `.json`. Validated, never generated here. Restored as recorded, even while the file is not there |
+| `ExcludeChannels` | `[]` | 1-based amplifier channels to drop from sorting; they also stay out of the common reference and of artifact detection |
+| `ReferenceExclude` | `[]` | 1-based channels left out of the common reference (they are still referenced); see [Common reference](#common-reference) |
+| `ReferenceExcludeSource` | `""` | where `ReferenceExclude` came from: `""` (never set: the first referenced read suggests it), `"suggested"` or `"manual"` |
+| `ManualArtifacts` | `zeros(0,2)` | `[tStart tEnd)` seconds, recording-relative, half-open |
+| `ArtifactAdjustments` | `zeros(0,4)` | detected artifacts whose bounds were moved by hand, `[detStart detEnd tStart tEnd]` seconds ([Moved bounds](#moved-bounds)) |
+| `SortingDir` | `""` | an explicit sorted-output folder; `""` = the Kilosort4 output under `kilosortDir()` |
 | `BehaviorFile` | `""` | the associated Epsych2 session `.mat`; a project scan fills it from the recording folder when unset (`associateFolderBehavior`) |
 | `TrialPairing` | `struct([])` | the recorded trial pairing (manifest `behavior.pairing`), including `auto_approved` |
 
-**Pushed configuration** — set by hand, by `EphysProject.pushConfig` or by `EphysPipelineConfig.applyConfigToDatasets`
+**Pushed configuration** — set by hand, by `EphysProject.pushConfig` or by `EphysPipeline.applyConfigToDatasets`
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `PythonExe`, `CondaEnv` | `""` | how Kilosort4 / SpikeInterface are launched |
-| `OutputDir` | `""` | output folder; `""` means `Folder` (`outputFolder()`) |
+| `PythonExe`, `CondaEnv` | `""` | how Kilosort4 is launched; also `exportNWB`'s default Python |
+| `OutputDir` | `""` | output folder; `""` means `Folder` (`outputFolder()`). With a project `OutputRoot` it is `<OutputRoot>/<Name>` |
 | `NamePattern` | `EphysDataset.DefaultNamePattern` | `parseNameTokens` pattern splitting `Name` into subject and recording start |
 | `DatasetKey` | `""` | folder relative to the project root, saved with every unit (`""` = the absolute folder) |
-| `ArtifactConfig` | `defaultArtifactConfig()` | automatic artifact detection |
-| `SIConfig` | `defaultSIConfig()` | SpikeInterface preprocessing for `runSpikeInterface` |
+| `ArtifactConfig` | `defaultArtifactConfig()` | the common reference, the automatic artifact detector and the artifact fill |
+| `ArtifactHandling` | `[]` | how the pipeline's steps treat the artifact periods (`EphysPipelineConfig.artifactHandling`); written to the manifest's `artifacts` block, never read back |
 | `TrialConfig` | `defaultTrialConfig()` | `TrialLine` (`"InTrial"`), `InvertedLines`, `SignalFs`, `LabelField` (`"custom"`), `LineNames` (`[]`); pushed from the config's Behavior and Signals sections |
-| `Scale` | `1/0.195` | multiplier applied before casting when writing a `.bin` |
+| `Scale` | `NaN` | `.bin` units per microvolt. `NaN` = `binScale()`: the recording's own resolution when that is lossless, else `1/0.195` (`DefaultScale`) |
 | `Dtype` | `"int16"` | `.bin` sample class: `int16`, `uint16`, `int32`, `single`, `float32` |
 | `ReaderOptions` | `struct()` | the config's `Acquisition` section, passed to the reader; changing it drops `Reader` (see above) |
-| `Manifest` | `[]` | optional provenance `Manifest` object; `toMat`, `spikesToMat` and `refreshMetadata` add entries when set |
+| `Manifest` | `[]` | optional provenance `Manifest` object; `refreshMetadata`, `toBin`, `matrixToBin`, `launchSorting`, `toMat` and `spikesToMat` add entries when set |
 
-`ArtifactConfig`, `SIConfig` and `TrialConfig` live in the [pipeline config](Pipeline-Configs), not in the dataset manifest. `SIConfig` is written into the manifest as `preprocessing` for provenance but is never read back.
+`ArtifactConfig` and `TrialConfig` live in the [pipeline config](Pipeline-Configs), not in the dataset manifest. The pipeline builds `ArtifactConfig` from its `Reference` and `Artifacts` sections (`EphysPipelineConfig.artifactConfig(A, R)`).
 
 **Dependent**
 
 | Property | Value |
 | --- | --- |
-| `BinFile` | `fullfile(outputFolder(), Name + ".bin")` |
+| `BinFile` | `<outputFolder>/<Name>.bin`, or `<Name>_ks4.bin` when `<Name>.bin` or `<Name>.json` there is one of the recording's own files (a universal-format recording whose data file is `<Name>.bin`) |
 | `NumSamples` | `sum([PerFile.numAmplifierSamples])`, `NaN` before metadata is parsed |
 
 ## Reading
@@ -143,28 +149,41 @@ Every reader's `readData` returns the same struct, so nothing downstream branche
 
 ### readData
 
-`data = ds.readData(Name=Value)` reads the whole recording into memory. It forwards `Files`, `KeepChannels`, `IncludeADC`, `IncludeAux`, `Concatenate`, `ProgressFcn` and `Precision` to the reader, then names the digital lines with `LabelField` (`""` = `TrialConfig.LabelField`) and `LineNames` (`[]` = `TrialConfig.LineNames`) through `relabelEvents`. With no files it errors `EphysDataset:readData:NoFiles` before reaching the reader.
+`data = ds.readData(Name=Value)` reads the whole recording into memory, as stored (no common reference). It forwards `Files`, `KeepChannels`, `IncludeADC`, `IncludeAux`, `Concatenate`, `ProgressFcn` and `Precision` to the reader, then names the digital lines with `LabelField` (`""` = `TrialConfig.LabelField`) and `LineNames` (`[]` = `TrialConfig.LineNames`) through `relabelEvents`. With no files it errors `EphysDataset:readData:NoFiles` before reaching the reader.
 
 Behavior that differs per reader:
 
-| Option | Intan traditional | Intan split layouts | BinaryReader | OpenEphysReader |
-| --- | --- | --- | --- | --- |
-| `Files` | subset / order of the `*.rhd` files | ignored (one recording) | ignored | ignored |
-| `Precision="single"` | casts each file as it is read, so peak memory is about halved | reads double, then casts: no memory saving | reads double, then casts: no memory saving | casts each recording part as it is read |
-| `Concatenate=false` | per-file cells; `events` is empty and `t` is `[]` | per-file cell of one element; `events` is still filled | ignored | per-part cells; `events` is empty and `t` is `[]` |
-| `IncludeADC` / `IncludeAux` | read when present | one-file-per-signal only; one-file-per-channel returns `[]` | ignored (always `[]`) | read when present (held aux samples decimated) |
+| Option | Intan traditional | Intan split layouts | BinaryReader | OpenEphysReader | TDTReader |
+| --- | --- | --- | --- | --- | --- |
+| `Files` | subset / order of the `*.rhd` files | ignored (one recording) | ignored | ignored | ignored |
+| `Precision="single"` | casts each file's kept channels as it is read | reads one window at a time into a preallocated single matrix of the kept channels | as the split layouts | casts each recording part as it is read | reads double, then casts: no memory saving |
+| `Concatenate=false` | per-file cells; `events` is empty and `t` is `[]` | a cell of one element; `events` is still filled | ignored | per-part cells; `events` is empty and `t` is `[]` | a cell of one element; `events` is empty and `t` is `[]` |
+| `IncludeADC` / `IncludeAux` | read when present | one-file-per-signal only; one-file-per-channel returns `[]` | ignored (always `[]`) | read when present (held aux samples decimated) | always `[]` |
 
 Other points:
 
 - A traditional file with no amplifier data is skipped with `IntanReader:readData:NoData`.
 - The digital-input line count is fixed by the **first** file; extra lines in later files are ignored.
 - Split-layout aux inputs (one-file-per-signal only) are `37.4e-6 x raw` volts, and `auxFs` is `Fs` when `auxiliary.dat` holds the amplifier sample count (within 4 samples, as RHX writes it) and `Fs/4` otherwise.
-- A `KeepChannels` index above the channel count raises `IntanReader:readData:BadKeepChannels`, `IntanReader:readSplitAll:BadKeepChannels`, `BinaryReader:BadKeepChannels` or `OpenEphysReader:BadKeepChannels`.
-- Open Ephys specifics (recording modes, record node and stream selection, gaps) are on [API: Readers](API-Readers).
+- Traditional `.rhd` files saved before version 3.0 with Intan's software notch on are filtered by `IntanReader.notchFilter` as one stream across the files, so whole reads, chunks and windows agree and no file boundary leaves a step.
+- A `KeepChannels` index above the channel count raises `IntanReader:readData:BadKeepChannels`, `IntanReader:readSplitAll:BadKeepChannels`, `BinaryReader:BadKeepChannels`, `OpenEphysReader:BadKeepChannels` or `TDTReader:BadKeepChannels`.
+- Open Ephys specifics (recording modes, record node and stream selection, gaps) and TDT specifics (stream choice, epocs) are on [API: Readers](API-Readers).
+
+### Scaling to microvolts
+
+| Reader | Microvolts |
+| --- | --- |
+| Intan traditional | 0.195 × (uint16 − 32768) |
+| Intan split (`*.dat`) | 0.195 × int16 |
+| `BinaryReader` | (stored − `offset`) × `gain_to_uV`, from `recording.json` |
+| `OpenEphysReader` | int16 × `bit_volts` (0.195 for Intan headstages; NWB: `channel_conversion` × 1e6) |
+| `TDTReader` | stored value × `Acquisition.TDT.GainToMicrovolts`; `NaN` (default) is 1e6 for float streams, which TDT stores in volts. An integer stream needs the gain (`TDTReader:NeedGain`) |
+
+Each reader also says how its samples are stored (`EphysReader.storageFormat`: microvolts per stored unit, class, offset), which `binScale` uses to write the `.bin` at the recording's own resolution ([Writing the .bin](#writing-the-bin-tobin)).
 
 ### Digital-line naming
 
-Every reader keys its events by the line's native name (`DIGITAL-IN-04`, `TTL4`). The dataset renames them in one place, `EphysDataset.relabelEvents`, used by `readData`, `digitalEvents` and (through `readData`) `deriveSignals`. A line's final name is:
+Every reader keys its events by the line's native name (`DIGITAL-IN-04`, `TTL4`, a TDT epoc store). The dataset renames them in one place, `EphysDataset.relabelEvents`, used by `readData`, `digitalEvents` and `deriveSignals`. A line's final name is:
 
 1. its `LineNames` entry, when there is one: `"native=name"` strings such as `"TTL4=InTrial"` or `"DIGITAL-IN-04=InTrial"` (native names matched without case);
 2. else its custom name (`LabelField="custom"`, the default) or its native name (`"native"`).
@@ -179,30 +198,31 @@ Every reader keys its events by the line's native name (`DIGITAL-IN-04`, `TTL4`)
 
 ### Streaming
 
-Long recordings are processed one bounded chunk at a time, so peak memory does not scale with duration. `toBin`, `analyzeArtifacts`, `artifactIntervals`, `detectSpikes` in whole-recording mode and the app's Visualize tab all use the same two primitives.
+Long recordings are processed one bounded chunk at a time, so peak memory does not scale with duration. `toBin`, `noiseLevels`, `analyzeArtifacts`, `artifactIntervals`, `detectSpikes` in whole-recording mode and the app's views all use the same two primitives.
 
 ```matlab
 plan = ds.streamPlan();                 % or streamPlan(Files=..., MaxChunkSamples=...)
 for k = 1:numel(plan)
-    X = ds.readChunkUV(plan(k));        % [nSamp x nChan] double microvolts, all channels
+    X = ds.readChunkUV(plan(k));        % [nSamp x nChan] double microvolts, all channels, referenced
     % ...
 end
 ```
 
-- `plan` is a struct array with `kind` (`"rhd"`, `"split"` or `"window"`), `name`, `file`, `sampleOffset` and `nSamples`. Traditional Intan recordings give one chunk per `*.rhd` file; every other format (split Intan, binary, Open Ephys) gives fixed-size sample windows.
+- `plan` is a struct array with `kind` (`"rhd"`, `"split"` or `"window"`), `name`, `file`, `sampleOffset` and `nSamples`. Traditional Intan recordings give one chunk per `*.rhd` file; every other format gives fixed-size sample windows. A leftover last window shorter than 1 s joins the one before it (`EphysReader.planWindows`), so no chunk is too short for `filtfilt`.
 - The default window is `max(round(Fs), floor(2.5e8 / (nChan*8)))` samples — about 250 MB of double, but never less than about one second. `MaxChunkSamples` caps it.
-- `readChunkUV` returns every channel in header order; an empty result means the chunk held no amplifier data.
-- `X = ds.readWindowUV(sampleOffset, nSamp)` reads an arbitrary window when `ds.supportsRandomAccess()` is true (the split Intan layouts, binary and Open Ephys recordings). A short final window returns only the rows present.
+- `readChunkUV` returns every channel in header order with the [common reference](#common-reference) subtracted; `readChunkUV(chunk, Reference=false)` returns the recording as stored. An empty result means the chunk held no amplifier data.
+- `X = ds.readWindowUV(sampleOffset, nSamp)` reads an arbitrary window, referenced the same way (`Reference=false` skips it), when `ds.supportsRandomAccess()` is true: every built-in reader (all Intan layouts, binary, Open Ephys, TDT). A short final window returns only the rows present.
 - `streamPlan` refreshes metadata if needed and returns a 1x0 struct array when no reader claims the folder; `readChunkUV` and `readWindowUV` go through `requireReader`.
 
 ### Time conventions
 
 | Quantity | Convention |
 | --- | --- |
-| `readData`'s `t`, derived-signal time vectors, `detectSpikes` timestamps, `readSortedUnits` times, manual artifact periods | `t = (row-1)/Fs` |
-| digital-input events (`readData`'s `events`, `digitalEvents`), `detectArtifacts` intervals | `t = row/Fs`, one sample later (`EphysReader.highSegments`) |
+| `readData`'s `t`, derived-signal rows (`(k-1)/info.<type>.Fs`), `detectSpikes` timestamps, `readSortedUnits` times | `t = (row-1)/Fs` |
+| digital-input events (`readData`'s `events`, `digitalEvents`) | `t = row/Fs`, one sample later |
+| `detectArtifacts` intervals, manual periods, `artifactIntervals` | half-open `[t0, t1)` on the `(row-1)/Fs` clock: flagged rows a..b give `[a-1, b)/Fs`, so a one-sample artifact is one sample long, and a period covers rows `round(t0*Fs)+1` .. `round(t1*Fs)` (`artifactSamples`) |
 
-All artifact periods and pairing times are recording-relative seconds: the first sample of the first file is t = 0.
+All artifact periods and pairing times are recording-relative seconds: the first sample of the first file is t = 0. A digital-event time `t` lies on row `round((t - 1/Fs)*Fs2) + 1` of a signal at `Fs2`, the rule the epochs, the FieldTrip events and the analysis module share. The full list is in [Time and indexing conventions](https://github.com/dstolz/ephys_analysis/blob/main/documentation/README.md#time-and-indexing-conventions).
 
 ## Filtering
 
@@ -210,43 +230,84 @@ All artifact periods and pairing times are recording-relative seconds: the first
 Y = ds.filterContinuous(X, Type="bandpass", Cutoff=[300 5000], Order=4, Fs=ds.Fs);
 ```
 
-`filterContinuous` applies a zero-phase Butterworth filter (`butter` + `filtfilt`) column-wise to `[nSamples x nChan]` data. It filters in double precision but **returns the class of `X`**, so a single-precision block stays single. `Fs` defaults to `ds.Fs`. Every cutoff must be below Nyquist (`EphysDataset:filterContinuous:CutoffAboveNyquist`), and a missing rate or a malformed cutoff raises `:NoFs`, `:BadCutoff` or `:BadBand`. Requires the Signal Processing Toolbox.
+`filterContinuous` applies a zero-phase Butterworth filter (`butter` + `filtfilt`) column-wise to `[nSamples x nChan]` data. It filters in double precision but **returns the class of `X`**, so a single-precision block stays single. A cut-off below 0.5% of Nyquist (or `Order` > 4) is applied as second-order sections, which stay stable for a 1 Hz high-pass at 20-30 kHz; above that the transfer function is used, which is exact to about 1e-6 µV and faster. `Fs` defaults to `ds.Fs`. Every cutoff must be below Nyquist (`EphysDataset:filterContinuous:CutoffAboveNyquist`), and a missing rate or a malformed cutoff raises `:NoFs`, `:BadCutoff` or `:BadBand`. Requires the Signal Processing Toolbox.
+
+## Common reference
+
+`ArtifactConfig.Reference` subtracts one global reference from every channel, sample by sample, once, as each step reads the recording. The pipeline sets it, with `ReferenceBadLow` and `ReferenceBadHigh`, from its config's `Reference` section (`Mode`, `BadLow`, `BadHigh`; see [The common reference](Pipeline-Configs#the-common-reference-reference)).
+
+| `Reference` | Subtracted |
+| --- | --- |
+| `"none"` (default) | nothing: the recording as stored |
+| `"car"` | common average reference: the mean across the reference channels (Ludwig et al. 2009, *J Neurophysiol* 101:1679) |
+| `"cmr"` | common median reference: their median, which a large spike or artifact on a few channels cannot drag along |
+
+- `readChunkUV` and `readWindowUV` apply it (`X = ds.applyReference(X)`), so artifact detection, `noiseLevels`, `toBin`, `detectSpikes` and the app's views all see the referenced signal. The `"commonmode"` artifact detector, which looks for the very mean the reference subtracts, measures each chunk before it. Each sample is referenced on its own, so chunk and window reads agree. `readData` returns the recording as stored.
+- `toBin` writes the reference into the `.bin` (`info.reference` and the sidecar's `reference`: `mode`, `channels`), so `runKilosort` turns Kilosort4's own `do_CAR` off and the recording is referenced once.
+- `deriveSignals` subtracts the same reference (`r = ds.referenceTrace(X)`, the `[nSamples x 1]` trace) from the signals its `referenceSignals` option names: MUA and SPIKE by default, the LFP taken as recorded (the pipeline's `Signals.LFP_Reference` / `MUA_Reference` / `SPIKE_Reference`).
+- `ch = ds.referenceChannels()` is every channel except `ExcludeChannels` and `ReferenceExclude`. A channel left out is still referenced; it only stays out of the average.
+- `[bad, info] = ds.suggestReferenceExclude(Name=Value)` suggests the channels to leave out: those whose noise floor lies outside `ReferenceBadLow` (0.3) to `ReferenceBadHigh` (2) times the **median** across the channels. The noise floor is the robust SD of the **unreferenced** signal above `CutoffHz` (default `NoiseBandHz`, 300 Hz), on `MaxChunks` (8) chunks spread over the recording. Options `Low`, `High`, `CutoffHz`, `MaxChunks`, `ProgressFcn`. It changes nothing.
+- `tf = ds.prepareReference()` runs before any chunk is read (`toBin`, `artifactIntervals`, `analyzeArtifacts`, `noiseLevels`, `detectSpikes`, `deriveSignals`). With a reference on and `ReferenceExcludeSource` still `""`, it takes the suggestion, marks it `"suggested"` and writes the manifest. A suggestion that would leave fewer than `MinReferenceChannels` (5) channels is not applied (`EphysDataset:prepareReference:SuggestionNotApplied`) but still marked `"suggested"`. A `"manual"` list is never replaced. A reference over fewer than 5 channels warns (`:FewChannels`); over none it is an error (`EphysDataset:applyReference:NoChannels`).
 
 ## Artifacts
 
+Artifact periods reach every signal derived from the recording: sorting erases them in the `.bin`, the derived signals are computed from data with them erased, spike detection rejects the events in them (or erases them first), and epochs that touch one are dropped. How each step treats them is set by the pipeline config and recorded in the manifest (`ArtifactHandling`).
+
 ### detectArtifacts
 
-`[mask, intervals, stats] = ds.detectArtifacts(X, Name=Value)` flags samples of an in-memory `[nSamples x nChan]` microvolt block. `mask` is `[nSamples x 1]` logical, `intervals` is `[k x 2]` seconds.
+`[mask, intervals, stats] = ds.detectArtifacts(X, Name=Value)` flags samples of an in-memory `[nSamples x nChan]` microvolt block. `mask` is `[nSamples x 1]` logical, `intervals` is `[k x 2]` seconds, half-open on the `(row-1)/Fs` clock.
 
 | `Method` | A sample is flagged on a channel when |
 | --- | --- |
 | `"rms"` (default) | the running RMS (window `RmsWindowMs`, `NaN` = about 1 ms) rises `Threshold` robust SDs (1.4826 x MAD of that RMS) above the channel's own baseline. Polarity-blind |
 | `"mad"` | \|x − median\| / (1.4826 x MAD) > `Threshold` |
 | `"microvolts"` | \|x\| > `Threshold` microvolts |
-| `"commonmode"` | \|mean across channels\| > `Threshold` microvolts; flags all channels at once |
+| `"commonmode"` | \|mean across channels\| > `Threshold` microvolts; flags all channels at once. The streaming callers measure it before the common reference, which subtracts that very mean |
 
-Combination, in order: a sample is flagged overall when at least `min(MinChannels, nChan)` channels exceed at the same time (`MinChannels` is ignored for `"commonmode"`); flagged runs separated by at most `MergeGapMs` of clean signal are stitched into one; each run is then padded by `PadMs` on both sides.
+`Channels` (default every column) lists the columns that take part: the others never flag a sample, never count toward `MinChannels` or enter the common mode, and report 0 in `channelExceedCounts`. The streaming callers (`artifactIntervals`, `analyzeArtifacts`, `toBin`) leave `ExcludeChannels` out this way, so a dead or broken site cannot erase a period on every channel (`EphysDataset:detectArtifacts:BadChannels` for an index out of range).
+
+Combination, in order: a sample is flagged overall when at least `min(MinChannels, n)` of the `n` channels taking part exceed at the same time (`MinChannels` is ignored for `"commonmode"`); flagged runs separated by at most `MergeGapMs` of clean signal are stitched into one; each run is then padded by `PadMs` on both sides.
 
 `Threshold` left at `NaN` defaults to 9 for `"rms"`, 8 for `"mad"` and 1500 for `"microvolts"` and `"commonmode"`. `Fs` defaults to `ds.Fs`; without a usable rate it errors `EphysDataset:detectArtifacts:NoFs`.
 
 `stats` holds `method`, `threshold`, `rmsWindowMs` (the window after rounding to samples), `minChannels`, `mergeGapMs`, `padMs`, `fraction`, `numIntervals` and `channelExceedCounts` (per channel, counted **before** the `MinChannels` combination).
 
+### measureArtifacts
+
+`M = ds.measureArtifacts(X, rows, Name=Value)` scores a stretch of an in-memory block (`rows`: logical per row, or row indices) with **every** method at once, as `detectArtifacts` computes them, with the baselines taken over all of `X`. It writes nothing; the Artifacts tab's **Measure** uses it. Options `Fs`, `Thresholds` (`[rms mad microvolts commonmode]`, `NaN` = the defaults), `RmsWindowMs`, `MinChannels`, `Channels`, `CommonModeX` (the same samples unreferenced) and `CommonMode`. `M` holds the stretch's per-channel `rmsUV`, `peakUV` and `p2pUV`, and per method its `channelPeak`, `peak`, `channelsOver`, `fraction` and `flags`. Errors `EphysDataset:measureArtifacts:BadRows`, `:BadChannels`, `:BadCommonModeX`, `:NoFs`.
+
 ### blankArtifacts
 
-`X = ds.blankArtifacts(X, mask, Fill=...)` replaces the flagged rows on every channel. `Fill` is `"zero"` (default), `"hold"` (repeat the last clean sample, 0 when the run starts at row 1) or `"nan"`. A mask whose length does not match `X` raises `EphysDataset:blankArtifacts:SizeMismatch`. NaN-filled samples are excluded from `detectSpikes` noise estimates and never cross threshold.
+`X = ds.blankArtifacts(X, mask, Fill=...)` replaces the flagged rows on every channel. `Fill` is `"zero"` (default), `"noise"`, `"hold"` (repeat the last clean sample, 0 when the run starts at row 1) or `"nan"`. A mask whose length does not match `X` raises `EphysDataset:blankArtifacts:SizeMismatch`. NaN-filled samples are excluded from `detectSpikes` noise estimates and never cross threshold.
+
+`Fill="noise"` replaces each run, per channel, with a straight line from the mean of the 1 ms of clean samples before it to the mean of the 1 ms after it, plus Gaussian noise. It is the pipeline's fill (`ArtifactConfig.Fill`), for manual periods as much as detected ones: Kilosort4 reads a block of zeros across every channel as a signal discontinuity, and its whitening, thresholds and drift estimate assume continuous noise. Options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `NoiseSigma` | `[]` | scalar or `[1 x nChan]` SD of the noise (microvolts). Empty: the robust SD of the rows the mask leaves clean |
+| `NoiseCenter` | `[]` | scalar or `[1 x nChan]` level of a run with no clean sample on either side. Empty: the median of those rows |
+| `Context` | `[]` | `[k x nChan]` clean samples just before `X` (the end of the previous chunk of a stream), so a run at the first row starts from their mean |
+| `Fs` | `ds.Fs` | the rate the 1 ms is counted in |
+| `Stream` | `[]` | a `RandStream`, so a run repeats; empty = the global stream |
+
+Errors `EphysDataset:blankArtifacts:BadNoiseLevels` (a level that is neither scalar nor one per channel), `:NoFs`, `:BadContext`.
+
+### noiseLevels
+
+`nl = ds.noiseLevels(Name=Value)` measures the level the noise fill uses, streaming the recording one chunk at a time and writing nothing: every chunk by default, or at most `MaxChunks` spread evenly over it. Each chunk contributes its per-channel median and robust SD; `nl.sigma` and `nl.center` (`[1 x nChan]` microvolts) are the medians over the chunks, so the artifacts about to be replaced cannot inflate them. Options `Files`, `ChannelOrder`, `Filter` / `FilterType` / `FilterCutoff` / `FilterOrder` (the band to measure in), `Reference` (`true`: the referenced signal the fill sits in), `MaxChunks`, `MaxChunkSamples`, `UseParallel` / `MaxWorkers`, `ProgressFcn`. `toBin` measures through its own write filter when it filters, and otherwise on a high-pass view at `ArtifactConfig.NoiseBandHz` (300 Hz, the band Kilosort4 works in; `0` = broadband).
 
 ### analyzeArtifacts
 
-`summary = ds.analyzeArtifacts(Name=Value)` streams the whole recording, runs `detectArtifacts` on each chunk and accumulates statistics **without writing anything**. It is what the app's Artifacts tab previews. Detection parameters default to `ArtifactConfig`; per-call options override them.
+`summary = ds.analyzeArtifacts(Name=Value)` streams the whole recording, runs `detectArtifacts` on each chunk and accumulates statistics **without writing anything**. It is what the app's Artifacts tab previews. Detection parameters default to `ArtifactConfig`; per-call options override them. `ExcludeChannels` take no part (0 in `channelCounts`).
 
-`summary` fields: `method`, `threshold`, `rmsWindowMs`, `mergeGapMs`, `minChannels`, `padMs`, `fs`, `nSamples`, `durationSec`, `nChan`, `channelNames`, `channelCounts`, `channelPct`, `nBlanked`, `fraction`, `pctDuration`, `nIntervals` (summed per chunk) and `files`.
+`summary` fields: `method`, `threshold`, `rmsWindowMs`, `mergeGapMs`, `minChannels`, `padMs`, `fs`, `nSamples`, `durationSec`, `nChan`, `channelNames`, `channelCounts`, `channelPct`, `nBlanked`, `fraction`, `pctDuration`, `nIntervals` (summed per chunk), `intervals` (those detections as recording-relative `[tStart tEnd)` seconds, neither merged nor combined with the manual periods: a run cut by a chunk boundary is two rows here) and `files`.
 
 ### artifactIntervals
 
-`iv = ds.artifactIntervals(Name=Value)` returns the merged `[k x 2]` list of periods (seconds) that `runSpikeInterface` hands to SpikeInterface `silence_periods`:
+`iv = ds.artifactIntervals(Name=Value)` returns the merged `[k x 2]` list of periods (seconds) that the pipeline passes to `runKilosort` (erased in the `.bin`), to `deriveSignals` (erased before any signal is derived) and to `spikesToMat` (events rejected, or the periods erased before detection):
 
-- every period in `ManualArtifacts`, **always**, plus
-- automatic intervals from the same chunked detector, each chunk shifted by the running sample offset.
+- every period in `ManualArtifacts`, unless `IncludeManual=false` (the automatic detection alone, as found, which is what `EphysPipeline` caches), plus
+- automatic intervals from the same chunked detector, each chunk shifted by the running sample offset, with the bounds moved by hand in `ArtifactAdjustments` applied ([Moved bounds](#moved-bounds); not with `IncludeManual=false`). `ExcludeChannels` take no part in the detection.
 
 Whether the detector runs at all:
 
@@ -256,7 +317,7 @@ Whether the detector runs at all:
 | `true` | detector runs **even when** `ArtifactConfig.Enabled` is false |
 | `false` | detector is skipped **even when** `ArtifactConfig.Enabled` is true |
 
-Merging sorts the periods and joins any that overlap or touch. Periods with `tEnd <= tStart` are **dropped**, which includes a one-sample automatic detection: with `t = row/Fs` a single flagged sample gives `t_on == t_off`, so it never reaches the silence list.
+Merging sorts the periods and joins any that overlap or touch, so an artifact that runs across a chunk boundary comes back as one period. Empty periods (`tEnd <= tStart`, possible only for manual ones) are dropped.
 
 `Filter`, `FilterType`, `FilterCutoff` and `FilterOrder` default to the `ArtifactConfig` fields here and in `analyzeArtifacts`, so the preview and the run detect on the same signal. `UseParallel`, `MaxWorkers`, `MaxChunkSamples`, `Files` and `ProgressFcn` behave as in `detectSpikes`; the result is identical either way. The worker rules are under [Parallel chunk processing](#parallel-chunk-processing); the fall-back warnings here are `EphysDataset:artifactIntervals:SerialFallback` and `EphysDataset:analyzeArtifacts:SerialFallback`.
 
@@ -265,14 +326,24 @@ Detection is **per chunk**: the robust baseline (median / MAD) is computed insid
 ### Manual periods
 
 - `ds.addArtifact(t0, t1)` appends `[t0 t1]` seconds, clamps negatives to 0, ignores a zero-width period, then sorts and merges overlapping or touching periods so the list stays minimal.
-- `mask = ds.manualArtifactMask(nSamp, sampleOffset, Fs)` returns the per-block logical mask `toBin` uses. A period `[a b]` covers the absolute 0-based samples `ceil(a*Fs) … floor(b*Fs)`, mapped into the block and clamped to it. A fifth argument `iv` masks that `[k x 2]` list instead of `ManualArtifacts`.
+- `mask = ds.manualArtifactMask(nSamp, sampleOffset, Fs)` returns the per-block logical mask `toBin` uses. A period `[a b)` covers the absolute 0-based samples `round(a*Fs)` … `round(b*Fs) - 1` (`EphysDataset.artifactSamples`), mapped into the block and clamped to it. A fifth argument `iv` masks that `[k x 2]` list instead of `ManualArtifacts`.
+- Every route removes the same samples: `.bin` blanking, the data the derived signals are computed from, and spike rejection or erasure in `spikesToMat`.
 - Manual periods survive a rescan through the manifest.
+
+### Moved bounds
+
+A detected artifact's onset or offset can be moved by hand (the Artifacts tab). `ArtifactAdjustments` keeps each as `[detStart detEnd tStart tEnd]`: the artifact as the detector found it (one row of `analyzeArtifacts`' `intervals`), then the bounds used instead.
+
+- `ds.setArtifactAdjustment(detected, bounds)` records `bounds` for the detected artifact, replacing an earlier adjustment of it. The bounds are put on the sample grid and inside the recording and must keep a sample (`EphysDataset:setArtifactAdjustment:Empty`; `:Bounds` for a malformed one). Bounds equal to the detected ones, or `[]`, put it back as detected. The caller writes the manifest.
+- `[iv, adjusted, row] = ds.adjustArtifacts(iv)` returns detected artifacts `iv` row for row, the moved ones with their new bounds (matched by their detected bounds to a quarter of a sample; nothing is merged).
+
+`artifactIntervals`, `EphysPipeline.artifactIntervalsFor` (on the cached detection) and the Visualize overlay apply them. An adjustment whose artifact the detector no longer finds (other settings, another reference) is not applied, but stays in the list. `toBin`'s own chunk-by-chunk detection erases the detections as found and warns (`EphysDataset:toBin:AdjustmentsIgnored`); pass `ArtifactIntervals=ds.artifactIntervals()`, as `runKilosort` does.
 
 ### Explicit interval lists and the silencing limit
 
-`toBin`, `runKilosort`, `runSpikeInterface` and `spikesToMat` take an `ArtifactIntervals` option resolved by the private helper `explicitIntervals`: the default `NaN` means "work it out from the dataset" (`artifactIntervals()`, or for `toBin` the manual periods plus its own detector), `[]` means "silence nothing", and anything else must be a `[k x 2]` list of seconds (`EphysDataset:BadArtifactIntervals`). The default is a scalar `NaN` because every empty `k x 2` matrix compares equal, so an empty default could not be told apart from an explicit empty list.
+`toBin`, `runKilosort` and `spikesToMat` take an `ArtifactIntervals` option resolved by the private helper `explicitIntervals`: the default `NaN` means "work it out from the dataset" (`artifactIntervals()`, or for `toBin` the manual periods plus its own detector), `[]` means "erase nothing", and anything else must be a `[k x 2]` list of seconds (`EphysDataset:BadArtifactIntervals`). The default is a scalar `NaN` because every empty `k x 2` matrix compares equal, so an empty default could not be told apart from an explicit empty list. `detectSpikes` and `deriveSignals` take a plain list (default none).
 
-`[share, covered] = EphysDataset.silencedFraction(iv, duration)` (static) clips the intervals to `[0 duration]` and returns the covered seconds of their union and that as a share of `duration` (`NaN` when the duration is unknown). Sorting refuses to zero more than `EphysDataset.MaxSilencedFraction` (0.5) of a recording, because Kilosort4 then finds no spikes and fails deep inside its template SVD: `runKilosort` raises `EphysDataset:runKilosort:MostlySilenced` before writing the `.bin`, and `run_si_ks4.py` applies the same limit (`MAX_SILENCED_FRACTION`) before `silence_periods`.
+`[share, covered] = EphysDataset.silencedFraction(iv, duration)` (static) clips the intervals to `[0 duration]` and returns the covered seconds of their union and that as a share of `duration` (`NaN` when the duration is unknown). Sorting refuses to erase more than `EphysDataset.MaxSilencedFraction` (0.5) of a recording, because Kilosort4 then finds no spikes and fails deep inside its template SVD: `runKilosort` raises `EphysDataset:runKilosort:MostlySilenced` before it writes the `.bin`.
 
 ### Default artifact configuration
 
@@ -280,6 +351,8 @@ Detection is **per chunk**: the robust baseline (median / MAD) is computed insid
 
 | Field | Default | Meaning |
 | --- | --- | --- |
+| `Reference` | `"none"` | the [common reference](#common-reference): `"none"`, `"car"` or `"cmr"` |
+| `ReferenceBadLow`, `ReferenceBadHigh` | `0.3`, `2` | noise-floor band, as a multiple of the median across channels, outside which `suggestReferenceExclude` leaves a channel out of the reference |
 | `Enabled` | `false` | `toBin` blanks, and `artifactIntervals` includes auto detections, only when true |
 | `Method` | `"rms"` | detector method |
 | `Threshold` | `9` | robust SDs (microvolts for `"microvolts"` / `"commonmode"`) |
@@ -289,6 +362,11 @@ Detection is **per chunk**: the robust baseline (median / MAD) is computed insid
 | `PadMs` | `0` | expand each run by this much on both sides |
 | `Filter` | `false` | detect on a filtered view of each chunk |
 | `FilterType` / `FilterCutoff` / `FilterOrder` | `"highpass"` / `300` / `4` | the filter used when `Filter` is on |
+| `Fill` | `"noise"` | what replaces the artifact samples, manual periods included: `"noise"` or `"zero"` |
+| `NoiseBandHz` | `300` | the band the fill's noise level is measured in (`0` = broadband) |
+| `NoiseSeed` | `0` | RNG seed for the fill, so a rerun writes the same `.bin`; `NaN` draws afresh each run |
+
+`Fill`, `NoiseBandHz` and `NoiseSeed` say how the periods are erased rather than which ones they are, so they apply whether or not `Enabled` is on.
 
 `EphysDataset.normalizeArtifactConfig(cfg)` fills missing fields from these defaults and drops unknown ones.
 
@@ -300,7 +378,7 @@ Detection is **per chunk**: the robust baseline (median / MAD) is computed insid
 
 An empty `filt`, an empty `fType`, an empty `fCut` or a `NaN` `fOrd` takes the config's value. With filtering enabled, a non-positive or non-finite cutoff raises `EphysDataset:resolveFilterOptions:Cutoff` and a non-integer or non-positive order raises `:Order`.
 
-> **`toBin` blanks on a different signal.** `toBin`'s automatic blanking takes the detection parameters (`Method`, `Threshold`, `RmsWindowMs`, `MergeGapMs`, `MinChannels`, `PadMs`) from `ArtifactConfig` but **ignores its `Filter*` fields**: it detects on whatever the chunk looks like after `toBin`'s own `Filter` option, which is off by default. With `ArtifactConfig.Filter=true`, the blanking of a direct `toBin()` call can therefore differ from the `analyzeArtifacts` preview and from `artifactIntervals`. Neither sorting engine is affected: `runSpikeInterface` silences the `artifactIntervals` list, and `runKilosort` passes that list to `toBin` as `ArtifactIntervals`, which replaces both the detector and the manual periods.
+> **`toBin` blanks on a different signal.** `toBin`'s automatic blanking takes the detection parameters (`Method`, `Threshold`, `RmsWindowMs`, `MergeGapMs`, `MinChannels`, `PadMs`) from `ArtifactConfig` but **ignores its `Filter*` fields**: it detects on whatever the chunk looks like after `toBin`'s own `Filter` option, which is off by default. With `ArtifactConfig.Filter=true`, the blanking of a direct `toBin()` call can therefore differ from the `analyzeArtifacts` preview and from `artifactIntervals`. Sorting is not affected: `runKilosort` passes `artifactIntervals()` to `toBin` as `ArtifactIntervals`, which replaces both the detector and the manual periods.
 
 ## Spike detection
 
@@ -310,7 +388,7 @@ An empty `filt`, an empty `fType`, an empty `fCut` or a `NaN` `fOrd` takes the c
 - `wf{c}` is `[nSpikes x nWin]` microvolts, rows in the same order as `ts{c}`.
 - `info` reports the parameters actually used plus per-channel thresholds, noise estimates, indices, amplitudes and counts.
 
-Pipeline, in order: band-pass filter (a copy) → per-channel threshold → threshold crossings → align each crossing to its extremum → minimum detection period → optional amplitude ceiling → optional waveform extraction.
+Pipeline, in order: band-pass filter (a copy; `Band` default `[500 5000]` Hz) → per-channel threshold → threshold crossings → align each crossing to its extremum → minimum detection period → optional amplitude ceiling → optional waveform extraction.
 
 ### Thresholds
 
@@ -324,13 +402,13 @@ Thresholds are computed per channel on the filtered trace and applied as a posit
 | `"percentile"` | the `Threshold`-th percentile of \|x\|, in (0 100] | `99.9` |
 | `"absolute"` | `Threshold` microvolts | none — required |
 
-`"mad"` is the default because large spikes inflate `std` and `rms`, raising the threshold they should be measured against. A channel whose threshold works out non-positive or non-finite (flat or empty signal) gets `Inf`, so nothing is detected there rather than everything; it is listed in `info.degenerate` and warned about once (`EphysDataset:detectSpikes:DegenerateThreshold`). Non-finite samples are excluded from the noise estimates.
+`"mad"` is the default because large spikes inflate `std` and `rms`, raising the threshold they should be measured against. A channel whose threshold works out non-positive or non-finite (flat or empty signal) gets `Inf`, so nothing is detected there rather than everything; it is listed in `info.degenerate` and warned about once (`EphysDataset:detectSpikes:DegenerateThreshold`). Non-finite samples are excluded from the noise estimates, and the band-pass runs a straight line across them so they do not ring into their neighbours.
 
 ### Alignment and timestamps
 
 For each crossing the extremum is taken over the run of above-threshold samples, extended to at least `AlignWindowMs` from the crossing. That sample is both the timestamp and the waveform centre, so two crossings that align to one extremum collapse into a single event (`MinPeriodMs` is floored at one sample, so exact duplicates always go). `MinPeriodMs` is then applied greedily, keeping the **earlier** of two events closer than the period. `Align` can also be `"peak"`, `"extremum"` (largest \|x\|, the partner of `Polarity="both"`) or `"none"` (the crossing sample itself).
 
-Timestamps are `t = (row − 1)/Fs + TimeOffset` — the convention of `readData`'s `t` and of Kilosort / phy sample indices, and one sample earlier than the `t = row/Fs` used for digital events and `detectArtifacts` intervals. `info.index` holds the 1-based rows.
+Timestamps are `t = (row − 1)/Fs + TimeOffset` — the convention of `readData`'s `t` and of Kilosort / phy sample indices, and one sample earlier than the `t = row/Fs` used for digital events. `info.index` holds the 1-based rows.
 
 ### Waveforms
 
@@ -347,17 +425,21 @@ Timestamps are `t = (row − 1)/Fs + TimeOffset` — the convention of `readData
 
 ### Whole-recording mode
 
-`ds.detectSpikes()` streams the recording through `streamPlan` / `readChunkUV`, so every layout and reader works and only one chunk plus its context is in memory at a time — though the timestamps, and the waveforms when asked for, accumulate for the whole recording.
+`ds.detectSpikes()` streams the recording through `streamPlan` / `readChunkUV` (with the common reference), so every layout and reader works and only one chunk plus its context is in memory at a time — though the timestamps, and the waveforms when asked for, accumulate for the whole recording.
 
 - **Chunk boundaries are not detection boundaries.** Each chunk is detected together with `EdgePadMs` of real data carried over from the previous chunk, and the last `EdgePadMs` of each chunk is held back and reported with the next. Every event therefore has at least that much genuine signal on both sides for filter settling, the extremum search and its waveform window (only the first and last samples of the recording can truncate one), the reported regions tile the recording exactly so nothing is detected twice, and `MinPeriodMs` is re-applied across the joins.
-- `EdgePadMs` defaults to 10 ms and is always raised to at least the waveform window, the alignment window and the minimum detection period.
-- **Thresholds are still estimated per chunk** (`info.thresholdScope` is `"chunk"`): `info.threshold`, `info.noise` and `info.degenerate` become `[nChunks x nChan]`. Use `ThresholdMethod="absolute"` for one fixed threshold in microvolts across the whole recording.
+- `EdgePadMs` defaults to 10 ms and is always raised to at least the waveform window, the alignment window, the minimum detection period and, when filtering, 4 periods of `Band(1)`, over which the band-pass settles.
+- **Thresholds are estimated per chunk by default** (`ThresholdScope="chunk"`): `info.threshold`, `info.noise` and `info.degenerate` are then `[nChunks x nChan]`, and the threshold follows each chunk's noise and how the recording is split into files.
+- **`ThresholdScope="recording"`** gives each channel one threshold from its noise over the whole recording. A first pass streams the recording as detection does (the same chunks, context, artifact erasing and band-pass) and counts every sample once; detection then runs with those `[1 x nChan]` thresholds, so a session's thresholds compare with another's. `"std"` and `"rms"` are exact; `"mad"` and `"percentile"` come from a histogram of 0.05 µV bins over ±2000 µV (`info.noiseEstimate` says how; a statistic beyond the range warns `EphysDataset:detectSpikes:NoiseBeyondRange`). `ProgressFcn` then counts both passes. `"absolute"` thresholds are the same with either scope.
+- `ArtifactIntervals` (`[k x 2]` seconds, half-open; default none) erases the periods before detection: the samples they cover are set to `NaN` in every chunk and its context, so they stay out of the thresholds and never cross one. `info.artifacts` reports the merged `intervals` and the `nSamples` erased. `spikesToMat(ArtifactMode="erase")` passes them.
 - `info.index` holds recording-global 1-based sample indices and `ts` recording-relative seconds.
-- `Files` (traditional format only), `ChannelOrder`, `MaxChunkSamples`, `EdgePadMs`, `ProgressFcn`, `UseParallel` and `MaxWorkers` apply only here; passing any of them with a data block raises `EphysDataset:detectSpikes:BlockOption`, and passing `Fs` without a block raises `:FsNotAllowed`.
+- `ThresholdScope`, `Files` (traditional format only), `ChannelOrder`, `MaxChunkSamples`, `EdgePadMs`, `ProgressFcn`, `UseParallel`, `MaxWorkers` and `ArtifactIntervals` apply only here; passing any of them with a data block raises `EphysDataset:detectSpikes:BlockOption`, and passing `Fs` without a block raises `:FsNotAllowed`.
+
+How well detection finds spikes is measured against synthetic ground truth by [`benchmarkDetection`](API-Functions#benchmarkdetection).
 
 ### Parallel chunk processing
 
-`UseParallel=true` runs the chunks on a process pool (the open one, else one sized to the cap). The result is identical to the serial run, because both go through the same per-chunk function. The worker cap is derived in one place, [`parallelChunkPool`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/private/parallelChunkPool.m), from memory: roughly `copies` double-precision chunks per in-flight chunk (5 for artifact detection, 6 for spike detection, which also reads context), reserving `max(2 GB, 10% of available)` for the client, then capped by `MaxWorkers` and by the pool size. On a 32 GB machine with 60-second 64-channel chunks that is 4-5 workers, well below a default 12-worker pool.
+`UseParallel=true` runs the chunks on a process pool (the open one, else one sized to the cap). The result is identical to the serial run, because both go through the same per-chunk function. The worker cap is derived in one place, [`parallelChunkPool`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/private/parallelChunkPool.m), from memory: roughly `copies` double-precision chunks per in-flight chunk (5 for artifact detection and noise levels, 6 for spike detection, which also reads context), reserving `max(2 GB, 10% of available)` for the client, then capped by `MaxWorkers` and by the pool size. On a 32 GB machine with 60-second 64-channel chunks that is 4-5 workers, well below a default 12-worker pool.
 
 It falls back to serial, with `EphysDataset:<method>:SerialFallback` naming the reason, when a chunk's sample count is unknown, the channel count is unknown, `MaxWorkers < 2`, the Parallel Computing Toolbox is missing, memory allows fewer than two workers, no pool could be opened, the open pool is a thread pool (refused rather than run slowly), or the pool has one worker. A **single-chunk plan runs serially with no warning**: the callers only consult the pool helper when there is more than one chunk.
 
@@ -367,12 +449,13 @@ It falls back to serial, with `EphysDataset:<method>:SerialFallback` naming the 
 
 `fs`, `nSamples`, `nChan`, `durationSec`, `channelNames`, `filterApplied`, `band`, `filterOrder`, `polarity`, `thresholdMethod`, `thresholdInput`, `threshold`, `noise` (NaN for `"percentile"` / `"absolute"`), `degenerate`, `align`, `alignWindowMs`, `alignWindowSamples`, `minPeriodMs`, `minPeriodSamples`, `windowMs`, `windowSamples`, `waveformTimeMs`, `waveformSource`, `waveformsExtracted`, `edgeHandling`, `count`, `rate`, `index`, `amplitude` (signed filtered microvolts at each aligned sample), `rejectedIndex` / `droppedEdgeIndex`, `nEdgeWindows`, `nRejectedAmplitude`, `maxAmplitudeUV`, `timeOffset`. Millisecond fields report the values **after** rounding to samples.
 
-Whole-recording mode drops `rejectedIndex` / `droppedEdgeIndex` (they are chunk-local) and adds `source` (`"recording"`), `thresholdScope` (`"chunk"`), `edgePadMs` / `edgePadSamples`, `chunks` (name, sampleOffset, nSamples per chunk read) and `files`.
+Whole-recording mode drops `rejectedIndex` / `droppedEdgeIndex` (they are chunk-local) and adds `source` (`"recording"`), `thresholdScope` (`"chunk"` or `"recording"`), `noiseEstimate`, `edgePadMs` / `edgePadSamples`, `chunks` (name, sampleOffset, nSamples per chunk read), `files` and, with `ArtifactIntervals`, `artifacts`.
 
 ```matlab
 ts = ds.detectSpikes();                                    % whole recording, timestamps only
 [ts, wf, info] = ds.detectSpikes(ThresholdMethod="absolute", ...
     Threshold=60, ChannelOrder=1:16, UseParallel=true);
+ts = ds.detectSpikes(ThresholdScope="recording");          % one threshold per channel
 
 d = ds.readData();                                         % or one in-memory block
 [ts, wf, info] = ds.detectSpikes(d.amplifier, Band=[300 6000], Threshold=4.5);
@@ -385,111 +468,124 @@ This is a threshold detector, not a sorter: it does not cluster, and a spike see
 
 ## Kilosort4
 
-There are two engines, picked in the pipeline by `Sorting.Engine` ([pipeline config](API-EphysPipelineConfig), [Sorting tab](Sorting-Tab)):
+Sorting is Kilosort4, run natively on a `.bin`. `runKilosort` writes the recording with `toBin` (the common reference applied, the artifact periods erased), writes `settings.json` and a copy of [`run_ks4.py`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/run_ks4.py) into `kilosortDir()` (`<outputFolder>/kilosort4`) and calls `kilosort.run_kilosort` there; the phy output lands directly in that folder. The pipeline passes its config's typed Kilosort4 settings as `ExtraSettings` ([pipeline config](API-EphysPipelineConfig), [Sorting tab](Sorting-Tab), [Kilosort4 notes](Kilosort4-Notes)). The Python environment needs `kilosort`, `probeinterface` and `torch` ([Installation](Installation)).
 
-| `Sorting.Engine` | Method | What it does |
-| --- | --- | --- |
-| `"spikeinterface"` (default) | `runSpikeInterface` | SpikeInterface reads the raw recording, applies the `SIConfig` preprocessing, silences the artifact periods and runs Kilosort4 |
-| `"kilosort"` | `runKilosort` | writes the recording to a `.bin` (`toBin`, blanking the artifact periods), then runs Kilosort4 natively on it, with no SpikeInterface and no `SIConfig` preprocessing |
+Python is launched through `system()` (never MATLAB's `pyenv`) as `"<PythonExe>" "<script>" "<config>"`, or `conda run -n <CondaEnv> "<PythonExe>" "<script>" "<config>"` when `CondaEnv` is set, with `--device <torch device>` appended when the run has a device. See [Python drivers](Python-Drivers#run_ks4py).
 
-Both get the config's typed Kilosort4 settings as `ExtraSettings` and the same artifact list.
+The run folder:
 
-Both launch Python through `system()` (never MATLAB's `pyenv`) as `"<PythonExe>" "<script>" "<config>"`, or `conda run -n <CondaEnv> "<PythonExe>" "<script>" "<config>"` when `CondaEnv` is set, with `--device <torch device>` appended when the run has a device. Both copy the checked-in driver script into the run folder. With `Launch=false` they write every file of the run (the `.bin` included) and return; `launchSorting(result, Wait=, Device=)` starts it later. That is how the pipeline waits for a free slot between writing a run and starting it, and how the app's monitor starts queued runs. `launchSorting` deletes any stale `ks4_status.json` and `ks4_exit.txt` first. With `Wait=true` (the default) output is captured and written to `ks4_run.log` after the process exits; with `Wait=false` the process is detached, output is redirected to `ks4_run.log` with `PYTHONUNBUFFERED=1`, `result.background` is true and `result.status` is the **launcher's** status, not Kilosort4's exit code. Either way the Python driver writes `ks4_status.json` (`state` `"done"` or `"error"`) when it finishes. See [Python drivers](Python-Drivers).
+| File | What |
+| --- | --- |
+| `settings.json`, `run_ks4.py` | the run's settings and driver, written by `runKilosort` ([`settings.json`](File-Formats#settingsjson)) |
+| `<probe>_excluded.json`, `<probe>_spaced.json` | derived probes for [channel exclusions](#channel-exclusions) and [shank spacing](#shank-spacing); the probe map itself is never modified |
+| `ks4_launch.cmd` | the batch file a Windows background run is started through |
+| `ks4_run.log` | the run's output |
+| `ks4_status.json` | written by `run_ks4.py` when it finishes: `state` `"done"` or `"error"` (`"cancelled"` after `stopSortRun`), `num_units`, `dropped_params` |
+| `ks4_exit.txt` | `EphysDataset.SortExitMarker`: empty, left by a background run once its process has exited |
+| `params.py`, `spike_times.npy`, `spike_clusters.npy`, `templates.npy`, `cluster_*.tsv`, ... | Kilosort4's phy output ([Kilosort4 / phy output](File-Formats#kilosort4--phy-output)) |
+| `dryrun\` | a dry run's `settings.json` and `run_ks4.py` |
+| `previous_<yyyyMMdd_HHmmss>\` | an earlier sort's curation, set aside by `launchSorting` |
+| `quality_metrics.json`, `quality_report.html` | [unit quality](#unit-quality) cache and QC page |
 
-### runSpikeInterface
+### Writing the `.bin`: `toBin`
 
-`result = ds.runSpikeInterface(Name=Value)` writes no `.bin`. It writes `si_config.json` and a copy of [`run_si_ks4.py`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/run_si_ks4.py) into `kilosortDir()` (`<outputFolder>/kilosort4`) and runs it. The script reads the raw recording with SpikeInterface, attaches the probe, applies the `SIConfig` preprocessing plus artifact silencing, and runs Kilosort4 through `run_sorter` into `<kilosort4>/si`; the phy files land in `<kilosort4>/si/sorter_output`.
+`info = ds.toBin(Name=Value)` streams the recording to `BinFile` (or a `BinFile=` override; a bare file name goes in `outputFolder()`): a headerless little-endian file with the channel index varying fastest, one chunk in RAM at a time. Per chunk, in order:
 
-- The reader describes the recording for the driver (`siRecordingSpec`): Intan files, the universal binary file, or an Open Ephys session (Binary, Open Ephys format, or NWB, which needs `h5py` in the sorting environment), one segment per Open Ephys recording, concatenated. The driver renames the channels to `ChannelNumbers`, so the probe `chanMap` is matched to hardware numbers, not positions.
-- `ProbeFile`, `ExcludeChannels`, `PythonExe`, `CondaEnv`, `Fs`, `NChan`, `SIConfig` and `Files` default to the dataset's properties; `ResultsDir` defaults to `kilosortDir()`.
-- `ArtifactIntervals` defaults (`NaN`) to `ds.artifactIntervals()`; `[]` silences nothing. When `ArtifactConfig.Enabled` is on, the default scans the **whole recording in MATLAB** before Python is launched, even for a background run. The driver refuses a list covering more than `MaxSilencedFraction` of the recording.
-- `ExtraSettings` are Kilosort4 settings passed to `run_sorter`. If `SIConfig.CommonReference` is on and `ExtraSettings` has no `do_CAR`, `do_CAR=false` is added so Kilosort4 does not re-reference.
-- `DryRun=true` writes the config and the script and builds the command without launching anything — the cheapest way to check a configuration.
-- `result` fields: `status`, `command`, `stdoutLog`, `scriptPath`, `settingsPath` (the `si_config.json`), `resultsDir` and `runDir` (both the `kilosort4` folder), `sorterDir`, `probeFile`, `excludeChannels`, `dryRun`, `wait`, `statusFile`, `background`.
-
-`EphysDataset.defaultSIConfig()` (the fields map to `si_config.json`'s `preprocessing`):
-
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `Filter` | `false` | `bandpass_filter` before sorting; off because Kilosort4 high-passes internally |
-| `FilterFreqMin` / `FilterFreqMax` | `300` / `6000` | band edges when `Filter` is on |
-| `CommonReference` | `false` | global `common_reference` |
-| `ReferenceOperator` | `"median"` | or `"average"` |
-| `DetectBadChannels` | `true` | run `detect_bad_channels` |
-| `BadChannelMethod` | `"coherence+psd"` | also `"std"`, `"mad"`, `"neighborhood_r2"` |
-| `BadChannelAction` | `"remove"` | or `"interpolate"` |
-
-`EphysDataset.normalizeSIConfig(cfg)` fills missing fields and drops unknown ones.
-
-### The native engine: toBin and runKilosort
-
-`info = ds.toBin(Name=Value)` streams the recording to `BinFile` (or a `BinFile=` override): a headerless little-endian file with the channel index varying fastest, one chunk in RAM at a time. Per chunk, in order:
-
-1. read microvolts (`readChunkUV`);
+1. read microvolts (`readChunkUV`, with the common reference subtracted; for `"commonmode"` detection the mean of the channels taking part is taken before it);
 2. check the channel count (`EphysDataset:toBin:ChannelMismatch` if it changes, because a flat `.bin` cannot represent a mid-recording change);
 3. reorder / subset with `ChannelOrder` (`:BadChannelOrder` when out of range);
 4. filter, if `Filter=true` — **off** by default, since Kilosort4 filters internally;
-5. detect and zero artifacts, if `Blank=true` or `ArtifactConfig.Enabled` (see the caveat above) — skipped when `ArtifactIntervals` is given;
-6. zero `ManualArtifacts` — or, when given, the `ArtifactIntervals` list instead — mapped with the running sample offset;
-7. compute `Scale * x + Offset`, count out-of-range samples, cast, write.
+5. find the samples to erase: the automatic detector's, if `Blank=true` or `ArtifactConfig.Enabled` and no `ArtifactIntervals` is given (see the caveat above; `ExcludeChannels` take no part), and those of the `ArtifactIntervals` list when given, else of `ManualArtifacts`, mapped with the running sample offset;
+6. erase them in one pass (`blankArtifacts`) with `ArtifactFill` (default `ArtifactConfig.Fill`, `"noise"`); a period cut by a chunk boundary is held at the level before it up to the boundary and continues from there in the next chunk;
+7. compute `scale * x + Offset`, count out-of-range samples, cast, write.
 
-With the default `Scale = 1/0.195`, microvolts are converted back to native int16 ADC counts. For integer dtypes, values outside the class range are **clipped** by the cast; the count is `info.nClipped` and raises `EphysDataset:toBin:Clipping`.
+A noise fill first measures the level (`noiseLevels` on up to 16 chunks spread over the recording, through the write filter when there is one, else above `NoiseBandHz`), but only when there is something to erase; pass `NoiseLevels` (`sigma`, `center`) to skip it. One seeded `RandStream` (`NoiseSeed`) draws every period, so the same recording and settings write the same `.bin` byte for byte.
+
+**The scale.** Without `Scale=` the `.bin` gets `[scale, source] = ds.binScale(Dtype)`: `ds.Scale` when it is set, else the recording's own resolution, 1 / its microvolts per stored unit (`EphysReader.storageFormat`), when every channel shares one and one stored unit maps onto one unit of an int16 `.bin` without clipping (int16 samples, Intan's uint16 less 32768, or int8). The `.bin` then holds the recording's own integers: Intan and Open Ephys headstage data at 0.195 µV, a `recording.json` recording at its `gain_to_uV`. Otherwise (floating-point samples such as TDT's, mixed resolutions, wider integers, a float `.bin`, a reader that cannot tell) it is `DefaultScale`, `1/0.195`. `info.scaleSource` and the sidecar's `scale_source` say which, and why. Filtering, a common reference and an artifact fill change the values, so only an unprocessed `.bin` is lossless. For integer dtypes, values outside the class range are **clipped** by the cast; the count is `info.nClipped` and raises `EphysDataset:toBin:Clipping`.
+
+`toBin` never writes over the recording: a `BinFile`, or its JSON sidecar, that is one of the recording's own files is refused before anything is opened (`EphysDataset:toBin:WouldOverwriteRecording`). That is why `BinFile` becomes `<Name>_ks4.bin` next to a universal-format recording whose data file is `<Name>.bin`.
 
 `FilterEdgeMode="overlap"` prepends the previous chunk's last `OverlapSamples` **raw** samples before filtering and then discards them. `OverlapSamples` defaults to `0`, so `"overlap"` does nothing until you set it.
 
-`info` fields: `filename`, `dtype`, `nChan`, `nSamples`, `fs`, `scale`, `offset`, `byteOrder`, `nClipped`, `nManualArtifacts`, `nManualBlanked`, `nAutoBlanked`, `autoArtifact` (the settings used plus `nBlanked`, `fraction`, `pctDuration`, `nIntervals`, `channelCounts`), `nBytes`, and `metaFile` when `WriteMeta` is true. The sidecar `<name>.json` is bookkeeping only; Kilosort4 does not read it ([File formats](File-Formats)).
+`info` fields: `filename`, `dtype`, `nChan`, `nSamples`, `fs`, `scale`, `scaleSource`, `offset`, `byteOrder`, `nClipped`, `nManualArtifacts`, `nManualBlanked`, `nAutoBlanked`, `artifactFill`, `noiseFill` (`bandHz`, `seed`, `sigma`, `center`; empty for a zero fill), `autoArtifact` (the settings used plus `nBlanked`, `fraction`, `pctDuration`, `nIntervals`, `channelCounts`), `nBytes`, `reference` (`mode`, `channels`), and `metaFile` when `WriteMeta` is true. The sidecar `<name>.json` records the scale, its source, the reference and the provenance ([`.bin` JSON sidecar](File-Formats#bin-json-sidecar)); Kilosort4 does not read it.
 
-`info = ds.matrixToBin(X, Name=Value)` writes an in-memory `[nSamples x nChan]` microvolt matrix by delegating to [`matrix2kilosort`](https://github.com/dstolz/ephys_analysis/blob/main/matrix2kilosort.m) with the dataset's `Scale` / `Dtype` / `Fs`. For the same data and options it produces a file byte-identical to `toBin`.
+`info = ds.matrixToBin(X, Name=Value)` writes an in-memory `[nSamples x nChan]` microvolt matrix by delegating to [`matrix2kilosort`](API-Functions#matrix2kilosort) with the dataset's `binScale` / `Dtype` / `Fs`. For the same data and options it produces a file byte-identical to `toBin`, and it refuses the recording's own files the same way (`EphysDataset:matrixToBin:WouldOverwriteRecording`).
 
-`result = ds.runKilosort(Name=Value)` is the `"kilosort"` engine. Unless `BinFile` names an existing `.bin` to sort as is (`EphysDataset:runKilosort:BinMissing` when it does not exist) or `DryRun=true`, it first writes `BinFile` from the recording: it resolves `ArtifactIntervals` (default `NaN` = `ds.artifactIntervals()`, `[]` = none), refuses a list covering more than `MaxSilencedFraction` of the recording (`EphysDataset:runKilosort:MostlySilenced`) and calls `toBin(ArtifactIntervals=iv)`. It then writes `settings.json` and a copy of [`run_ks4.py`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/run_ks4.py) into `ResultsDir` (default `kilosortDir()`) and calls `kilosort.run_kilosort`; the phy output lands directly in that folder.
+### runKilosort
 
-- A run into the default `kilosortDir()` first deletes a SpikeInterface run's `si/` subfolder there, so `kilosortResultsDir()` finds this run rather than the older one.
-- The probe's `chanMap` indexes `.bin` rows (0-based) directly. Unlike `runSpikeInterface`, sites are not matched to channels by `ChannelNumbers`, so a recording with a channel disabled at acquisition needs a probe that already accounts for the gap.
-- `n_chan_bin` and `fs` resolve in this order: options, then the `.bin` JSON sidecar, then `NumChannels` / `Fs`.
+`result = ds.runKilosort(Name=Value)` checks the prerequisites (`PythonExe`, an existing probe that Kilosort4 can read: `probeMapProblems`, else `EphysDataset:runKilosort:BadProbe` listing every reason). Unless `BinFile` names an existing `.bin` to sort as is (`EphysDataset:runKilosort:BinMissing` when it does not exist) or `DryRun=true`, it then writes `BinFile` from the recording: it resolves `ArtifactIntervals` (default `NaN` = `ds.artifactIntervals()`, `[]` = none), refuses a list covering more than `MaxSilencedFraction` of the recording (`EphysDataset:runKilosort:MostlySilenced`) and calls `toBin(ArtifactIntervals=iv)`. It writes `settings.json` and `run_ks4.py` into `ResultsDir` (default `kilosortDir()`) and, unless `DryRun` or `Launch=false`, starts the run with `launchSorting`.
+
+- A dry run writes no `.bin` and puts its `settings.json` and `run_ks4.py` into `<ResultsDir>\dryrun` (`result.runDir`), never over the files of a run already there; its `settings.json` still names `ResultsDir` as `results_dir`. It is the cheapest way to check a configuration.
+- Kilosort4's own reference (`do_CAR`, the median across the probe's channels) is turned off in `settings.json`, whatever `ExtraSettings` says, when the `.bin` carries the common reference (`ArtifactConfig.Reference` `"car"` / `"cmr"`; for a given `BinFile`, the reference its sidecar records). With `"none"` it is Kilosort4's to apply, on by default.
+- `settings.json` records `bin_scale`, the `.bin`'s units per µV (`binScale()` when this call writes the `.bin`, else the sidecar's `scale`), which `readPhyUnits` needs to give templates in µV; a given `.bin` without a readable sidecar warns (`EphysDataset:runKilosort:BinMetaUnknown`). `run_ks4.py` does not pass it to Kilosort4.
+- Computing `ArtifactIntervals` with `ArtifactConfig.Enabled` scans the **whole recording in MATLAB** before Python is launched, even for a background run.
+- The probe's `chanMap` indexes `.bin` rows (0-based) directly; sites are not matched to channels by `ChannelNumbers`, so a recording with a channel disabled at acquisition needs a probe that already accounts for the gap.
+- `n_chan_bin` and `fs` resolve in this order: options, then the `.bin` JSON sidecar, then `NumChannels` / `Fs` (`EphysDataset:runKilosort:UnknownBinMeta` when none gives them). A probe channel count that disagrees with `n_chan_bin` only warns (`:ProbeChannelMismatch`).
 - `data_dtype` in `settings.json` is `ds.Dtype`, so a `.bin` written with a `Dtype=` override needs a matching dataset `Dtype`.
-- `run_ks4.py` passes `run_kilosort` keyword arguments found in the settings (`do_CAR`, `invert_sign`, `bad_channels`, ...) as arguments, drops keys Kilosort4 does not recognise (logged, and listed as `dropped_params` in `ks4_status.json`) and records `num_units`.
-- A probe channel count that disagrees with `n_chan_bin` only warns (`EphysDataset:runKilosort:ProbeChannelMismatch`).
-- `result` fields: `status`, `command`, `stdoutLog`, `scriptPath`, `settingsPath`, `resultsDir` and `runDir` (the same folder), `binFile`, `probeFile`, `excludeChannels`, `nExcludedChannels`, `dryRun`, `wait`, `statusFile`, `background`.
+- `run_ks4.py` passes `run_kilosort` keyword arguments found in the settings (`do_CAR`, `invert_sign`, `bad_channels`, ...) as arguments, drops keys Kilosort4 does not recognise (logged, and listed as `dropped_params` in `ks4_status.json`) and records `num_units`. A `torch_device` in the settings, or `--device` (which wins), becomes `run_kilosort`'s `device`.
+- Options: `PythonExe`, `CondaEnv`, `ProbeFile`, `ExcludeChannels`, `BinFile`, `ResultsDir`, `NChanBin`, `Fs`, `ExtraSettings`, `ArtifactIntervals`, `DryRun`, `Wait`, `Device`, `Launch`, `Provenance`.
+- `result` fields: `status`, `command`, `driverCommand`, `stdoutLog`, `scriptPath`, `settingsPath`, `resultsDir` (where Kilosort4 writes), `runDir` (`resultsDir`, or its `dryrun` folder), `binFile`, `probeFile` (the probe Kilosort4 sorts with), `trueProbeFile` (the probe whose positions the output has), `shankSpacing`, `excludeChannels`, `nExcludedChannels`, `dryRun`, `wait`, `statusFile`, `background`, `device`, `launched`, `previousDir`.
+
+### launchSorting and background runs
+
+`result = ds.launchSorting(result, Wait=, Device=)` starts a run that `runKilosort(Launch=false)` prepared, once every file (the `.bin` included) is written. That is how `EphysPipeline.runSorting` waits for a free slot between writing a run and starting it, and how the app's monitor starts queued runs ([Watching background runs](Sorting-Tab#watching-background-runs)).
+
+- **Curation set aside.** Kilosort4 overwrites its own output but not an earlier sort's curation, and its cluster ids start again at 0, so that sort's notes and phy labels would land on unrelated units. Before a run they are moved into `previous_<yyyyMMdd_HHmmss>` in the results folder (never deleted; `result.previousDir`): `cluster_notes.tsv`, phy's `cluster_group.tsv`, `cluster_info.tsv`, any other `cluster_*.tsv` but Kilosort4's `cluster_KSLabel` / `ContamPct` / `Amplitude`, and phy's `.phy` cache. When a file cannot be moved (phy has the folder open), those already moved go back and `EphysDataset:launchSorting:SetAsideFailed` is thrown before anything starts.
+- Any stale `ks4_status.json` and `ks4_exit.txt` are deleted first.
+- `Wait=true` (default) blocks; output is captured and written to `ks4_run.log` after the process exits, and a non-zero exit warns (`EphysDataset:launchSorting:NonZeroExit`). `Wait=false` detaches the process with its output redirected to `ks4_run.log` (`PYTHONUNBUFFERED=1`); `result.background` is true and `result.status` is the **launcher's** status, not Kilosort4's exit code. On Windows a background run starts through `ks4_launch.cmd`, so paths with `&` or `^` work; a launch that fails writes the exit marker and throws `EphysDataset:launchSorting:LaunchFailed`.
+- `Device` (`"cuda:0"`, `"cuda:1"`, `"cpu"`) is passed to the driver as `--device` and overrides a `torch_device` in the settings. `EphysDataset.isTorchDevice(s)` accepts `cpu`, `mps`, `cuda` and `cuda:N`; anything else is `EphysDataset:launchSorting:BadDevice`. A dry run's result is refused (`:DryRun`).
+- It returns the result with `command` (as run), `status`, `wait`, `background`, `device`, `launched` and `previousDir` set, and adds a `launchSorting` entry to `Manifest` when one is set.
+
+Following and stopping background runs:
+
+| Static | Behavior |
+| --- | --- |
+| `[state, message] = EphysDataset.sortRunState(statusFile)` | `"running"` until `ks4_status.json` is complete; then its `state` (`"done"`, `"error"`, `"cancelled"`); `"error"` when the process exited (exit marker) without writing a status, as for a missing Python or conda env |
+| `[stopped, message] = EphysDataset.stopSortRun(statusFile)` | writes `ks4_status.json` as `cancelled`, then ends every process whose command line names the run folder's `run_ks4.py` with its children (`taskkill /T` on Windows, `pkill` elsewhere) and writes the exit marker. What Kilosort4 wrote so far stays. `stopped` is false when the run is not running. A blocking run cannot be stopped this way |
+| `n = EphysDataset.sortRunProcesses(statusFiles)` | per run, the processes `stopSortRun` would end, in one search (`NaN` where it failed). A run whose launcher died with the computer leaves no exit marker and has 0 processes |
+
+Background runs, `stopSortRun` and `sortRunProcesses` are tested on Windows only ([Platforms](Platforms)).
 
 ### Channel exclusions
 
-`ExcludeChannels` holds 1-based indices into the recording's amplifier channels (the `.bin` row order). What happens to them depends on the engine:
+`ExcludeChannels` holds 1-based indices into the recording's amplifier channels (the `.bin` row order). `runKilosort` writes a **derived probe** `<probe>_excluded.json` into the run folder with every site whose `chanMap + 1` is excluded removed from `chanMap`, `xc`, `yc` and `kcoords`. `n_chan` is unchanged, the channels stay in the `.bin`, and the original probe file is never modified. The derived probe is written by [`writeProbeMap`](API-Functions#writeprobemap), so a single site left is still a list Kilosort4 reads; excluding every site is refused (`EphysDataset:runKilosort:AllExcluded`). There is no automatic bad-channel detection. Excluded channels also stay out of the common reference and of artifact detection.
 
-| Engine | Handling |
-| --- | --- |
-| `runKilosort` (`.bin`) | writes a **derived probe** `<probe>_excluded.json` into the results folder with every site whose `chanMap + 1` is excluded removed from `chanMap`, `xc`, `yc` and `kcoords`. `n_chan` is unchanged, the channels stay in the `.bin`, and the original probe file is never modified. A probe with neither `chanMap` nor `xc` cannot be reduced, so the full probe is used with a warning |
-| `runSpikeInterface` | passes them as 0-based positions (`exclude_channels`) to `run_si_ks4.py`, which **unions** them with the automatically detected bad channels and applies `SIConfig.BadChannelAction` to all of them. With `"interpolate"`, manually excluded channels are interpolated rather than removed. If the union covers every channel nothing is removed and the driver logs a warning |
+### Shank spacing
+
+`ExtraSettings.shank_spacing` (µm, from `Sorting.KS4.shank_spacing`; 0 = off) moves the probe's shanks apart for the sort only, so whitening and Kilosort4's other distance-based steps stay on one shank ([why and how much](Kilosort4-Notes#shank_spacing)). `runKilosort` writes `<probe>_spaced.json` into the run folder (the `_excluded.json` probe is the one spaced when channels are excluded), each shank moved by 0, 1, 2, ... × `shank_spacing` along x in order of its mean `xc`; a one-shank probe is sorted as it is. `settings.json`'s `probe` names the spaced copy, `true_probe` the probe it came from. After Kilosort4 finishes, `run_ks4.py` puts the true positions back in `channel_positions.npy` and `spike_positions.npy`. A negative or non-finite value is refused (`EphysDataset:runKilosort:BadShankSpacing`).
 
 ## Sorted output
 
 | Method | Returns |
 | --- | --- |
-| `kilosortDir()` | `<outputFolder>/kilosort4`, where both engines keep their bookkeeping |
-| `kilosortResultsDir()` | the first of `<kilosort4>/si/sorter_output`, `<kilosort4>/sorter_output`, `<kilosort4>` that holds a `params.py`; `kilosortDir()` when none does |
-| `sortingResultsDir()` | the folder **associated** with the dataset: `SortingDir` when set (a folder chosen anywhere), else `kilosortResultsDir()` |
+| `kilosortDir()` | `<outputFolder>/kilosort4`, where `runKilosort` writes its run files and Kilosort4 its phy output |
+| `kilosortResultsDir()` | `kilosortDir()` (the phy files sit directly in it) |
+| `sortingResultsDir()` | the folder **associated** with the dataset: `SortingDir` when set (a folder chosen anywhere, also while it is not there), else `kilosortResultsDir()` |
+| `sortingMissing()` | `SortingDir` is set but holds no `params.py` now (a disk that is not connected): the steps that read sorted units report it missing instead of using another sort |
 | `hasPhyOutput()` | that folder holds `params.py` |
 | `hasKilosortResults()` | that folder holds `spike_clusters.npy` |
-| `EphysDataset.resolvePhyDir(folder)` | static; accepts the results folder, a `kilosort4` folder or a dataset output folder and returns the one holding `params.py`, or `folder` unchanged |
+| `EphysDataset.resolvePhyDir(folder)` | static; `folder` when it holds `params.py`, else `folder/kilosort4` when that does, else `folder` |
+| `EphysDataset.phyCurated(resultsDir)` | static; true when phy saved the unit labels: `cluster_group.tsv` with the header `cluster_id<TAB>group` (Kilosort4 also writes a `cluster_group.tsv`, a copy of `cluster_KSLabel.tsv` with a `KSLabel` header) |
 
-`sortingStruct()` is the manifest block for the association: `results_dir`, `source` (`"manual"` when `SortingDir` is set, else `"auto"`), `curated` (a phy `cluster_group.tsv` exists), `num_units` (rows of the label table) and `updated` (the `spike_clusters.npy` timestamp). A manual folder is restored on the next scan as long as its `params.py` still exists.
+`sortingStruct()` is the manifest block for the association: `results_dir`, `source` (`"manual"` when `SortingDir` is set, else `"auto"`), `exists` (`params.py` is there), `curated` (`phyCurated`), `num_units` (rows of the label table) and `updated` (the `spike_clusters.npy` timestamp). A manual folder is restored on the next scan as recorded, even while it is not there.
 
 ### Reading sorted units
 
-`[units, info] = EphysDataset.readPhyUnits(resultsDir, Name=Value)` is the single reader of phy-format sorter output; `[units, info] = ds.readSortedUnits(Name=Value)` wraps it with the dataset's defaults. The Review tab, `ChronuxDataset.spikes`, `spikesToMat` and both exporters all read through it, so they agree on labels, times, channels and notes.
+`[units, info] = EphysDataset.readPhyUnits(resultsDir, Name=Value)` is the single reader of phy-format sorter output; `[units, info] = ds.readSortedUnits(Name=Value)` wraps it with the dataset's defaults. The Review tab, `ChronuxDataset.spikes` and every exporter read through it, so they agree on labels, times, channels and notes. The `.tsv` tables are parsed directly and the spikes grouped by unit once, so a large sort reads quickly.
 
 The two option sets differ:
 
 | Option | `readSortedUnits` | `readPhyUnits` |
 | --- | --- | --- |
-| results folder | `ResultsDir` option, default `sortingResultsDir()` | the required first argument |
+| results folder | `ResultsDir` option, default `sortingResultsDir()` | the required first argument (or a folder above it, see `resolvePhyDir`) |
 | `Groups` | `[]` = all | `[]` = all |
 | `IncludeNoise`, `Templates`, `FullTemplates` | `false`, `true`, `false` | same |
-| `ChannelMap` | `[]` = worked out from the run | same |
-| `ChannelNumbers` | not an option: always `ds.ChannelNumbers` | `[]` = `0..n_chan-1`; maps SpikeInterface runs back to recording channels |
+| `ChannelMap` | `[]` = `channel_map.npy + 1`, else the identity | same |
+| `ChannelNumbers` | not an option: always `ds.ChannelNumbers` | `[]`; only fills `channelNumber` |
 | `ChannelNames` | not an option: always `ds.NativeNames` | `[]`; only fills `channelName` |
-| `ProbeFile` | not an option: always `ds.ProbeFile` | `""` |
 | `Identity` | not an option: always `ds.unitIdentity()` | `struct([])` = labels without the recording |
 | `FsFallback` | `NaN` → `ds.Fs` | `NaN` = error rather than a silent 30 kHz |
+| `Quality` | `false`; `true` adds the [quality metrics](#unit-quality) | not an option (`EphysDataset.unitQualityOf`) |
 
 `readSortedUnits` calls `unitIdentity()` **before** reading anything, so a name that cannot label units fails fast and no unit is ever written without its recording.
 
@@ -503,22 +599,31 @@ The two option sets differ:
 | `group` | the phy / Kilosort label as written |
 | `notes` | text from `cluster_notes.tsv` next to the sort (`""` when none) |
 | `subject`, `recordingStart`, `datasetKey` | the recording the unit came from (`""` / `NaT` / `""` without an `Identity`) |
-| `channel`, `channelName`, `channelNumber` | 1-based peak **recording** channel, its native name (`""` without `ChannelNames`) and its hardware number, the probe `chanMap` value (`NaN` without `ChannelNumbers`) |
+| `channel`, `channelName`, `channelNumber` | 1-based peak **recording** channel, its native name (`""` without `ChannelNames`) and its hardware number (`NaN` without `ChannelNumbers`). The probe `chanMap` value is `channel − 1`, the `.bin` row |
 | `ksChannel` | peak channel among the sorted channels |
 | `shank` | from `channel_shanks.npy` (0 when absent) |
-| `peakX`, `peakY` | site position of the peak channel in probe units (um), from `channel_positions.npy` |
+| `peakX`, `peakY` | site position of the peak channel in probe units (µm), from `channel_positions.npy` |
 | `x`, `y` | template centre: site positions weighted by the template's peak-to-peak amplitude, over the channels on the peak channel's shank with at least 25% of the peak amplitude (`NaN` without templates or positions) |
 | `nSpikes`, `samples`, `times` | spike count, 0-based int64 samples, and `samples / fs` (recording-relative, the same clock as `readData`'s `t`) |
-| `amplitude`, `contamPct` | `cluster_Amplitude.tsv` (else the median of `amplitudes.npy`), `cluster_ContamPct.tsv` |
-| `templateWaveform`, `templateFull`, `templateTimeMs` | peak-channel template (unwhitened when `whitening_mat_inv.npy` exists, scaled by the unit's median amplitude), every channel's template (`FullTemplates`), and the time axis |
+| `amplitude`, `contamPct` | `cluster_Amplitude.tsv` (else the median of `amplitudes.npy`; Kilosort4's units, from the whitened data), `cluster_ContamPct.tsv` |
+| `templateWaveform`, `templateFull`, `templateTimeMs` | the peak-channel template (`templates.npy`, Kilosort4's mean of the unit's spikes in the data it sorted, unwhitened with `whitening_mat_inv.npy` and not scaled by the amplitude), every sorted channel's template (`FullTemplates`), and the time axis (ms; 0 is the sample Kilosort4 puts on the spike time, `nt0min`) |
+| `templateUnits` | `"uV"` (unwhitened and divided by `bin_scale` from the run's `settings.json`), `"bin"` (unwhitened, `.bin` units: no `bin_scale`), `"whitened"` (no usable `whitening_mat_inv.npy`) or `""` (no templates read). Unwhitening also undoes Kilosort4's `scale` and `invert_sign` settings |
 
-Per-run scalars on the same struct: `fs`, `resultsDir`, `engine` (`"spikeinterface"` / `"legacy"` for a native `runKilosort` run / `"unknown"`), `groupSource` (`"phy"` when `cluster_group.tsv` exists, else `"kilosort"` from `cluster_KSLabel.tsv`, else `"none"`), `curated`, `labelFile`, `durationSec` (the last spike), `nChannelsSorted`, `channelMap`, `channelMapSource` (`"manual"` / `"probe"` / `"channel_map.npy"` / `"identity"`) and `readAt`.
+Per-run scalars on the same struct: `fs`, `resultsDir`, `groupSource` (`"phy"` when phy wrote `cluster_group.tsv`, header `cluster_id<TAB>group`; else `"kilosort"` from `cluster_KSLabel.tsv`; else `"none"`), `curated` (`groupSource` is `"phy"`), `labelFile`, `durationSec` (the last spike), `nChannelsSorted`, `channelMap`, `channelMapSource` (`"manual"` / `"channel_map.npy"` / `"identity"`) and `readAt`.
 
-The second output `info` carries the per-spike arrays for plotting: `spikeSamples`, `spikeClusters`, `spikeAmplitudes`, `spikeUnitIdx` (row into `units`, 0 when the cluster was dropped by the filters), `chanShanks`, `chanPos` and `nUnitsInFile`.
+The second output `info` carries the per-spike arrays for plotting: `spikeSamples`, `spikeClusters`, `spikeAmplitudes`, `spikeUnitIdx` (row into `units`, 0 when the cluster was dropped by the filters), `chanShanks`, `chanPos` and `nUnitsInFile`. [`unitTable`](API-Functions#unittable) turns one or more `units` structs or saved files into a table, with a column per quality metric.
 
-Raw waveforms at the sorted spike times are not extracted; `templateWaveform` is the template. [`unitTable`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/unitTable.m) turns one or more `units` structs or saved files into a table.
+Errors: `EphysDataset:readPhyUnits:NoResultsDir`, `:NoOutput`, `:NoSampleRate`, `:Mismatch`, `:NoClusterLabels`, `:NoGroupMatch`, `:BadIdentity`. Warnings: `:OtherGroup`, `:FsFallback`, `:ChannelMapSize`, `:ChannelMapFallback`, `:UnreadableTsv`.
 
-Errors: `EphysDataset:readPhyUnits:NoResultsDir`, `:NoOutput`, `:NoSampleRate`, `:Mismatch`, `:NoClusterLabels`, `:NoGroupMatch`, `:BadIdentity`. Warnings: `:OtherGroup`, `:FsFallback`, `:ChannelMapSize`, `:ChannelMapFallback`.
+### readPhyWaveforms
+
+`[W, info] = EphysDataset.readPhyWaveforms(resultsDir, samples, Name=Value)` (static) cuts one window per spike from the binary file the sort's `params.py` names (`dat_path`: the `.bin` `runKilosort` wrote), prepared the way Kilosort4 saw the data before whitening: the sorted channels, each window's channel means removed, the median across the sorted channels subtracted when Kilosort4 did (`do_CAR`), and Kilosort4's zero-phase high-pass (3rd-order Butterworth at `highpass_cutoff`, 300 Hz). The windows line up with the templates — the same channels, time axis and units — and the [Review tab](Review-Tab) draws them.
+
+- `samples` are `spike_times.npy` values, e.g. `units.samples{u}`. `W` is `[nt x nChannels x nSpikes]`; a spike whose window leaves the file is skipped (`info.skipped`).
+- `info.units` is `"uV"` when `settings.json` has `bin_scale`, else `"bin"`; Kilosort4's own preprocessed copy (`temp_wh.dat`) is unwhitened like the templates (`"whitened"` without `whitening_mat_inv.npy`).
+- A `dat_path` that is not there (the output folder moved) falls back to a file of the same name in the results folder or one of the two folders above it.
+- Options: `Channels` (sorted channels, as `units.ksChannel`), `MaxSpikes` (a fixed-seed random subset), `Filter` (default true), `DataFile`. `info`: `samples`, `skipped`, `channels`, `binRows`, `timeMs`, `nt0min`, `units`, `dataFile`, `fs`, `highpassHz`, `car`.
+- Errors: `EphysDataset:readPhyWaveforms:NoResultsDir`, `:NoParams`, `:BadParams`, `:NoDataFile`, `:BadChannels`. The high-pass needs the Signal Processing Toolbox.
 
 ### Unit labels and identity
 
@@ -533,38 +638,59 @@ su042_1255_260908T1039
 `--------------------- class: su | mua | noise | uns | other
 ```
 
-- `id = EphysDataset.nameIdentity(name, pattern)` (static, never throws) parses a name with [`parseNameTokens`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/parseNameTokens.m) and returns `subject`, `recordingStart` (datetime, to the second), `labelSuffix` (`"<subject>_<yyMMdd>T<HHmm>"`), `ok`, `reason` (`""`, `"pattern"`, `"nomatch"`, `"subject"`, `"datetime"`) and `message`.
+- `id = EphysDataset.nameIdentity(name, pattern)` (static, never throws) parses a name with [`parseNameTokens`](API-Functions#parsenametokens) and returns `subject`, `recordingStart` (datetime, to the second), `labelSuffix` (`"<subject>_<yyMMdd>T<HHmm>"`), `ok`, `reason` (`""`, `"pattern"`, `"nomatch"`, `"subject"`, `"datetime"`) and `message`.
 - The pattern needs a `SubjectID` token and `Date` + `Time` tokens whose formats give year, month, day, hour (`H`) and minute. Two-digit years are 2000-2099. A subject may not contain `_` or white space.
 - A lab-wide subject prefix goes in as literal text so it stays out of the label: with `"SUBJ-ID-{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}"`, the recording `SUBJ-ID-1255_260908_103949` has subject `1255`; with the default pattern the same name has subject `SUBJ-ID-1255`.
 - `id = ds.unitIdentity()` applies `NamePattern` to `Name`, strips `ok` / `reason` / `message` and adds `datasetKey` (`DatasetKey`, else the normalized absolute folder). When the name cannot label units it throws `EphysDataset:unitIdentity:Pattern`, `:NoMatch`, `:Subject` or `:DateTime`.
-- Open Ephys session folders are named differently; their pattern is `OpenEphysReader.DefaultNamePattern`, `"{SubjectID}_{Date:yyyy-MM-dd}_{Time:HH-mm-ss}*"`. The date and time values are joined with a space before parsing, so formats that both use `-` do not run together.
-- The recording time comes from the **name** (Intan RHX and Open Ephys name the recording from its start), not from `AcqDate`, which is a file time.
+- Open Ephys session folders and TDT blocks are named differently; their patterns are `OpenEphysReader.DefaultNamePattern`, `"{SubjectID}_{Date:yyyy-MM-dd}_{Time:HH-mm-ss}*"`, and `TDTReader.DefaultNamePattern`, `"{SubjectID}-{Date:yyMMdd}-{Time:HHmmss}"`. The date and time values are joined with a space before parsing, so formats that both use `-` do not run together.
+- The recording time comes from the **name**, not from `AcqDate`.
 - Two recordings of one subject starting in the same minute would share labels. `EphysProject.unitIdentities` reports them as `collision`, and the pipeline's `plan()` stops the steps that would write those units.
 
 ### Unit notes
 
-Per-unit notes live next to the sort in `cluster_notes.tsv` (`EphysDataset.UnitNotesFile`), phy's format for a custom cluster label: a `cluster_id<TAB>notes` header and one row per cluster. Type them in phy (label a cluster with the field `notes`) or in the Notes column of the app's Review tab; every read picks them up as `units.notes`.
+Per-unit notes live next to the sort in `cluster_notes.tsv` (`EphysDataset.UnitNotesFile`), phy's format for a custom cluster label: a `cluster_id<TAB>notes` header and one row per cluster. Type them in phy (label a cluster with the field `notes`) or in the Notes column of the app's Review tab; every read picks them up as `units.notes`. A new sort into the same folder sets them aside (`launchSorting`).
 
 - `file = EphysDataset.writeUnitNotes(resultsDir, unitIds, notes)` sets the notes of those clusters, keeps the other rows, turns tabs and line breaks into spaces and removes the row of an empty note. Errors `:Size`, `:NoResultsDir`, `:Write`.
 - `[ids, notes, file] = EphysDataset.readUnitNotes(resultsDir)` reads them, returning empty outputs when there is no file.
 
+### Unit quality
+
+`[units, Q] = ds.unitQuality()` (or `ds.readSortedUnits(Quality=true)`) adds to each sorted unit the quality metrics of SpikeInterface's `spikeinterface.metrics.quality`, with its default parameters, as column fields of `units` (`Q` is the same as a table, `unitId` first). [`unitQualityMetrics`](API-Functions#unitqualitymetrics) computes them: `firingRate`, `isiViolationsRatio`, `isiViolationsCount`, `presenceRatio`, `amplitudeCutoff`, `snr`, `driftPtp`, `driftStd`, `driftMad`.
+
+- The span is what Kilosort4 sorted: `tmin` to `tmax` of the sort's `settings.json` over the `.bin` it names, else the recording (`NumSamples`).
+- SNR is the template's largest \|value\| on the peak channel (with `templateUnits` `"uV"`) over that channel's noise, measured with `noiseLevels` high-passed at the sort's `highpass_cutoff`, the common reference applied, over 4 chunks.
+- The metrics of every cluster and the noise of each channel measured are cached in `<resultsDir>/quality_metrics.json` ([format](File-Formats#unit-quality-metrics-quality_metricsjson)) with the size and time of the files they came from, so a merge or split in phy makes the cache stale. `units.quality` records the settings, the span, how SNR was measured and the cache.
+- Options: `ResultsDir`, `Cache` (true), `Noise` (true; false leaves `snr` NaN and reads nothing from the recording), `Metrics` (`unitQualityMetrics` options). `ds.unitQuality(units, info)` takes what `readSortedUnits` returned instead of reading it.
+- `[units, Q] = EphysDataset.unitQualityOf(units, info, NumSamples=, NumSamplesSource=, NoiseFcn=, Cache=, Metrics=)` does the same without a dataset (no SNR unless given a `NoiseFcn`).
+- Errors and warnings: `EphysDataset:unitQuality:NoInfo`, `:NoLength`, `:NoSpan`, `:Mismatch`; `:CacheNotWritten`, `:NoNoise`.
+
+[`unitQualityPass`](API-Functions#unitqualitypass) says which units meet the good-unit criteria of [`unitQualityCriteria`](API-Functions#unitqualitycriteria) (the pipeline config keeps its own in `Sorting.Quality`); [`writeUnitQualityReport`](API-Functions#writeunitqualityreport) writes `<resultsDir>/quality_report.html`; [`sortSweep`](API-Functions#sortsweep) sorts the dataset once per set of `ExtraSettings` into `<outputFolder>/kilosort4_sweep/<name>` and compares the sorts. The exporters read the units with their metrics by default (`UnitQuality=true`; the pipeline's `Export.UnitQuality`); a sort whose metrics cannot be computed is exported without them, with a warning (`EphysDataset:<exporter>:NoUnitQuality`).
+
+```matlab
+[units, Q] = ds.unitQuality();
+pass = unitQualityPass(units);                    % the default criteria
+writeUnitQualityReport(units);                    % kilosort4/quality_report.html
+```
+
 ## Derived signals
 
-`[Y, ev, info] = ds.deriveSignals(Name=Value)` reads the whole recording through `readData(Precision="single")` and derives the continuous signals named in `dataTypeOut` (any of `"LFP"`, `"MUA"`, `"SPIKE"`, `"AUX"`; default `"LFP"`). [`intan2matlab`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/intan2matlab.m) is a thin wrapper around it and works through any reader.
+`[Y, ev, info] = ds.deriveSignals(Name=Value)` reads the whole recording through `readData(Precision="single")` and derives the continuous signals named in `dataTypeOut` (any of `"LFP"`, `"MUA"`, `"SPIKE"`, `"AUX"`; default `"LFP"`). [`intan2matlab`](API-Functions#intan2matlab) is a thin wrapper around it and works through any reader. Every filter runs in double precision, a block of channels at a time, into single outputs.
 
 Processing order:
 
-1. **Read** — the whole recording as single, only `keepAmpChannels` and in that order, with `IncludeAux` only when `"AUX"` was requested. Digital events are extracted here at the original rate, named by `labelField` (`"custom"` default, or `"native"`; it also picks the channel and aux labels) and `lineNames` (see [Digital-line naming](#digital-line-naming)), then passed through `digitalLinePolarity`, so lines listed in `invertedLines` report their **low** runs (onset = falling edge). `info.invertedLines` lists the lines actually inverted.
-2. **AUX** — the aux (accelerometer) inputs are taken unprocessed, `[nSamples x nAux]` single **volts** at their own rate. A recording without aux inputs leaves `Y.AUX` empty, omits `info.AUX` and warns `EphysDataset:deriveSignals:NoAux`.
-3. **LFP** — `resample` to `LFP_Fs`, then, only when `LFP_bpLoHi` is not `[0 Inf]` or `LFP_NotchHz` is non-empty, a 4th-order Butterworth high-/low-/band-pass and a 2nd-order band-stop per notch frequency, designed and applied **at `LFP_Fs`** with `filtfilt`.
-4. **MUA** — 4th-order Butterworth band-pass `MUA_bpLoHi` at the original rate (`filtfilt`), `abs`, `resample` to `MUA_Fs`, then `movmean` with a window of `round(MUA_Fs / MUA_IntegrationHz)` samples.
-5. **SPIKE** — `resample` to `SPIKE_Fs` (skipped when `Inf` or equal to the original rate), then a 4th-order Butterworth band-pass `SPIKE_bpLoHi` designed at `SPIKE_Fs`.
-6. **Bad channels** — the listed columns of every derived signal are set to `NaN` and filled with `fillmissing(..., 'makima', 2)`: interpolation across **neighbouring columns in the kept order**, not probe geometry. A negative scalar `-z` auto-flags channels with `abs(zscore(rms(Y.LFP))) > z`, computed on the LFP after any LFP filtering, so it requires `"LFP"` (else `:AutoBadChannelsNeedLFP`) and `zscore`.
-7. **Remap** — `channelRemap` reorders the columns of LFP, MUA and SPIKE, and `info.labels` is reordered to match.
+1. **Read** — the whole recording as single: only `keepAmpChannels` and in that order, except that every channel is read when the common reference is subtracted from any signal (it is taken over the whole recording) and the kept columns are picked after it. `IncludeAux` only when `"AUX"` was requested. Digital events are extracted here at the original rate, named by `labelField` and `lineNames` (`""` / `[]` = `TrialConfig`; see [Digital-line naming](#digital-line-naming)), then passed through `digitalLinePolarity`, so lines listed in `invertedLines` (default `TrialConfig.InvertedLines`) report their **low** runs (onset = falling edge). `info.invertedLines` lists the lines actually inverted.
+2. **Reference** — the [common reference](#common-reference) (`referenceTrace`) is subtracted, once, from the signals `referenceSignals` names (default `["MUA" "SPIKE"]`; `[]` for none). The signals taken as recorded are derived first; then the trace is subtracted in place and the referenced ones are derived, so a mix costs one read.
+3. **Artifacts** — with `artifactIntervals` (`[k x 2]` recording-relative seconds, half-open; default none) the samples those periods cover (`artifactSamples`) are replaced in the amplifier data, per channel, by a straight line from the mean of the 1 ms before the period to the mean of the 1 ms after it, before any signal is derived (after the reference, for the referenced ones). No filter or resampler then spreads an artifact into its neighbours. AUX and the digital events are not touched. The pipeline passes the dataset's artifact periods when `Signals.BlankArtifacts` is on (the default).
+4. **AUX** — the aux (accelerometer) inputs are taken unprocessed, `[nSamples x nAux]` single **volts** at their own rate. A recording without aux inputs leaves `Y.AUX` empty, omits `info.AUX` and warns `EphysDataset:deriveSignals:NoAux`.
+5. **LFP** — `resample` to `LFP_Fs`, then, only when `LFP_bpLoHi` is not `[0 Inf]` or `LFP_NotchHz` is non-empty, a 4th-order Butterworth high-/low-/band-pass and a 2nd-order band-stop per notch frequency, designed and applied **at `LFP_Fs`** with `filtfilt` as second-order sections.
+6. **MUA** — 4th-order Butterworth band-pass `MUA_bpLoHi` at the original rate (`filtfilt`), `abs`, `resample` to `MUA_Fs`, then `movmean` with a window of `round(MUA_Fs / MUA_IntegrationHz)` samples.
+7. **SPIKE** — `resample` to `SPIKE_Fs` (skipped when `Inf` or equal to the original rate), then a 4th-order Butterworth band-pass `SPIKE_bpLoHi` designed at `SPIKE_Fs`.
+8. **Bad channels** — the listed columns of the kept data are replaced in every derived signal by interpolation from the probe geometry (`channelLayout` of the `probeFile` option, else of `ProbeFile`; the pipeline passes the probe it sorts with): the inverse-distance weighted mean of the 4 nearest good sites on the same shank. Without a probe layout, and for a channel off the probe or with no good site on its shank, `EphysDataset:deriveSignals:BadChannelGeometry` warns and the channel is interpolated across the neighbouring columns (`fillmissing(..., 'makima', 2)`). A negative scalar `-z` auto-flags channels with `abs(zscore(rms(Y.LFP))) > z`, computed on the LFP after any LFP filtering, so it requires `"LFP"` (else `:AutoBadChannelsNeedLFP`) and `zscore`.
+9. **Remap** — `channelRemap` reorders the columns of LFP, MUA and SPIKE, and `info.labels` is reordered to match.
 
-Steps 6 and 7 do **not** touch `Y.AUX`: the aux inputs are unaffected by `keepAmpChannels`, `badChannels` and `channelRemap`.
+Steps 8 and 9 do **not** touch `Y.AUX`: the aux inputs are unaffected by `keepAmpChannels`, `badChannels` and `channelRemap`.
 
-`info` holds `recordingFolder`, `filenames`, `recordingFormat`, `labels` (in `Y` column order), `origFs`, `invertedLines`, one sub-struct per requested signal (`LFP`: `Fs`, `bpLoHi`, `NotchHz`, `NotchBW`, `filter` text, `time`; `MUA`: `Fs`, `IntegrationHz`, `bpLoHi`, `time`; `SPIKE`: `Fs`, `time`; `AUX`: `Fs`, `labels`, `units` = `"volts"`, `time`), and `importOptions` — the options actually used, with `SPIKE_Fs` replaced by `origFs` when it was `Inf` and `badChannels` by the channels actually interpolated. Each `time` vector is `(0:n-1)'/Fs`.
+Row k of a signal is at `(k − 1) / info.<type>.Fs`; no time vectors are stored. `info` holds `recordingFolder`, `filenames`, `recordingFormat`, `labels` (in `Y` column order), `origFs`, `invertedLines`, `badChannels` (`columns`, `channels`, `method` per column, `"geometry"` or `"columns"`, and the interpolation `weights`), `reference` (`mode`, `channels`, `signals`), `artifacts` (`intervals`, `fill` = `"line"`, `nSamples`), one sub-struct per requested signal (`Fs`, `nSamples`, `reference`; `LFP` adds `bpLoHi`, `NotchHz`, `NotchBW`, `filter` text; `MUA` adds `IntegrationHz`, `bpLoHi`; `AUX`: `Fs`, `nSamples`, `labels`, `units` = `"volts"`), and `importOptions` — the options actually used, with the rates produced (`SPIKE_Fs` = `origFs` when it was `Inf`) and `badChannels` the columns actually interpolated.
 
 Options are validated before any data is read; band edges are checked against the header rate and again against the rate actually read if the two differ. Errors use `EphysDataset:deriveSignals:*`.
 
@@ -572,17 +698,17 @@ Options are validated before any data is read; band edges are checked against th
 
 ### toMat
 
-`out = ds.toMat(Name=Value)` runs `deriveSignals` once and saves `Y`, `events`, `info` and a `conversion` provenance struct. `File` defaults to `<outputFolder>/<Name>_extract.mat`.
+`out = ds.toMat(Name=Value)` runs `deriveSignals` once and saves `Y`, `events`, `info` and a `conversion` provenance struct. `File` defaults to `<outputFolder>/<Name>_extract.mat`. Every file carries `info.artifacts`, so whatever reads one signal knows which of its rows the erased periods cover.
 
 With `SeparateFiles=true` it writes one file per requested type, named by `EphysDataset.signalFiles`: `<File without .mat>_<TYPE>.mat`, e.g. `SUBJ-ID-1255_260908_103949_extract_LFP.mat`. Each per-type file has the same variables, but `Y` holds only that signal (the other `Y` fields are `single([])`) and `info` only that signal's sub-struct, so any reader of the combined file reads it too. A requested `AUX` that the recording does not have gets **no** `_AUX` file — which is why `EphysDataset.recordedSignalFiles(files)` exists: it drops a missing `_AUX.mat` from a list of expected signal files and keeps every other name whether it exists or not.
 
-`out` fields: `file` (one per file written), `types` (the signal type of each file when `SeparateFiles`, else the types in the one file joined with `+`), `bytes` (per file), `seconds`, `matVersion`, `recordingFormat`, `origFs`, `signals` (struct array of `name`, `nSamples`, `nChannels`, `class`, `Fs`), `events` (struct array of `name`, `count`) and `badChannels` (the channels actually interpolated).
+`out` fields: `file` (one per file written), `types` (the signal type of each file when `SeparateFiles`, else the types in the one file joined with `+`), `bytes` (per file), `seconds`, `matVersion`, `recordingFormat`, `origFs`, `signals` (struct array of `name`, `nSamples`, `nChannels`, `class`, `Fs`), `events` (struct array of `name`, `count`), `badChannels` (the channels actually interpolated), `reference` and `artifacts` (`info.reference`, `info.artifacts`).
 
 Errors: `EphysDataset:toMat:Exists` when any target exists and `Overwrite` is off, `:MkdirFailed`, and `:ProgressFcn` when a `ProgressFcn` is buried inside `SignalOptions` instead of being passed to `toMat`. `ProgressFcn(nDone, nTotal, message)` counts the save as one extra step; it may throw to abort, and once the file is complete a throw from the final "Done" notification is ignored.
 
 ### saveAtomically
 
-`EphysDataset.saveAtomically(outFile, S, matVersion)` is the writer behind `toMat`, `spikesToMat`, `behaviorToMat` and every `export<Format>` method, `exportEpochs` included. It saves the fields of `S` to `~<name>.partial.mat` next to the target and renames it into place only after `save()` finished **without any warning** and every variable is confirmed present with `whos -file`. Otherwise the partial file is deleted and the error propagates, so a failed or cancelled run never leaves a complete-looking file. (`save()` reports a variable it could not store — for example over 2 GB with `-v7` — as a warning and omits it; that is treated as a failure here.)
+`EphysDataset.saveAtomically(outFile, S, matVersion)` is the writer behind `toMat`, `spikesToMat`, `behaviorToMat` and every `.mat` export (`exportChronux`, `exportFieldTrip`, `exportEpochs`). It saves the fields of `S` to `~<name>.partial.mat` next to the target and renames it into place only after `save()` finished **without any warning** and every variable is confirmed present with `whos -file`. Otherwise the partial file is deleted and the error propagates, so a failed or cancelled run never leaves a complete-looking file. (`save()` reports a variable it could not store — for example over 2 GB with `-v7` — as a warning and omits it; that is treated as a failure here.) `exportKCSD` and `exportNWB` write their own formats the same way: a partial file, renamed when complete.
 
 | Error | Raised when |
 | --- | --- |
@@ -593,22 +719,21 @@ Errors: `EphysDataset:toMat:Exists` when any target exists and `Overwrite` is of
 
 ## Spikes file and exports
 
+Every writer records where its output came from (`ephysProvenance`: the code version, and the run and config when the pipeline wrote it) in the file: `conversion.provenance` in `.mat` outputs, `export.provenance` in the exports, the JSON of the `.bin` sidecar, `settings.json`, the kCSD `meta` and the NWB `notes`. The writers take a `Provenance=` option; the pipeline passes its run's ([Provenance](File-Formats#provenance)).
+
 ### spikesToMat
 
-`out = ds.spikesToMat(Name=Value)` writes `<outputFolder>/<Name>_spikes.mat` with spike events from up to two sources:
+`out = ds.spikesToMat(Name=Value)` writes `<outputFolder>/<Name>_spikes.mat` with threshold detections over the whole recording, one entry per channel ([format](File-Formats#spikes-mat-ephysdatasetspikestomat-the-spikes-step)). Sorted units are **not** part of it: they stay in the sorting folder, read with `readSortedUnits`.
 
-| `Source` | Contents |
-| --- | --- |
-| `"detect"` (default) | threshold detection over the whole recording, one entry per channel |
-| `"sorted"` | the associated units through `readSortedUnits` |
-| `"both"` | both |
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `DetectOptions` | `struct()` | `detectSpikes` options (`Filter`, `Band`, `ThresholdMethod`, `Threshold`, `ThresholdScope`, `Waveforms`, `WindowMs`, `MaxChunkSamples`, `UseParallel`, `MaxWorkers`, ...). It may **not** contain `Fs`, `ChannelOrder`, `ProgressFcn`, `Files` or `ArtifactIntervals` (`EphysDataset:spikesToMat:DetectOption`) |
+| `Channels` | `[]` (all) | 1-based recording channels to detect on, in order (`:Channels` when out of range) |
+| `ArtifactMode` | `"reject"` | what detection does with the artifact periods: `"reject"` detects on the recording as read and drops the events inside a period (an event at `t` when `round(t*Fs)` is one of the period's samples); `"erase"` erases the periods first (`detectSpikes`' `ArtifactIntervals`), so they stay out of the thresholds and no artifact rings into its neighbours; `"none"` ignores them |
+| `ArtifactIntervals` | `NaN` = `ds.artifactIntervals()` | `[k x 2]` seconds; `[]` = none |
+| `File`, `MatVersion`, `Overwrite`, `ProgressFcn`, `Provenance` | as `toMat` | |
 
-Variables: `detected` (`ts`, `wf`, `info`, `channels`, `channelNames`, and `detection` with the options used, `rejectArtifacts`, the `artifactIntervals` applied, `nRejectedArtifact` per channel and the `timeConvention` string), `units`, and `conversion`. A source that was not requested is `[]`, and the file is rewritten whole.
-
-- `DetectOptions` is a struct of `detectSpikes` options. It may **not** contain `Fs`, `ChannelOrder`, `ProgressFcn` or `Files` (`EphysDataset:spikesToMat:DetectOption`) — pass `Channels` and `ProgressFcn` to `spikesToMat` itself. A `Channels` index above the channel count raises `:Channels`.
-- `RejectArtifacts` (default true) drops detected events inside `ArtifactIntervals`, which defaults (`NaN`) to `ds.artifactIntervals()`; `[]` rejects nothing. Times, waveforms, indices, amplitudes and counts are all filtered together, and `info.rate` is recomputed.
-- `Groups` (`["good" "mua"]`), `IncludeNoise` and `Templates` are the sorted-unit options.
-- `out` fields: `file`, `bytes`, `seconds`, `source`, `matVersion`, `nChannels`, `nDetected` (per channel), `nRejectedArtifact` (per channel) and `nUnits`.
+Variables: `detected` (`ts`, `wf`, `info`, `channels`, `channelNames`, and `detection` with the options used, `artifactMode`, the intervals applied and `nRejectedArtifact` per channel; after an erase, `info.artifacts` holds the periods and the samples erased) and `conversion`. The file is rewritten whole. `out` fields: `file`, `bytes`, `seconds`, `nChannels`, `nDetected` (per channel), `nRejectedArtifact` (per channel) and `matVersion`.
 
 Behavior data is never stored here; it has its own file.
 
@@ -619,20 +744,22 @@ Both exporters resolve their inputs through the same private helper, `resolveExp
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `File` | `<outputFolder>/<Name>_chronux.mat` / `_fieldtrip.mat` | target |
-| `Extract` | `""` | `<Name>_extract.mat`, or the `<Name>_extract_<TYPE>.mat` files present; several files are merged (`Y` / `info` signals from every file, everything else from the first); a `toMat`-shaped struct also works |
+| `Extract` | `""` | `<Name>_extract.mat`, or the `<Name>_extract_<TYPE>.mat` files present; several files are merged (`Y` / `info` signals from every file, everything else from the first; with `Signals`, the per-type files of other signals are not read); a `toMat`-shaped struct also works |
 | `Signals` | `[]` = all present | subset of `["LFP" "MUA" "SPIKE" "AUX"]` |
 | `Units` | `[]` | the associated sorted units when present; a units struct; or `false` |
 | `Groups` | `["good" "mua"]` | phy labels kept when reading units |
+| `UnitQuality` | `true` | read the units with their [quality metrics](#unit-quality) |
 | `Detected` | `true` | `<Name>_spikes.mat` when present; a spikes file; a `detected` struct; or `false` |
+| `Sources` | `struct()` | provenance (`extractFile`, `spikesFile`, `sortingDir`) of inputs passed as structs; `EphysPipeline.runExport` reads a dataset's inputs once and passes them to every format this way |
 | `Events` | `true` | include the digital-input events |
-| `Overwrite`, `MatVersion` | `false`, `"-v7.3"` | |
+| `Overwrite`, `MatVersion`, `Provenance` | `false`, `"-v7.3"`, `[]` | |
 | `Validate` | `true` | **`exportFieldTrip` only**: check the structures with `ft_datatype_raw` / `ft_datatype_spike` when FieldTrip is on the path |
 
-`exportChronux` writes one struct per exported signal (`LFP`, `MUA`, `SPIKE`, `AUX`, each with `data`, `params`, `t`, `labels`, `info`, built by [`ChronuxDataset.continuous`](API-ChronuxDataset)), `sp` (sorted units in the `mtspectrumpt` point-process form) and `spDetected` (the same for detected spikes), plus `units`, `detected`, `events` and `export`. No Chronux function is called. `out`: `file`, `bytes`, `seconds`, `signals`, `nUnits`, `nDetectedChannels`, `sources`.
+`exportChronux` writes one struct per exported signal (`LFP`, `MUA`, `SPIKE`, `AUX`, each with `data`, `params`, `t`, `labels`, `info`, built by [`ChronuxDataset.continuous`](API-ChronuxDataset)), `sp` (sorted units in the `mtspectrumpt` point-process form) and `spDetected` (the same for detected spikes), plus `units`, `detected`, `events` (`t = row/eventFs` on the recording's clock), `artifacts` (the extract's `info.artifacts`: the periods erased before the signals were derived) and `export` (provenance, with `eventFs` and `timeConventions`). No Chronux function is called. `out`: `file`, `bytes`, `seconds`, `signals`, `nUnits`, `nDetectedChannels`, `sources`.
 
-`exportFieldTrip` writes `data_LFP` / `data_MUA` / `data_SPIKE` / `data_AUX` raw structures, `spike`, `spikeDetected`, `event` and `export`, built by [`FieldTripExport`](API-FieldTripExport). FieldTrip is never required. `out`: `file`, `bytes`, `seconds`, `signals`, `nUnits`, `nEvents`, `validation`, `sources`. A structure the validator rejects warns `EphysDataset:exportFieldTrip:Validate` but is still written.
+`exportFieldTrip` writes `data_LFP` / `data_MUA` / `data_SPIKE` / `data_AUX` raw structures, `spike`, `spikeDetected`, `event` and `export`, built by [`FieldTripExport`](API-FieldTripExport). Each `data_<SIG>` carries its events at its own rate in `cfg.event` and the erased artifact periods as `[begsample endsample]` rows in `cfg.artfctdef.preprocessing.artifact`, the matrix `ft_rejectartifact` reads. FieldTrip is never required. `out`: `file`, `bytes`, `seconds`, `signals`, `nUnits`, `nEvents`, `validation`, `sources`. A structure the validator rejects warns `EphysDataset:exportFieldTrip:Validate` but is still written.
 
-Shared error identifiers, with `<who>` either `exportChronux` or `exportFieldTrip`:
+Shared error identifiers, with `<who>` the method that resolves the inputs (`exportChronux`, `exportFieldTrip`, `eventEpochs`, which `exportEpochs` calls, `exportKCSD`, `exportNWB`):
 
 | Identifier | Raised when |
 | --- | --- |
@@ -641,111 +768,177 @@ Shared error identifiers, with `<who>` either `exportChronux` or `exportFieldTri
 | `EphysDataset:<who>:SignalMissing` | a requested signal is not in the extract |
 | `EphysDataset:<who>:Units` | `Units` is not a units struct, `[]` or `false` |
 | `EphysDataset:<who>:NoSpikes` | the named spikes file does not exist |
+| `EphysDataset:<who>:NoUnitQuality` | warning: the units' quality metrics could not be computed; they are exported without them |
 | `EphysDataset:<who>:Exists` | the target exists and `Overwrite` is off |
 
-The formats are independent: no export is built from another, and nothing analysis-related is run. The pipeline's formats are listed in `EphysPipelineConfig.ExportFormats` (`"chronux"`, `"fieldtrip"`, `"epochs"`); a new format adds its name there and its own `export<Format>` method on the same pattern.
+The formats are independent: no export is built from another, and nothing analysis-related is run. The pipeline's formats are listed in `EphysPipelineConfig.ExportFormats` (`"chronux"`, `"fieldtrip"`, `"epochs"`, `"kcsd"`, `"nwb"`); a new format adds its name there and its own `export<Format>` method on the same pattern.
 
 ### eventEpochs and exportEpochs
 
 `E = ds.eventEpochs(Name=Value)` cuts the derived signals, the sorted units and the detected spikes into one epoch per event and returns them in memory; `out = ds.exportEpochs(Name=Value)` saves the same struct as `<outputFolder>/<Name>_epochs.mat` (variables `epochs` and `export`). It is the `"epochs"` export format, and the app's "Epochs to workspace" button calls `eventEpochs` ([Export tab](Export-Tab)). Sample values are never changed: continuous epochs are cut by `ChronuxDataset.trials` and spike epochs by `ChronuxDataset.spikeTrials`.
 
-Inputs resolve through `resolveExportInputs`, so `Extract`, `Signals`, `Units`, `Groups`, `Detected` and `Events` behave as in the [exporter table](#exportchronux-and-exportfieldtrip). The epoch options:
+Inputs resolve through `resolveExportInputs`, so `Extract`, `Signals`, `Units`, `Groups`, `UnitQuality`, `Detected`, `Sources` and `Events` behave as in the [exporter table](#exportchronux-and-exportfieldtrip). The epoch options:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `EventSource` | `"line"` | `"line"` a digital-input line, `"behavior"` the paired Epsych2 trials, `"times"` the `Times` option |
 | `EventLine` | `""` | the line; `""` = `TrialConfig.TrialLine` when the extract has it, else the only line |
 | `Times` | `[]` | onsets (s) for `"times"`, epoched in the order given (never sorted) |
-| `Behavior` | `[]` | `<Name>_behavior.mat`, else the associated session with its recorded pairing; or a behavior file or `behaviorStruct` |
+| `Behavior` | `[]` | `<Name>_behavior.mat`, else the associated session with its recorded pairing; or a behavior file or `behaviorStruct`. A pairing that is not approved warns (`EphysDataset:eventEpochs:PairingNotApproved`) |
 | `Window` | `[-0.2 0.5]` | `[tPre tPost]` seconds around each onset |
-| `OnsetRule` | `"event"` | or `"sample"` (see `ChronuxDataset.trials`) |
+| `OnsetRule` | `"event"` | or `"sample"` (see `ChronuxDataset.trials`); `"event"` puts an onset on row `round((t − 1/eventFs)*Fs) + 1` of each signal |
 | `Incomplete` | `"nan"` | a window past the recording: `"nan"` keeps it NaN-padded and flagged (`EpochComplete`), `"drop"`, `"error"` |
-| `NonFinite` | `"keep"` | epochs holding NaN/Inf (for example blanked artifacts): `"keep"`, `"drop"`, `"error"` |
+| `NonFinite` | `"keep"` | epochs holding NaN/Inf: `"keep"`, `"drop"`, `"error"` |
+| `Artifacts` | `"drop"` | an epoch whose window touches an artifact period of the extract: `"drop"` (flagged in `EpochArtifact` and left out of the continuous signals) or `"keep"` (flagged only); the pipeline's `Export.EpochArtifacts` |
 | `SpikeTimeBase` | `"onset"` | spike times relative to the onset, `"window"` start, or `"absolute"` recording time |
 | `Class` | `"double"` | `"single"` or `"asis"` |
 | `MinDurationSec` / `MaxDurationSec` | `0` / `Inf` | pulse-length filter for the `"line"` source |
-| `File`, `Overwrite`, `MatVersion` | `<Name>_epochs.mat`, `false`, `"-v7.3"` | **`exportEpochs` only** |
+| `File`, `Overwrite`, `MatVersion`, `Provenance` | `<Name>_epochs.mat`, `false`, `"-v7.3"`, `[]` | **`exportEpochs` only** |
 
-`E` holds `event` (source, name, window, onsets / offsets / durations, recording range, what the selection left out), `trials` (a table, one row per epoch: `EpochIndex`, `EpochOnset`, `EpochOffset`, `EpochDuration`, `EpochComplete`, plus `EventIndex` or `BehaviorRow` and the behavior trial columns), `signals` (per signal `data` `[nTime x nEpochs x nChan]`, `t` relative to the onset, `fs`, `labels`, `units`, `info`), `units` and `detected` (per unit / channel `times` `{1 x nEpochs}` and `counts`), `spikes` (how times are stamped), `behavior` and `meta`. With `"drop"` a signal can hold fewer epochs than `trials` has rows; its `info.keptTrials` names them. `out`: `file`, `bytes`, `seconds`, `signals`, `nEpochs`, `nUnits`, `nDetectedChannels`, `eventSource`, `eventName`, `window`, `sources`.
+`E` holds `event` (source, name, window, `eventFs`, onsets / offsets / durations, recording range, what the selection left out, `nArtifact`), `trials` (a table, one row per epoch: `EpochIndex`, `EpochOnset`, `EpochOffset`, `EpochDuration`, `EpochComplete`, `EpochArtifact`, plus `EventIndex` or `BehaviorRow` and the behavior trial columns), `signals` (per signal `data` `[nTime x nEpochs x nChan]`, `t` relative to the onset, `fs`, `labels`, `units`, `nIncomplete`, `nNonFinite`, `nArtifact`, `info`), `units` and `detected` (per unit / channel `times` `{1 x nEpochs}` and `counts`), `artifacts` (the extract's periods), `spikes` (how times are stamped), `behavior` and `meta`. With a `"drop"` a signal can hold fewer epochs than `trials` has rows; its `info.keptTrials` names them, and the spike epochs always cover every row. `out`: `file`, `bytes`, `seconds`, `signals`, `nEpochs`, `nUnits`, `nDetectedChannels`, `eventSource`, `eventName`, `window`, `nArtifact`, `artifacts`, `sources`.
 
 Errors: `EphysDataset:eventEpochs:BadWindow`, `:NoSignals` (run `toMat` first), `:NoEvents`, `:EventLine`, `:NoOnsets`, `:NoBehavior`, `:NoPairing`, `:ColumnClash`; `EphysDataset:exportEpochs:Exists`.
 
+### exportKCSD
+
+`out = ds.exportKCSD(Name=Value)` writes the LFP and the probe positions of its channels to `<outputFolder>/<Name>_kcsd.npz`, a NumPy archive whose `ele_pos` (mm) and `pots` (mV) go straight into [kCSD-python](https://github.com/Neuroinflab/kCSD-python)'s `KCSD1D` / `KCSD2D` ([format and a Python example](File-Formats#kcsd-export-ephysdatasetexportkcsd-the-export-step)). Packaging is done by [`KCSDExport`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40KCSDExport/KCSDExport.m), which shares no code with the other exporters; Python is not needed to write it. The electrodes are the LFP channels on the probe less the bad channels the Signals step interpolated, in probe order; the layout is 1-D (position along the shank) on a single column of one shank, else 2-D. Events are written as 0-based LFP samples, `round((t − 1/eventFs)*fs)`, and the erased artifact periods as seconds and samples.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `File` | `<outputFolder>/<Name>_kcsd.npz` | target |
+| `Extract` | `""` | as in `exportChronux`; the extract must hold LFP |
+| `ProbeFile` | `""` = the dataset's `ProbeFile` | the probe the dataset is used with (the pipeline passes `probeFor(d)`: its own, a rule's or the default probe); no probe is an error (`EphysDataset:exportKCSD:NoProbe`) |
+| `Dim` | `"auto"` | `1` or `2` to force the layout; `1` on several columns puts electrodes at one depth, which kCSD rejects (`KCSDExport:Duplicate`) |
+| `Sources`, `Events`, `Overwrite`, `Provenance` | | as in `exportChronux` |
+
+`out` has `file`, `bytes`, `seconds`, `nElectrodes`, `dim`, `nExcluded`, `excluded` (a table: `column`, `recordingChannel`, `label`, `reason`), `nEvents`, `probeFile` and `sources`. [`writeNPZ`](API-Functions#writenpz) / [`readNPZ`](API-Functions#readnpz) are the NumPy layer; `DatasetOutputs.KCSD` reads the file back.
+
+```matlab
+out = ds.exportKCSD(ProbeFile="C:\probes\A1x16.json");
+K = readNPZ(out.file, ["ele_pos" "pots" "fs"]);   % pots is [n_ele x N] mV
+```
+
+### exportNWB
+
+`out = ds.exportNWB(Name=Value)` writes `<outputFolder>/<Name>.nwb`, an [NWB 2](https://www.nwb.org) file, through Python. MATLAB stages the data next to the file (`stage.json` with the structure and texts, `stage.npz` with the numbers, one `.npy` per signal); then [`nwb_export.py`](Python-Drivers#nwb_exportpy) builds the file with pynwb and checks it with nwbinspector, which writes its findings to `<Name>_nwbinspector.json`. The file is written as `~<name>.partial.nwb` and renamed when complete; the staging folder is deleted afterwards. It needs a Python with pynwb and nwbinspector ([Installation](Installation)), and no MATLAB toolbox.
+
+The file holds the electrodes (on the probe, with `interpolated` for the bad channels), the LFP / MUA / SPIKE signals as the extract holds them (µV, `conversion` 1e-6), the AUX inputs, the sorted units (with the quality metrics under SpikeInterface's names), the paired Epsych2 trials, each digital line's pulses, the erased artifact periods as `invalid_times`, and the session metadata ([NWB export](File-Formats#nwb-export-ephysdatasetexportnwb-the-export-step)). NWB holds one clock, so trial and pulse times are moved to the continuous clock, `(round(t*Fs) − 1)/Fs`. Threshold-detected spikes are not exported. Nothing is made up for metadata that is not given: give the subject's species, sex and age in `Metadata`, or nwbinspector reports them.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `File` | `<outputFolder>/<Name>.nwb` | target |
+| `Extract`, `Signals`, `Units`, `Groups`, `UnitQuality`, `Sources`, `Events` | | as in `exportChronux` (`Detected` is accepted and ignored) |
+| `Trials`, `Behavior` | `true`, `""` | the paired trials of `<Name>_behavior.mat` when it exists, of another behavior file, or of a `behaviorStruct` |
+| `ProbeFile` | `""` = the dataset's | the probe that places the electrodes (the pipeline passes `probeFor(d)`) |
+| `Metadata` | `struct()` | the pipeline config's `Export.NWB` fields (`SessionDescription`, `Experimenter`, `Lab`, `Institution`, `Species`, `Sex`, `Age`, `TimeZone`, `SessionStartTime`, ...) |
+| `PythonExe`, `CondaEnv` | `""` = the dataset's | a Python with pynwb and nwbinspector |
+| `Inspect` | `true` | run nwbinspector |
+| `KeepStaging`, `StageOnly` | `false` | keep the staging folder; write it and stop (no Python; `out.stage`) |
+| `Overwrite`, `Provenance` | | as in `exportChronux` |
+
+`out` has `file`, `bytes`, `seconds`, `signals`, `nElectrodes`, `nUnits`, `nTrials`, `nTrialsLeftOut`, `trialColumnsLeftOut`, `nEventLines`, `sessionStartTime`, `inspector` (a table of nwbinspector's findings), `inspectorFile`, `versions` (Python's packages), `sources` and `command`. Findings of importance `ERROR`, `PYNWB_VALIDATION` or `CRITICAL` warn (`EphysDataset:exportNWB:Inspector`). Errors: `EphysDataset:exportNWB:Exists`, `:NoPython`, `:ScriptMissing`, `:NoStartTime`, `:BadTimeZone`, `:NoBehavior`, `:Python` (the driver's message).
+
 ## Behavior and trials
 
-`BehaviorFile` is the associated Epsych2 session `.mat`. It is set by the app, by the pipeline's behavior step, by a project scan (`associateFolderBehavior`) or by hand, recorded in the manifest (`behavior`: `file`, `subject`, `start_time`, `n_trials`, `pairing`) and restored on the next scan while the file still exists.
+`BehaviorFile` is the associated Epsych2 session `.mat`. It is set by the app, by the pipeline's behavior step, by a project scan (`associateFolderBehavior`) or by hand, recorded in the manifest (`behavior`: `file`, `exists`, `subject`, `start_time`, `n_trials`, `pairing`) and restored on the next scan as recorded, even while the file is not there (the behavior step then reports it missing and pairs nothing). Without a session, a TDT block's epocs can give the trials.
 
 | Method | Behavior |
 | --- | --- |
-| `[trials, info, meta] = ds.readBehavior()` | `readEpsychSession(BehaviorFile)`; errors `EphysDataset:readBehavior:NoFile` when none is associated or the file is gone |
-| `b = ds.behaviorStruct(Pairing=P)` | one struct (`trials`, `info`, `meta`, `file`, `subject`, `startTime`, `nTrials`, `pairing`), or `[]` when no session is associated. Without `Pairing`, `pairing` is `[]` |
-| `out = ds.behaviorToMat(File=, MatVersion=, Overwrite=, Pairing=)` | saves that struct as the `behavior` variable of `<outputFolder>/<Name>_behavior.mat` (plus `conversion`). `out`: `file`, `bytes`, `seconds`, `behaviorFile`, `nTrials`, `paired` |
-| `tf = ds.associateFolderBehavior()` | sets `BehaviorFile` when none is associated (or it is gone) and the recording folder holds exactly one Epsych2 session file (a `.mat` with `Data` and `Info`) at its top level — where the [Copy tab](Copy-Tab) puts it. Several files, or none, change nothing. Called by `EphysProject.refresh`, which writes the manifest; `true` when it set the file |
+| `[src, store] = ds.behaviorSource()` | where the trials come from: `"epsych2"` (a session is associated, also while its file is not there; it always wins), `"epocs"` (a TDT block whose `TrialConfig.TrialLine`, by its final name, is the epoc store `store`) or `""` |
+| `[trials, info, meta] = ds.readBehavior()` | `readEpsychSession(BehaviorFile)`, or a TDT block's epoc trials (one per epoc of the trial store, a column per other epoc store; `meta.file` is `""`); errors `EphysDataset:readBehavior:NoFile` when there is neither |
+| `b = ds.behaviorStruct(Pairing=P)` | one struct (`trials`, `info`, `meta`, `file`, `subject`, `startTime`, `nTrials`, `pairing`), or `[]` when no session is associated or its file is gone (and the trials do not come from TDT epocs). Without `Pairing`, `pairing` is `[]` |
+| `out = ds.behaviorToMat(File=, MatVersion=, Overwrite=, Pairing=, Provenance=)` | saves that struct as the `behavior` variable of `<outputFolder>/<Name>_behavior.mat` (plus `conversion`). `out`: `file`, `bytes`, `seconds`, `behaviorFile`, `nTrials`, `paired` |
+| `tf = ds.associateFolderBehavior()` | sets `BehaviorFile` when none is associated and the recording folder holds exactly one Epsych2 session file (a `.mat` with `Data` and `Info`) at its top level — where the [Copy tab](Copy-Tab) puts it, or its stitched file. None changes nothing; several change nothing and warn (`EphysDataset:associateFolderBehavior:SeveralBehaviorFiles`). Called by `EphysProject.refresh`, which writes the manifest; `true` when it set the file |
 | `E = ds.digitalEvents(LabelField=, LineNames=, Relabel=, Cache=, Refresh=, ProgressFcn=)` | the digital-input events, cached next to the outputs |
-| `P = ds.pairTrials(Cuts=, Events=, Warn=, ProgressFcn=)` | pairs the session's trials, in order, with `TrialConfig.TrialLine` |
-| `ds.setTrialPairing(P, "unreviewed"\|"approved", Auto=)` | records the cuts in the manifest; `Auto=true` marks an approval as automatic (`auto_approved`). `ds.setTrialPairing([])` clears them |
+| `P = ds.pairTrials(Cuts=, Events=, Warn=, ProgressFcn=)` | pairs the session's trials, in order, with `TrialConfig.TrialLine`; epoc trials pair one to one with their own line, and a new such result is `approved` (`autoApproved`) |
+| `[file, saved] = ds.setTrialPairing(P, "unreviewed"\|"approved", Auto=)` | records the cuts in the manifest; `Auto=true` marks an approval as automatic (`auto_approved`). `ds.setTrialPairing([])` clears them. An existing `<Name>_behavior.mat` that does not carry this record is rewritten with `P`, so the status the analysis and the epochs read follows every approval (`file`, `""` when none was rewritten; a failed rewrite warns `EphysDataset:setTrialPairing:BehaviorFile`). `saved` says whether the manifest was written |
 | `[P, tf] = ds.autoApproveTrialPairing(P)` | records `P` as approved and automatic when it is not approved yet, cuts nothing, and the session has as many trials as the trial line has intervals (at least one); `P` comes back with `status`, `autoApproved`, `recorded` and `stale` updated. Anything else is left for review. `Behavior.AutoApprove` turns it on for the behavior step and the [Trials tab](Trials-Tab) |
 
 `<Name>_behavior.mat` is the **only** output that carries behavior data; the extract, spikes, Chronux and FieldTrip files do not. `behaviorToMat` errors `:NoFile` without an associated session and `:Exists` when the target exists and `Overwrite` is off.
 
 With `Pairing=P` the trials table gains the pairing columns and `behavior.pairing` the summary (`status`, `autoApproved`, `trialLine`, `invertedLines`, `Fs`, `nSamples`, `signalFs`, `nTrials`, `nIntervals`, `nPaired`, `cutTrials`, `cutIntervals`, `countMismatch`, `warnings`, `partialIntervals`, `unpairedTrials`, `unpairedIntervals`, `fingerprint`, `summary`, `conventions`). A pairing whose trial count does not match the session, or that would add a column the session already has, raises `EphysDataset:behaviorStruct:Pairing`.
 
-`digitalEvents` returns `events` (one field per line, `[k x 2]` seconds, high runs as recorded), `Fs`, `nSamples`, `digInNames` (the final line names), `digInNativeNames`, `digInDefaultNames` (the names without `LineNames`) and `source` (`"cache"` or `"read"`). The events come from `EphysReader.readDigitalEvents` (with `ProgressFcn` forwarded to the reader). The cache is `<outputFolder>/<Name>_events.mat` and holds the reader's **native-keyed** events, fingerprinted by the reader kind, the file list and the sample count; the lines are named after loading ([Digital-line naming](#digital-line-naming)), so changing `LabelField` or `LineNames` never re-reads the recording. `Relabel=false` returns the native-keyed events. A cache that cannot be written warns `EphysDataset:digitalEvents:Cache`.
+`digitalEvents` returns `events` (one field per line, `[k x 2]` seconds, high runs as recorded), `Fs`, `nSamples`, `digInNames` (the final line names), `digInNativeNames`, `digInDefaultNames` (the names without `LineNames`) and `source` (`"cache"` or `"read"`). The events come from `EphysReader.readDigitalEvents` (with `ProgressFcn` forwarded to the reader), which the built-in readers implement by decoding only the digital inputs. The cache is `<outputFolder>/<Name>_events.mat` and holds the reader's **native-keyed** events, fingerprinted by the reader kind, the file list and the sample count; the lines are named after loading ([Digital-line naming](#digital-line-naming)), so changing `LabelField` or `LineNames` never re-reads the recording. `Relabel=false` returns the native-keyed events. A cache that cannot be written warns `EphysDataset:digitalEvents:Cache`.
 
-`pairTrials` returns the `pairEpsychTrials` result plus `status` (`"approved"` / `"unreviewed"`), `autoApproved`, `recorded`, `stale`, `fingerprint`, `digInNames` and `eventsSource`. `Cuts` is `"recorded"` (default: reuse `TrialPairing`'s cuts while the fingerprint matches), `"none"`, or a struct with fields `trials` and `intervals`, each `[fromStart fromEnd]`; anything else raises `EphysDataset:pairTrials:Cuts`. Nothing is written until `setTrialPairing`, which stores `status`, `auto_approved`, `cut_trials`, `cut_intervals`, `fingerprint`, `trial_line`, `summary` and `updated` and rewrites the manifest. `EphysDataset.normalizeTrialPairing(p)` turns a manifest block back into a record, returning `struct([])` for anything unusable.
+`pairTrials` returns the `pairEpsychTrials` result plus `status` (`"approved"` / `"unreviewed"`), `source` (`behaviorSource`), `autoApproved`, `recorded`, `stale`, `fingerprint`, `digInNames` and `eventsSource`. `Cuts` is `"recorded"` (default: reuse `TrialPairing`'s cuts while the fingerprint matches), `"none"`, or a struct with fields `trials` and `intervals`, each `[fromStart fromEnd]`; anything else raises `EphysDataset:pairTrials:Cuts`. Nothing is written until `setTrialPairing`, which stores `status`, `auto_approved`, `cut_trials`, `cut_intervals`, `fingerprint`, `trial_line`, `summary` and `updated` and rewrites the manifest. `EphysDataset.normalizeTrialPairing(p)` turns a manifest block back into a record, returning `struct([])` for anything unusable.
 
 The pairing rules themselves — in-order pairing, count mismatches, cuts from either end, partial edge intervals, per-line polarity, auto approval — are on [Behavior and trial pairing](Behavior-and-Trial-Pairing).
 
 ## Manifest
 
-The manifest is a JSON state file at `<Folder>/<Name>_manifest.json` — in the **recording folder**, not `OutputDir`. It is the only file this class writes into a raw recording folder. Its schema is `EphysDataset.ManifestSchema`; the field-by-field layout is on [File formats](File-Formats).
+The manifest is a JSON state file at `<Folder>/<Name>_manifest.json` — in the **recording folder**, not `OutputDir`. Its schema is `EphysDataset.ManifestSchema`; the field-by-field layout is on [File formats](File-Formats#dataset-manifest). `ManifestViewerApp(ds)` shows it in a window ([API: ManifestViewerApp](API-ManifestViewerApp)).
 
 | Method | Behavior |
 | --- | --- |
 | `f = ds.manifestFile()` | the path |
-| `m = ds.manifestStruct()` | the snapshot: `schema`, `name`, `folder`, `recording_format`, `reader`, `updated`, `metadata`, `probe`, `exclude_channels`, `manual_artifacts`, `bin`, `kilosort` (the latest run from `tracker()`), `sorting` (`sortingStruct()`), `behavior` (`behaviorManifest()`), `engine` (the engine of the run on disk: `"spikeinterface"` when `<kilosort4>/si/sorter_output/params.py` exists, `"kilosort"` when `<kilosort4>/params.py` does, else `""`) and `preprocessing` (the normalized `SIConfig`, which only the SpikeInterface engine applies) |
-| `ds.writeManifest()` | writes it through `writeJsonFile` (temp file + rename). Failures only warn (`EphysDataset:writeManifest:Failed`) |
-| `tf = ds.applyManifest()` | restores state from the file; `true` when one was found and read |
+| `m = ds.manifestStruct()` | the snapshot: `schema`, `name`, `folder`, `recording_format`, `reader` (`"intan"`, `"binary"`, `"openephys"`, `"tdt"`), `updated`, `metadata`, `probe`, `exclude_channels`, `reference_exclude` (`channels`, `source`), `manual_artifacts`, `artifact_adjustments`, `artifacts` (`artifactsManifest()`), `bin`, `kilosort` (the run in `kilosortDir()`, `DatasetTracker.kilosortRunAt`), `sorting` (`sortingStruct()`) and `behavior` (`behaviorManifest()`). The associations (probe, sorting, behavior) are written as recorded, with `exists` saying whether their file or folder is there now |
+| `tf = ds.writeManifest()` | writes it through `writeJsonFile` (temp file + rename); `tf` is true when it did. A manifest file it cannot read (not JSON, or an unknown schema such as a newer version's) is never replaced: it warns `EphysDataset:writeManifest:Kept`. Other failures only warn (`:Failed`) |
+| `[tf, why] = ds.applyManifest()` | restores state from the file; `tf` is true when one was found and read, `why` says why one was ignored (`"not valid JSON"`, `"unknown schema ..."`, with the warning `EphysDataset:applyManifest:Unreadable` or `:Schema`) |
+| `[m, why] = EphysDataset.readManifest(file)` | static; decodes a manifest, or says why it cannot be used (`"missing"`, `"not valid JSON"`, `"unknown schema ..."`) |
+| `s = ds.artifactsManifest()` | the `artifacts` block: the interval file `artifactsFile()` (`<outputFolder>/<Name>_artifacts.json`, the pipeline's cache of the detection) with its counts, the numbers of manual and moved artifacts, and `handling` (`ArtifactHandling`) |
 
 `applyManifest` restores exactly:
 
 | Restored | Condition |
 | --- | --- |
-| `ProbeFile` | the path is non-empty and the file still exists |
+| `ProbeFile` | the path is non-empty (restored as recorded, even while the file is not there) |
 | `ExcludeChannels` | always (parsed with `parseChannelList`) |
+| `ReferenceExclude`, `ReferenceExcludeSource` | `reference_exclude` has `channels` and a `source` of `""`, `"suggested"` or `"manual"` |
 | `ManualArtifacts` | the stored value is a `[k x 2]` numeric array (a single period stored as `[t0 t1]` is accepted) |
-| `SortingDir` | `sorting.source` is `"manual"` and the folder still holds `params.py` |
-| `BehaviorFile` | the path is non-empty and the file exists |
+| `ArtifactAdjustments` | the stored value is a `[k x 4]` numeric array (a single row is accepted) |
+| `SortingDir` | `sorting.source` is `"manual"` and `results_dir` is non-empty (restored even while the folder is not there; `sortingMissing()`) |
+| `BehaviorFile` | the path is non-empty (restored even while the file is not there) |
 | `TrialPairing` | `behavior.pairing` normalizes to a usable record |
 
-Nothing else is restored. Header metadata is always re-parsed rather than trusted, and `SIConfig` — written as `preprocessing` — is **never** read back: it belongs to the pipeline config. A manifest whose `schema` is not one of `EphysDataset.ManifestSchemasAccepted` is ignored with `EphysDataset:applyManifest:Schema`.
+Nothing else is restored. Header metadata is always re-parsed rather than trusted, `ArtifactConfig` belongs to the pipeline config, and the `artifacts` block is written for reading only. Schema `/1` manifests (probe and exclusions only) are still read (`ManifestSchemasAccepted`).
+
+## Probe layout
+
+```matlab
+L = ds.channelLayout();
+L = ds.channelLayout(ProbeFile=f);   % another probe: the one used when the dataset has none
+```
+
+`channelLayout` places the amplifier channels on the probe in `ProbeFile`, or in the file given with `ProbeFile=` (the probe a dataset is used with when it has none of its own, `EphysPipeline.probeFor`). The result has one entry per channel, in recording order (the columns `readChunkUV` and `readWindowUV` return): `hasProbe`, `shank` (the channel's `kcoords`, 1 when the probe has none; `NaN` off the probe), `x` / `y` (the site's `xc` / `yc` in µm), `order` (by shank, then from the top of the shank down, then left to right; channels off the probe last) and `shanks`. `chanMap` values are `.bin` rows, 0-based: channel `c` sits at the site whose `chanMap` value is `c − 1`, as Kilosort4 and `readPhyUnits` read the probe, whatever the hardware numbers. A probe without `xc` / `yc` warns (`EphysDataset:channelLayout:BadProbe`) and leaves every channel off it. The Artifacts tab draws its lanes in this order, and `deriveSignals` places the bad channels it interpolates with it.
 
 ## Helpers, statics and constants
 
 | Member | Returns |
 | --- | --- |
 | `ds.outputFolder()` | `OutputDir`, or `Folder` when it is `""` |
-| `ds.outputs(Name=Value)` | a [`DatasetOutputs`](API-DatasetOutputs) over this dataset's extract, spikes, behavior and toolbox export files, sorted units and manifest, each loaded when its property is read. Takes the `DatasetOutputs` options `SearchDirs`, `Recursive`, `CacheData`, `AutoRefresh` |
+| `ds.outputs(Name=Value)` | a [`DatasetOutputs`](API-DatasetOutputs) over this dataset's extract, spikes, behavior, Chronux, FieldTrip, epochs, kCSD and NWB files, sorted units and manifest, each loaded when its property is read. Takes the `DatasetOutputs` options `SearchDirs`, `Recursive`, `CacheData`, `AutoRefresh` |
 | `ds.tracker()` | a [`DatasetTracker`](API-DatasetTracker) inventory of `outputFolder()`, built with `ReaderOptions` (an empty tracker when the folder does not exist yet) |
 | `ds.requireReader(what)` | no-op, or `EphysDataset:NoReader` naming the caller |
+| `[scale, source] = ds.binScale(dtype)` | the `.bin`'s units per microvolt and why ([Writing the .bin](#writing-the-bin-tobin)) |
+| `ds.isRecordingFile(files)` | whether any of the full paths is one of the recording's own files |
+| `ds.isOwnSource(folder)` | whether the source folder an output recorded is this recording's: `Folder`, or a path ending with `DatasetKey`, so outputs still count after the project moved |
 | `EphysDataset.detectFormat(folder, ReaderOptions=)` | the `RecordingFormat` of the reader that claims the folder, `"unknown"` when none does |
 | `EphysDataset.relabelEvents` / `parseLineNames` | digital-line naming, see [Digital-line naming](#digital-line-naming) |
 | `EphysDataset.silencedFraction(iv, duration)` | share and seconds of a recording covered by artifact intervals, see [the silencing limit](#explicit-interval-lists-and-the-silencing-limit) |
-| `EphysDataset.parseChannelList(s)` | a sorted, unique, positive integer row vector from `"1,3,5-8"`, `"1 3 5:8"`, `[]` or a numeric vector |
+| `EphysDataset.mergeIntervals(iv)` | the sorted union of half-open `[k x 2]` second intervals, the rule of `artifactIntervals` |
+| `EphysDataset.artifactSamples(iv, Fs, nSamp)` | the `[first last]` 1-based rows a period replaces at the recording rate |
+| `EphysDataset.intervalRows(iv, Fs, nRows)` | the rows of a signal at any rate whose sample period overlaps a period (a period shorter than one row still marks one) |
+| `EphysDataset.overlapsIntervals(tStart, tStop, iv)` | which closed windows touch a period (`eventEpochs`' `EpochArtifact`, the analysis `epochTable`) |
+| `EphysDataset.parseChannelList(s)` | a sorted, unique, positive integer row vector from a numeric vector or text such as `"1,3,5-8"`, `"1 3 5:8"` or `"[1:4 9]"` (parsed, never evaluated; anything else gives `[]`) |
 | `EphysDataset.formatChannelList(ch)` | the compact `"1,3,5-8"` form |
+| `EphysDataset.pathKey(p)` | paths as comparable keys: `/` separators, no trailing separator, lower case on Windows |
 | `EphysDataset.signalFiles(file, types)` | the per-type file names `toMat(SeparateFiles=true)` writes |
 | `EphysDataset.recordedSignalFiles(files)` | that list minus an `_AUX.mat` that was not written |
-| `EphysDataset.normalizeArtifactConfig` / `normalizeSIConfig` / `normalizeTrialPairing` | fill missing fields from the defaults, drop unknown ones |
-| `EphysDataset.defaultArtifactConfig` / `defaultSIConfig` / `defaultTrialConfig` | the default configuration structs |
+| `EphysDataset.normalizeArtifactConfig` / `normalizeTrialPairing` | fill missing fields from the defaults, drop unknown ones |
+| `EphysDataset.defaultArtifactConfig` / `defaultTrialConfig` | the default configuration structs |
 
 Constants:
 
 | Constant | Value | Use |
 | --- | --- | --- |
 | `ManifestSchema` | `"intan-dataset-manifest/2"` | written by `manifestStruct` |
-| `ManifestSchemasAccepted` | string array | the manifest schemas `applyManifest` will read |
-| `DefaultNamePattern` | `"{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}"` | the default `NamePattern` (Intan RHX names); Open Ephys folders use `OpenEphysReader.DefaultNamePattern` |
+| `ManifestSchemasAccepted` | `/1` and `/2` | the manifest schemas `applyManifest` will read |
+| `DefaultNamePattern` | `"{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}"` | the default `NamePattern` (Intan RHX names); Open Ephys folders and TDT blocks use their reader's `DefaultNamePattern` |
+| `DefaultScale` | `1/0.195` | `.bin` units per microvolt when the recording's own resolution cannot be used |
 | `UnitNotesFile` | `"cluster_notes.tsv"` | the per-unit notes file next to a sort |
-| `MaxSilencedFraction` | `0.5` | the largest share of a recording sorting may zero as artifacts (`run_si_ks4.py` holds the same limit) |
+| `MaxSilencedFraction` | `0.5` | the largest share of a recording sorting may erase as artifacts |
+| `MinReferenceChannels` | `5` | fewer channels in the common reference warn |
+| `SortExitMarker` | `"ks4_exit.txt"` | the empty file a background Kilosort4 run leaves once its process exits |
 
 ## Error identifiers
 
@@ -755,58 +948,70 @@ Errors raised by the reader layer carry that reader's prefix, not `EphysDataset:
 | --- | --- |
 | `EphysDataset:NoFolder` | the constructor folder does not exist |
 | `EphysDataset:NoReader` | no registered reader recognises the folder (`requireReader`) |
-| `EphysDataset:readData:NoFiles`, `EphysDataset:toBin:NoFiles`, `EphysDataset:detectSpikes:NoFiles`, `EphysDataset:analyzeArtifacts:NoFiles`, `EphysDataset:runSpikeInterface:NoFiles` | the folder holds no recording files |
-| `IntanReader:refreshMetadata:ChannelMismatch`, `EphysDataset:toBin:ChannelMismatch` | the amplifier channel count changes between files or chunks |
+| `EphysDataset:readData:NoFiles`, `EphysDataset:toBin:NoFiles`, `EphysDataset:detectSpikes:NoFiles`, `EphysDataset:analyzeArtifacts:NoFiles`, `EphysDataset:noiseLevels:NoFiles`, `EphysDataset:deriveSignals:NoFiles` | the folder holds no recording files |
+| `IntanReader:refreshMetadata:ChannelMismatch`, `EphysDataset:toBin:ChannelMismatch`, `EphysDataset:noiseLevels:ChannelMismatch` | the amplifier channel count changes between files or chunks |
 | `IntanReader:refreshMetadata:PartialBlock` | warning: a truncated trailing data block; only whole blocks are counted |
 | `IntanReader:readData:NoData` | warning: a traditional file with no amplifier data was skipped |
 | `IntanReader:splitLayout:NoHeader` / `NoAmplifier` / `NoChannels` / `NotSplit` | a split recording is incomplete |
-| `IntanReader:readData:BadKeepChannels`, `IntanReader:readSplitAll:BadKeepChannels`, `BinaryReader:BadKeepChannels`, `OpenEphysReader:BadKeepChannels` | `KeepChannels` is out of range |
+| `IntanReader:readData:BadKeepChannels`, `IntanReader:readSplitAll:BadKeepChannels`, `BinaryReader:BadKeepChannels`, `OpenEphysReader:BadKeepChannels`, `TDTReader:BadKeepChannels` | `KeepChannels` is out of range |
 | `BinaryReader:BadDescriptor` / `NoDescriptor` / `NoDataFile` / `BadDtype` | `recording.json` is missing, malformed or names an unknown dtype |
-| `OpenEphysReader:*` | Open Ephys session problems (no node / stream / recording, several recordings, unreadable files); listed on [API: Readers](API-Readers) |
+| `OpenEphysReader:*`, `TDTReader:*` | Open Ephys session and TDT block problems (no node / stream / recording, several recordings, a stream without a gain, unreadable files); listed on [API: Readers](API-Readers) |
 | `EphysDataset:LineNames`, `EphysDataset:relabelEvents:Duplicate` | a malformed `LineNames` entry, or two lines ending with the same name |
 | `EphysDataset:BadArtifactIntervals` | an `ArtifactIntervals` option that is not `[k x 2]` |
 | `EphysDataset:filterContinuous:CutoffAboveNyquist` / `BadCutoff` / `BadBand` / `NoFs` | bad filter arguments |
-| `EphysDataset:detectArtifacts:NoFs` | no usable sample rate |
-| `EphysDataset:blankArtifacts:SizeMismatch` | the mask length does not match the data |
+| `EphysDataset:applyReference:NoChannels` / `BadMode`, `EphysDataset:suggestReferenceExclude:Bounds` | a common reference over no channel, an unknown `Reference`, or a reversed noise-floor band |
+| `EphysDataset:prepareReference:FewChannels` / `SuggestionNotApplied` | warnings: a reference over fewer than `MinReferenceChannels`, or a suggestion that would leave too few |
+| `EphysDataset:detectArtifacts:NoFs` / `BadChannels`, `EphysDataset:measureArtifacts:BadRows` / `BadChannels` / `BadCommonModeX` / `NoFs` | bad detection arguments |
+| `EphysDataset:blankArtifacts:SizeMismatch` / `BadNoiseLevels` / `NoFs` / `BadContext` | the mask or the noise-fill arguments do not fit the data |
+| `EphysDataset:analyzeArtifacts:BadChannelOrder`, `EphysDataset:noiseLevels:BadChannelOrder` / `NoData` | `ChannelOrder` out of range, or nothing to measure |
+| `EphysDataset:setArtifactAdjustment:Bounds` / `Empty` | moved bounds that are malformed or keep no sample |
 | `EphysDataset:resolveFilterOptions:Cutoff` / `Order` | the resolved filter settings are unusable |
 | `EphysDataset:detectSpikes:NoThreshold` / `BadThreshold` / `BadPercentile` | `Threshold` missing or out of range for the method |
-| `EphysDataset:detectSpikes:BandAboveNyquist` / `BadBand` / `BadWindow` / `RowVector` | a bad band or window, or `X` passed as a row vector |
+| `EphysDataset:detectSpikes:BandAboveNyquist` / `BadBand` / `BadWindow` / `RowVector` / `NoFs` / `ProgressFcn` | a bad band, window, rate or `ProgressFcn`, or `X` passed as a row vector |
+| `EphysDataset:detectSpikes:NoData` / `NoAmplifierData` | nothing to detect on |
 | `EphysDataset:detectSpikes:BlockOption` / `FsNotAllowed` | a whole-recording option with a data block, or `Fs` without one |
 | `EphysDataset:detectSpikes:BadChannelOrder` / `ChannelMismatch` / `ChunkSizeMismatch` | `ChannelOrder` out of range, or a chunk that does not match the plan |
-| `EphysDataset:detectSpikes:DegenerateThreshold` | warning: a channel whose threshold was set to `Inf` |
-| `EphysDataset:<method>:SerialFallback` | warning: `UseParallel` was ignored (`detectSpikes`, `artifactIntervals`, `analyzeArtifacts`) |
-| `EphysDataset:toBin:BadChannelOrder` / `BadDtype` / `OpenFailed` / `NoDataWritten` / `MetaWriteFailed` | `.bin` writing failed |
-| `EphysDataset:toBin:Clipping` | warning: samples saturated the target integer range |
-| `EphysDataset:runKilosort:NoPython` / `NoProbe` / `ProbeMissing` / `BinMissing` / `ScriptMissing` / `BadProbeJson` / `UnknownBinMeta` / `SettingsWriteFailed` | run prerequisites missing, or `settings.json` could not be written |
-| `EphysDataset:runKilosort:MostlySilenced` | the artifact list covers more than `MaxSilencedFraction` of the recording |
-| `EphysDataset:runKilosort:NoChanMap` / `ProbeChannelMismatch` | warnings: exclusions cannot be applied to the probe, or its channel count differs from `n_chan_bin` |
-| `EphysDataset:runKilosort:LaunchFailed` / `NonZeroExit`, `EphysDataset:runSpikeInterface:LaunchFailed` / `NonZeroExit` | warnings: the Python process could not start, or exited non-zero |
-| `EphysDataset:runSpikeInterface:NoPython` / `NoProbe` / `ProbeMissing` / `ScriptMissing` / `ConfigWriteFailed` | run prerequisites missing |
-| `EphysDataset:deriveSignals:dataTypeOut` / `NoData` / `NoFiles` / `LFP_bpNyquist` / `LFP_bpLoHiOrder` / `LFP_Notch` / `MUA_bpNyquist` / `MUA_bpLoHiOrder` / `SPIKE_bpNyquist` / `SPIKE_bpLoHiOrder` / `AutoBadChannelsNeedLFP` / `ProgressFcn` | bad derive options, or nothing to read |
-| `EphysDataset:deriveSignals:NoAux` | warning: `"AUX"` was requested but the recording has no aux inputs |
+| `EphysDataset:detectSpikes:DegenerateThreshold` / `NoiseBeyondRange` | warnings: a channel whose threshold was set to `Inf`, or a recording-wide statistic beyond the histogram |
+| `EphysDataset:<method>:SerialFallback` | warning: `UseParallel` was ignored (`detectSpikes`, `artifactIntervals`, `analyzeArtifacts`, `noiseLevels`) |
+| `EphysDataset:toBin:BadChannelOrder` / `BadDtype` / `BadNoiseBand` / `BadNoiseLevels` / `OpenFailed` / `NoDataWritten` | `.bin` writing refused or failed |
+| `EphysDataset:toBin:WouldOverwriteRecording`, `EphysDataset:matrixToBin:WouldOverwriteRecording` | the `.bin` or its sidecar is one of the recording's own files |
+| `EphysDataset:toBin:Clipping` / `NoData` / `AdjustmentsIgnored` / `MetaWriteFailed` | warnings: samples saturated the integer range, an empty chunk, moved bounds not applied by `toBin`'s own detection, or the sidecar could not be written |
+| `EphysDataset:runKilosort:NoPython` / `NoProbe` / `ProbeMissing` / `BadProbe` / `BinMissing` / `ScriptMissing` / `UnknownBinMeta` / `SettingsWriteFailed` | run prerequisites missing, a probe Kilosort4 could not read, or `settings.json` could not be written |
+| `EphysDataset:runKilosort:MostlySilenced` / `AllExcluded` / `BadShankSpacing` | the artifact list covers more than `MaxSilencedFraction`, every site is excluded, or a bad `shank_spacing` |
+| `EphysDataset:runKilosort:ProbeChannelMismatch` / `BinMetaUnknown` / `BadSidecar` | warnings: the probe's channel count differs from `n_chan_bin`, or a given `.bin`'s sidecar is missing or unreadable |
+| `EphysDataset:launchSorting:DryRun` / `BadDevice` / `LaunchFailed` / `SetAsideFailed` | a dry run's result, a bad torch device, a background launch that did not start, or an earlier sort's curation that could not be moved aside |
+| `EphysDataset:launchSorting:NonZeroExit` | warning: a blocking run exited non-zero |
+| `EphysDataset:deriveSignals:dataTypeOut` / `NoData` / `KeepChannels` / `BadChannels` / `NameList` / `referenceSignals` / `ResampleRatio` / `LFP_bpNyquist` / `LFP_bpLoHiOrder` / `LFP_Notch` / `MUA_bpNyquist` / `MUA_bpLoHiOrder` / `SPIKE_bpNyquist` / `SPIKE_bpLoHiOrder` / `AutoBadChannelsNeedLFP` / `ProgressFcn` | bad derive options, or nothing to read |
+| `EphysDataset:deriveSignals:NoAux` / `BadChannelGeometry` | warnings: `"AUX"` was requested but the recording has no aux inputs, or a bad channel interpolated across columns instead of the probe |
 | `EphysDataset:toMat:Exists` / `MkdirFailed` / `ProgressFcn` | output refused, folder not creatable, or `ProgressFcn` passed inside `SignalOptions` |
 | `EphysDataset:saveAtomically:SaveWarning` / `SaveIncomplete` / `MkdirFailed` / `MoveFailed` | an atomic `.mat` write failed and was discarded |
 | `EphysDataset:spikesToMat:Exists` / `MkdirFailed` / `DetectOption` / `Channels` | spikes-file options refused |
 | `EphysDataset:exportChronux:*`, `EphysDataset:exportFieldTrip:*` | see [the exporter table](#exportchronux-and-exportfieldtrip) |
 | `EphysDataset:eventEpochs:*`, `EphysDataset:exportEpochs:Exists` | see [eventEpochs and exportEpochs](#eventepochs-and-exportepochs) |
+| `EphysDataset:exportKCSD:NoProbe` / `Exists` / `MkdirFailed` / `RenameFailed` | no probe for the kCSD export, or the file refused or not written |
+| `EphysDataset:exportNWB:*` | see [exportNWB](#exportnwb) |
 | `EphysDataset:readPhyUnits:NoResultsDir` / `NoOutput` / `NoSampleRate` / `Mismatch` / `NoClusterLabels` / `NoGroupMatch` / `BadIdentity` | sorted output missing or inconsistent |
+| `EphysDataset:readPhyWaveforms:NoResultsDir` / `NoParams` / `BadParams` / `NoDataFile` / `BadChannels` | no sort, no usable `params.py`, the sorted `.bin` not found, or a channel that was not sorted |
+| `EphysDataset:unitQuality:NoInfo` / `NoLength` / `NoSpan` / `Mismatch` | quality metrics without the per-spike arrays, the sorted length or span, or with units not in the sort |
 | `EphysDataset:unitIdentity:Pattern` / `NoMatch` / `Subject` / `DateTime` | the dataset name cannot label sorted units |
 | `EphysDataset:writeUnitNotes:Size` / `NoResultsDir` / `Write` | notes and ids do not pair up, or the file cannot be written |
 | `EphysDataset:readBehavior:NoFile`, `EphysDataset:behaviorToMat:NoFile` / `Exists` / `MkdirFailed` | no associated session, or the behavior file is refused |
 | `EphysDataset:behaviorStruct:Pairing`, `EphysDataset:pairTrials:Cuts` | a pairing that does not fit the session, or bad `Cuts` |
-| `EphysDataset:digitalEvents:Cache` | warning: the events cache could not be written |
-| `EphysDataset:applyManifest:Schema`, `EphysDataset:writeManifest:Failed` | warnings: an unknown manifest schema, or the manifest could not be written |
+| `EphysDataset:associateFolderBehavior:SeveralBehaviorFiles`, `EphysDataset:setTrialPairing:BehaviorFile`, `EphysDataset:digitalEvents:Cache` | warnings: several session files in the folder, a behavior file that could not be rewritten, or an events cache that could not be written |
+| `EphysDataset:channelLayout:BadProbe` | warning: a probe without a usable layout |
+| `EphysDataset:applyManifest:Schema` / `Unreadable`, `EphysDataset:writeManifest:Kept` / `Failed` | warnings: a manifest that is ignored or kept, or could not be written |
 
-Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysDataset.m), [`test_UnitLabels.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_UnitLabels.m), [`test_TrialPairing.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TrialPairing.m), [`test_EventEpochs.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EventEpochs.m) and [`test_OpenEphysReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_OpenEphysReader.m); see [Testing](Testing).
+Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysDataset.m), [`test_BinScale.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinScale.m), [`test_CommonReference.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_CommonReference.m), [`test_DeriveSignals.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_DeriveSignals.m), [`test_ThresholdScope.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ThresholdScope.m), [`test_SortedUnits.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_SortedUnits.m), [`test_SortingConcurrency.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_SortingConcurrency.m), [`test_UnitQuality.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_UnitQuality.m), [`test_UnitLabels.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_UnitLabels.m), [`test_TrialPairing.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TrialPairing.m), [`test_EventEpochs.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EventEpochs.m), [`test_KCSDExport.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_KCSDExport.m), [`test_NWBExport.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_NWBExport.m) and the reader suites ([`test_IntanReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_IntanReader.m), [`test_BinaryReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinaryReader.m), [`test_OpenEphysReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_OpenEphysReader.m), [`test_TDTReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TDTReader.m)); see [Testing](Testing).
 
 ## Related
 
 - [Working with datasets](Working-with-Datasets) — the scripting-level walkthrough.
-- [Readers](API-Readers) — `EphysReader`, `IntanReader`, `BinaryReader`, `OpenEphysReader` and the registry.
-- [Pipeline configs](Pipeline-Configs) — the `Acquisition`, `Signals.LineNames`, `Behavior.AutoApprove`, `Sorting.Engine` and `Export` settings pushed onto datasets.
+- [Readers](API-Readers) — `EphysReader`, `IntanReader`, `BinaryReader`, `OpenEphysReader`, `TDTReader` and the registry.
+- [Pipeline configs](Pipeline-Configs) — the `Acquisition`, `Reference`, `Artifacts`, `Signals`, `Spikes`, `Behavior`, `Sorting` and `Export` settings pushed onto datasets or passed to their methods.
 - [File formats](File-Formats) — every schema this class writes.
+- [Kilosort4 notes](Kilosort4-Notes), [Python drivers](Python-Drivers) — the sorting driver, `shank_spacing` and `whitening_range`, and the NWB driver.
 - [Architecture](Architecture) — where the class sits and which conventions it enforces.
-- [Behavior and trial pairing](Behavior-and-Trial-Pairing), [Analysis toolbox exports](Analysis-Toolbox-Exports), [Python drivers](Python-Drivers).
+- [Behavior and trial pairing](Behavior-and-Trial-Pairing), [Analysis toolbox exports](Analysis-Toolbox-Exports), [DatasetOutputs](API-DatasetOutputs), [ManifestViewerApp](API-ManifestViewerApp).
 
 ## Reference
 
@@ -824,7 +1029,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `NumChannels` | `(1,1) double` = `NaN` | SetAccess=protected | amplifier channel count |
 | `ChannelNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected | custom channel names |
 | `NativeNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected | native (hardware) channel names |
-| `ChannelNumbers` | `(1,:) double` = `double.empty(1,0)` | SetAccess=protected | 0-based hardware numbers: what probe chanMap values refer to |
+| `ChannelNumbers` | `(1,:) double` = `double.empty(1,0)` | SetAccess=protected | 0-based hardware numbers (units.channelNumber); probe chanMap values are .bin rows, not these |
 | `DigInNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected | digital-line custom names |
 | `DigInNativeNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected | digital-line native names (DIGITAL-IN-04, TTL4) |
 | `Duration` | `(1,1) double` = `NaN` | SetAccess=protected | total recording duration (s) |
@@ -833,9 +1038,11 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `PerFile` | `struct` = `struct([])` | SetAccess=protected | per-file (per-part) summary (struct array) |
 | `ProbeFile` | `(1,1) string` = `""` |  | existing KS4 probe .json (validated, never generated) |
 | `ExcludeChannels` | `(1,:) double` = `double.empty(1,0)` |  | Amplifier channels to exclude from Kilosort4 sorting, as 1-based indices into this recording's channels (matching the .bin row order written by toBin, i.e. probe chanMap value + 1). |
+| `ReferenceExclude` | `(1,:) double` = `double.empty(1,0)` |  | Channels left out of the common reference (ArtifactConfig.Reference "car" / "cmr"), 1-based like ExcludeChannels, which are left out too. |
+| `ReferenceExcludeSource` | `(1,1) string {mustBeMember(ReferenceExcludeSource, ["" "suggested" "manual"])}` = `""` |  | Where ReferenceExclude came from: |
 | `PythonExe` | `(1,1) string` = `""` |  | python/conda exe path for KS4 spawn |
 | `CondaEnv` | `(1,1) string` = `""` |  | conda env name (uses `conda run -n` when set) |
-| `Scale` | `(1,1) double` = `1/0.195` |  | int16 scale (restores native ADC resolution) |
+| `Scale` | `(1,1) double` = `NaN` |  | .bin units per microvolt. |
 | `Dtype` | `(1,1) string {mustBeMember(Dtype,               ["int16","uint16","int32","single","float32"])}` = `"int16"` |  |  |
 | `OutputDir` | `(1,1) string` = `""` |  | output dir for .bin / KS4 results (default = Folder) |
 | `ReaderOptions` | `struct` = `struct()` |  | Reader options: the pipeline config's Acquisition section (e.g. |
@@ -847,16 +1054,19 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `TrialPairing` | `struct` = `struct([])` |  | The reviewed trial pairing, persisted in the manifest under behavior.pairing; struct([]) until one is recorded. |
 | `Manifest` |  |  | optional Manifest for provenance |
 | `ManualArtifacts` | `(:,2) double` = `zeros(0,2)` |  | Manually defined artifact periods to blank before writing the .bin. [k x 2] of [tStart tEnd] in seconds, recording-relative (file 1 = t0), set on the Visualize tab. toBin zeros these samples on every channel; the recording files are never modified. |
+| `ArtifactAdjustments` | `(:,4) double` = `zeros(0,4)` |  | Detected artifacts whose bounds were moved by hand (Artifacts tab): [k x 4] of [detStart detEnd tStart tEnd] in seconds, recording-relative. |
 | `ArtifactConfig` | `struct` = `EphysDataset.defaultArtifactConfig()` |  | Automatic artifact-detection configuration applied by toBin (when Enabled) to zero large per-channel amplitude deviations before the .bin is written; never touches the recording files. |
-| `SIConfig` | `struct` = `EphysDataset.defaultSIConfig()` |  | SpikeInterface preprocessing configuration used by runSpikeInterface when the recording is converted for Kilosort4 through SpikeInterface (read_intan -&gt; attach probe -&gt; preprocessing -&gt; run_sorter). |
+| `ArtifactHandling` | = `[]` |  | How the steps treat the artifact periods, as the pipeline config says (EphysPipelineConfig.artifactHandling, set with the rest of the config by EphysPipeline.applyConfigToDatasets). |
 | `Reader` | = `[]` | SetAccess=protected | The acquisition reader for Folder (an EphysReader subclass such as IntanReader or BinaryReader), chosen by EphysReader.forFolder in discoverFiles. [] when no registered reader recognises the folder. |
-| `BinFile` |  | Dependent | full path to the .bin (OutputDir/Name.bin) |
+| `BinFile` |  | Dependent | full path to the .bin (outputFolder/Name.bin, or Name_ks4.bin, see get.BinFile) |
 | `NumSamples` |  | Dependent | total amplifier samples across files (sum of PerFile) |
 | `ManifestSchema` | = `"intan-dataset-manifest/2"` | Constant | Dataset manifest schema written by manifestStruct. /2 adds manual_artifacts, sorting and behavior to /1; applyManifest reads both (v2 is a strict superset, so no migration is needed). |
 | `ManifestSchemasAccepted` | = `["intan-dataset-manifest/1", "intan-dataset-manifest/2"]` | Constant |  |
 | `DefaultNamePattern` | = `"{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}"` | Constant | Default Project.NamePattern: |
+| `DefaultScale` | = `1/0.195` | Constant | .bin units per microvolt when the recording's own resolution cannot be used (binScale): one unit per 0.195 uV, the Intan / Open Ephys headstage resolution, so +/-6.39 mV fit an int16 .bin. |
 | `UnitNotesFile` | = `"cluster_notes.tsv"` | Constant | Per-unit notes next to a sort, in phy's custom-label format. |
 | `MaxSilencedFraction` | = `0.5` | Constant | Sorting refuses to zero more than this share of a recording as artifacts: |
+| `MinReferenceChannels` | = `5` | Constant | A common reference over fewer channels warns (prepareReference): one large unit can then dominate the average (Ludwig et al. 2009). |
 | `SortExitMarker` | = `"ks4_exit.txt"` | Constant | Empty file a background Kilosort4 run leaves next to its ks4_status.json once its process exits (see sortRunState). |
 
 #### Constructor
@@ -870,15 +1080,22 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | Method | Description |
 | --- | --- |
 | [`addArtifact(obj, t0, t1)`](#ephysdatasetaddartifact) | Add a manual artifact period [t0 t1] (s), merging overlaps. |
+| [`[iv, adjusted, row] = adjustArtifacts(obj, iv)`](#ephysdatasetadjustartifacts) | Detected artifacts with the bounds moved by hand. |
 | [`summary = analyzeArtifacts(obj, opts)`](#ephysdatasetanalyzeartifacts) | Summarize automatic artifact detection over the recording. |
-| [`tf = applyManifest(obj)`](#ephysdatasetapplymanifest) | Restore the editable per-dataset state from the |
-| [`iv = artifactIntervals(obj, opts)`](#ephysdatasetartifactintervals) | Merged artifact periods (seconds) for SI silence_periods. |
+| [`[tf, why] = applyManifest(obj)`](#ephysdatasetapplymanifest) | Restore the editable per-dataset state from the |
+| [`X = applyReference(obj, X)`](#ephysdatasetapplyreference) | Subtract the common reference from [nSamples x nChan] data. |
+| [`iv = artifactIntervals(obj, opts)`](#ephysdatasetartifactintervals) | Merged artifact periods (seconds) erased before sorting. |
+| [`f = artifactsFile(obj)`](#ephysdatasetartifactsfile) | Path of the artifact-interval file (&lt;outputFolder&gt;/&lt;Name&gt;_artifacts.json). |
+| [`s = artifactsManifest(obj)`](#ephysdatasetartifactsmanifest) | Manifest block describing the dataset's artifacts. |
 | [`tf = associateFolderBehavior(obj)`](#ephysdatasetassociatefolderbehavior) | Associate the Epsych2 session file kept in the recording folder. |
 | [`[P, tf] = autoApproveTrialPairing(obj, P)`](#ephysdatasetautoapprovetrialpairing) | Approve a pairing whose trial and interval counts match. |
 | [`s = behaviorManifest(obj)`](#ephysdatasetbehaviormanifest) | Manifest block for the associated Epsych2 session. |
+| [`[src, store] = behaviorSource(obj)`](#ephysdatasetbehaviorsource) | Where this dataset's trials come from. |
 | [`b = behaviorStruct(obj, opts)`](#ephysdatasetbehaviorstruct) | The associated Epsych2 session as one struct, or []. |
 | [`out = behaviorToMat(obj, opts)`](#ephysdatasetbehaviortomat) | Save the associated Epsych2 session to its own .mat file. |
+| [`[scale, source] = binScale(obj, dtype)`](#ephysdatasetbinscale) | The .bin's units per microvolt for this recording. |
 | [`X = blankArtifacts(obj, X, mask, opts)`](#ephysdatasetblankartifacts) | Replace artifact samples in [nSamples x nChan] data. |
+| [`L = channelLayout(obj, opts)`](#ephysdatasetchannellayout) | Where each recording channel sits on the assigned probe. |
 | [`[Y, ev, info] = deriveSignals(obj, opts)`](#ephysdatasetderivesignals) | Read the recording and derive LFP, MUA and/or spike-band signals. |
 | [`[mask, intervals, stats] = detectArtifacts(obj, X, opts)`](#ephysdatasetdetectartifacts) | Flag large transient artifacts across channels. |
 | [`[ts, wf, info] = detectSpikes(obj, X, opts)`](#ephysdatasetdetectspikes) | Spike detection by simple voltage thresholding. |
@@ -888,58 +1105,76 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`out = exportChronux(obj, opts)`](#ephysdatasetexportchronux) | Write this dataset's data in the shapes Chronux functions take. |
 | [`out = exportEpochs(obj, opts)`](#ephysdatasetexportepochs) | Write this dataset's data organized by event, epoch by epoch. |
 | [`out = exportFieldTrip(obj, opts)`](#ephysdatasetexportfieldtrip) | Write this dataset's data as FieldTrip structures. |
+| [`out = exportKCSD(obj, opts)`](#ephysdatasetexportkcsd) | Write this dataset's LFP and probe geometry for kCSD-python. |
+| [`out = exportNWB(obj, opts)`](#ephysdatasetexportnwb) | Write this dataset as a Neurodata Without Borders (NWB 2) file, with pynwb. |
 | [`X = filterContinuous(obj, X, opts)`](#ephysdatasetfiltercontinuous) | Zero-phase Butterworth filtering of [nSamples x nChan] data. |
 | [`tf = hasKilosortResults(obj)`](#ephysdatasethaskilosortresults) | True when the sorting results dir holds spike |
 | [`tf = hasPhyOutput(obj)`](#ephysdatasethasphyoutput) | True when the sorting results dir holds a params.py |
+| [`tf = isOwnSource(obj, folder)`](#ephysdatasetisownsource) | Whether FOLDER, the source folder an output recorded, is this recording's. |
+| [`tf = isRecordingFile(obj, files)`](#ephysdatasetisrecordingfile) | True when any of FILES (full paths) is one of the recording's own files. |
 | [`p = kilosortDir(obj)`](#ephysdatasetkilosortdir) | Default Kilosort4 run folder (outputFolder/kilosort4). |
 | [`p = kilosortResultsDir(obj)`](#ephysdatasetkilosortresultsdir) | Folder that actually holds the KS4 phy output. |
-| [`result = launchSorting(obj, result, opts)`](#ephysdatasetlaunchsorting) | Start a Kilosort4 run that runKilosort / runSpikeInterface prepared. |
+| [`result = launchSorting(obj, result, opts)`](#ephysdatasetlaunchsorting) | Start a Kilosort4 run that runKilosort prepared. |
 | [`[labelField, lineNames] = lineNaming(obj, labelField, lineNames)`](#ephysdatasetlinenaming) | LabelField / LineNames, falling back to TrialConfig ("" / []). |
 | [`f = manifestFile(obj)`](#ephysdatasetmanifestfile) | Path to this dataset's JSON manifest (in the folder). |
 | [`m = manifestStruct(obj)`](#ephysdatasetmanifeststruct) | Snapshot of this dataset (metadata, probe, channel |
 | [`mask = manualArtifactMask(obj, nSamp, sampleOffset, Fs, iv)`](#ephysdatasetmanualartifactmask) | Logical mask of ManualArtifacts for one streamed block. |
 | [`info = matrixToBin(obj, X, opts)`](#ephysdatasetmatrixtobin) | Write an already-in-memory matrix to a Kilosort4 .bin (delegates). |
+| [`M = measureArtifacts(obj, X, rows, opts)`](#ephysdatasetmeasureartifacts) | Score a stretch of signal with every artifact detection method. |
+| [`nl = noiseLevels(obj, opts)`](#ephysdatasetnoiselevels) | Per-channel background noise level over the whole recording. |
 | [`p = outputFolder(obj)`](#ephysdatasetoutputfolder) | Resolve OutputDir, defaulting to the dataset Folder. |
 | [`o = outputs(obj, varargin)`](#ephysdatasetoutputs) | A DatasetOutputs over this dataset's processed files. |
 | [`P = pairTrials(obj, opts)`](#ephysdatasetpairtrials) | Pair the associated Epsych2 trials, in order, with the trial digital line. |
-| [`[trials, info, meta] = readBehavior(obj)`](#ephysdatasetreadbehavior) | Load the Epsych2 session associated with this dataset. |
-| [`X = readChunkUV(obj, chunk)`](#ephysdatasetreadchunkuv) | One streamPlan chunk as [nSamp x nChan] double microvolts. |
+| [`tf = prepareReference(obj)`](#ephysdatasetpreparereference) | Settle the channels of the common reference before a read. |
+| [`[trials, info, meta] = readBehavior(obj)`](#ephysdatasetreadbehavior) | Load the trials of this dataset: its Epsych2 session, or its TDT epocs. |
+| [`X = readChunkUV(obj, chunk, opts)`](#ephysdatasetreadchunkuv) | One streamPlan chunk as [nSamp x nChan] double microvolts. |
 | [`data = readData(obj, opts)`](#ephysdatasetreaddata) | The whole recording as the universal data struct. |
 | [`[units, info] = readSortedUnits(obj, opts)`](#ephysdatasetreadsortedunits) | Sorted units associated with this dataset. |
-| [`X = readWindowUV(obj, sampleOffset, nSamp)`](#ephysdatasetreadwindowuv) | Bounded random-access read (readers that support it). |
+| [`X = readWindowUV(obj, sampleOffset, nSamp, opts)`](#ephysdatasetreadwindowuv) | Bounded random-access read (readers that support it). |
+| [`ch = referenceChannels(obj)`](#ephysdatasetreferencechannels) | The channels averaged into the common reference. |
+| [`r = referenceTrace(obj, X)`](#ephysdatasetreferencetrace) | The common reference of [nSamples x nChan] data, per sample. |
 | [`refreshMetadata(obj)`](#ephysdatasetrefreshmetadata) | Fill header metadata for the recording (no data read). |
 | [`requireReader(obj, what)`](#ephysdatasetrequirereader) |  |
-| [`result = runKilosort(obj, opts)`](#ephysdatasetrunkilosort) | Run Kilosort4 natively (no SpikeInterface) via system(). |
-| [`result = runSpikeInterface(obj, opts)`](#ephysdatasetrunspikeinterface) | Convert + sort with SpikeInterface -&gt; Kilosort4 via system(). |
-| [`setTrialPairing(obj, P, status, opts)`](#ephysdatasetsettrialpairing) | Record (or approve) a trial pairing in the manifest. |
+| [`result = runKilosort(obj, opts)`](#ephysdatasetrunkilosort) | Run Kilosort4 on the recording via system(). |
+| [`setArtifactAdjustment(obj, detected, bounds)`](#ephysdatasetsetartifactadjustment) | Move a detected artifact's bounds by hand, or put them back. |
+| [`[file, saved] = setTrialPairing(obj, P, status, opts)`](#ephysdatasetsettrialpairing) | Record (or approve) a trial pairing in the manifest. |
+| [`tf = sortingMissing(obj)`](#ephysdatasetsortingmissing) | True when the hand-picked SortingDir holds no sorted output now. |
 | [`p = sortingResultsDir(obj)`](#ephysdatasetsortingresultsdir) | Folder holding the sorted units for this dataset. |
 | [`s = sortingStruct(obj)`](#ephysdatasetsortingstruct) | Manifest block describing the sorted-output association. |
-| [`out = spikesToMat(obj, opts)`](#ephysdatasetspikestomat) | Detect and/or load spikes for this recording and save a .mat. |
+| [`out = spikesToMat(obj, opts)`](#ephysdatasetspikestomat) | Threshold-detect spikes over this recording and save a .mat. |
 | [`plan = streamPlan(obj, opts)`](#ephysdatasetstreamplan) | Reader-agnostic list of streaming chunks (see EphysReader). |
+| [`[bad, info] = suggestReferenceExclude(obj, opts)`](#ephysdatasetsuggestreferenceexclude) | Channels to leave out of the common reference. |
 | [`tf = supportsRandomAccess(obj)`](#ephysdatasetsupportsrandomaccess) | True when readWindowUV works for this recording. |
 | [`info = toBin(obj, opts)`](#ephysdatasettobin) | Stream the recording to a Kilosort4 int16 .bin file, one file in RAM. |
 | [`out = toMat(obj, opts)`](#ephysdatasettomat) | Derive LFP / MUA / SPIKE / AUX signals and save them to .mat file(s). |
 | [`dt = tracker(obj)`](#ephysdatasettracker) | A DatasetTracker inventory of this dataset's artifacts. |
 | [`id = unitIdentity(obj)`](#ephysdatasetunitidentity) | Subject, recording start and key labelling this dataset's units. |
-| [`writeManifest(obj)`](#ephysdatasetwritemanifest) | Write/refresh this dataset's JSON manifest on disk. |
+| [`[units, Q] = unitQuality(obj, units, info, opts)`](#ephysdatasetunitquality) | Add quality metrics to this dataset's sorted units. |
+| [`tf = writeManifest(obj)`](#ephysdatasetwritemanifest) | Write/refresh this dataset's JSON manifest on disk. |
 
 #### Static methods
 
 | Method | Description |
 | --- | --- |
+| [`rows = artifactSamples(iv, Fs, nSamp)`](#ephysdatasetartifactsamples) | The samples [k x 2] artifact periods replace. |
 | [`cfg = defaultArtifactConfig()`](#ephysdatasetdefaultartifactconfig) | Default automatic artifact-detection settings. |
-| [`cfg = defaultSIConfig()`](#ephysdatasetdefaultsiconfig) | Default SpikeInterface preprocessing settings. |
 | [`cfg = defaultTrialConfig()`](#ephysdatasetdefaulttrialconfig) | Default trial-pairing and line-naming settings. |
 | [`fmt = detectFormat(folder, opts)`](#ephysdatasetdetectformat) | RecordingFormat of the reader that claims FOLDER. |
 | [`s = formatChannelList(ch)`](#ephysdatasetformatchannellist) | Compact a channel vector to "1,3,5-8" form. |
+| [`rows = intervalRows(iv, Fs, nRows)`](#ephysdatasetintervalrows) | The rows of a signal at any rate that periods touch. |
 | [`tf = isTorchDevice(s)`](#ephysdatasetistorchdevice) | Whether S names a torch device a Kilosort4 run can use. |
+| [`iv = mergeIntervals(iv)`](#ephysdatasetmergeintervals) | Sorted union of [k x 2] half-open second intervals. |
 | [`id = nameIdentity(name, pattern)`](#ephysdatasetnameidentity) | Subject and recording start encoded in a dataset name. |
 | [`cfg = normalizeArtifactConfig(cfg)`](#ephysdatasetnormalizeartifactconfig) | Fill missing fields from the defaults. |
-| [`cfg = normalizeSIConfig(cfg)`](#ephysdatasetnormalizesiconfig) | Fill missing fields from the SI defaults. |
 | [`p = normalizeTrialPairing(p)`](#ephysdatasetnormalizetrialpairing) | A TrialPairing record from a manifest block. |
-| [`ch = parseChannelList(s)`](#ephysdatasetparsechannellist) | Parse "1,3,5-8" / "1 3 5:8" / [] into channel indices. |
+| [`tf = overlapsIntervals(tStart, tStop, iv)`](#ephysdatasetoverlapsintervals) | Which [tStart tStop] windows touch a period. |
+| [`ch = parseChannelList(s)`](#ephysdatasetparsechannellist) | Parse "1,3,5-8" / "1 3 5:8" / "[1:4 9]" / [] into channel indices. |
 | [`[natives, names] = parseLineNames(lineNames)`](#ephysdatasetparselinenames) | Split "native=name" line-name entries. |
+| [`k = pathKey(p)`](#ephysdatasetpathkey) | Paths as comparable keys: "/" separators, no trailing |
+| [`tf = phyCurated(resultsDir)`](#ephysdatasetphycurated) | True when phy saved the unit labels in RESULTSDIR. |
+| [`[m, why] = readManifest(file)`](#ephysdatasetreadmanifest) | A dataset manifest decoded, or why it cannot be used. |
 | [`[units, info] = readPhyUnits(resultsDir, opts)`](#ephysdatasetreadphyunits) | Read sorted units from a Kilosort4 / phy results folder. |
+| [`[W, info] = readPhyWaveforms(resultsDir, samples, opts)`](#ephysdatasetreadphywaveforms) | Spike waveforms cut from the data a Kilosort4 / phy sort read. |
 | [`[ids, notes, file] = readUnitNotes(resultsDir)`](#ephysdatasetreadunitnotes) | Per-unit notes saved next to a sort (cluster_notes.tsv). |
 | [`files = recordedSignalFiles(files)`](#ephysdatasetrecordedsignalfiles) | Signal files minus an _AUX file that was not written. |
 | [`E = relabelEvents(E, labelField, lineNames)`](#ephysdatasetrelabelevents) | Rename native-keyed digital-line events to their final names. |
@@ -948,8 +1183,10 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`saveAtomically(outFile, S, matVersion)`](#ephysdatasetsaveatomically) | save() the fields of S to a temp file, verify, rename. |
 | [`files = signalFiles(file, types)`](#ephysdatasetsignalfiles) | Per-signal-type file names derived from one base file. |
 | [`[share, covered] = silencedFraction(iv, duration)`](#ephysdatasetsilencedfraction) | Share of a recording covered by artifact intervals. |
+| [`n = sortRunProcesses(statusFiles)`](#ephysdatasetsortrunprocesses) | How many processes each background Kilosort4 run has going. |
 | [`[state, message] = sortRunState(statusFile)`](#ephysdatasetsortrunstate) | How a background Kilosort4 run stands. |
 | [`[stopped, message] = stopSortRun(statusFile)`](#ephysdatasetstopsortrun) | Stop a background Kilosort4 run that is going. |
+| [`[units, Q] = unitQualityOf(units, info, opts)`](#ephysdatasetunitqualityof) | Add quality metrics to sorted units, given the recording's length. |
 | [`file = writeUnitNotes(resultsDir, unitIds, notes)`](#ephysdatasetwriteunitnotes) | Save per-unit notes next to a sort (cluster_notes.tsv). |
 
 #### Non-public methods
@@ -957,11 +1194,17 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | Method | Access | Description |
 | --- | --- | --- |
 | `r = artifactChunk(obj, chunk, chanOrder, filt, det, Fs)` | private folder | Detect artifacts in one streaming chunk (worker body). |
-| `bg = backgroundCommand(command, logFile, exitFile, title)` | private folder | Wrap COMMAND to run detached with output redirected to LOG. |
+| `[score, rmsWindowMs] = artifactScore(X, method, Fs, rmsWindowMs)` | private folder | The per-sample statistic an artifact detection method thresholds. |
+| `bg = backgroundCommand(command, logFile, exitFile, launcher, title)` | private folder | Wrap COMMAND to run detached with output redirected to LOG. |
+| `X = bridgeRuns(X, on, off, N, center, ctx, w)` | private folder | Fill each run of rows with a line between its edges (plus noise). |
+| `[trials, info, meta] = epocBehavior(obj, store)` | private folder | Trials of a TDT block from its epocs, shaped like readEpsychSession's. |
 | `[iv, given] = explicitIntervals(v)` | private folder | Resolve an ArtifactIntervals option. |
 | `R = mapChunks(fcn, names, opts)` | private folder | R{i} = fcn(i) for every chunk, serially or on a process pool. |
+| `r = noiseChunk(obj, chunk, chanOrder, filt, Fs, reference)` | private folder | Per-channel noise level of one streaming chunk (worker body). |
 | `[pool, nWorkers] = parallelChunkPool(plan, nChan, maxWorkers, copies, who)` | private folder | Process pool and in-flight cap for mapping PLAN's chunks. |
+| `refuseRecordingFiles(obj, targets, who)` | private folder | Error before a writer would open one of the recording's files. |
 | `in = resolveExportInputs(obj, opts, who)` | private folder | Shared input resolution for the export&lt;Format&gt; methods. |
+| `[M, units] = templateConversion(folder, nC)` | private folder | X * M puts [nS x nC] whitened Kilosort4 data in UNITS. |
 
 #### Method details
 
@@ -986,7 +1229,7 @@ Source: [pipeline/@EphysDataset/EphysDataset.m](https://github.com/dstolz/ephys_
 | `ProbeFile` | `(1,1) string` | `""` |  |
 | `PythonExe` | `(1,1) string` | `""` |  |
 | `CondaEnv` | `(1,1) string` | `""` |  |
-| `Scale` | `(1,1) double` | `1/0.195` |  |
+| `Scale` | `(1,1) double` | `NaN` |  |
 | `Dtype` | `(1,1) string` | `"int16"` |  |
 | `OutputDir` | `(1,1) string` | `""` |  |
 | `Manifest` |  | `[]` |  |
@@ -999,7 +1242,8 @@ Source: [pipeline/@EphysDataset/EphysDataset.m](https://github.com/dstolz/ephys_
   through an EphysReader chosen for the folder (see Reader): IntanReader
   for the Intan RHX layouts, BinaryReader for the universal recording.json
   + flat binary format, OpenEphysReader for Open Ephys GUI sessions
-  (Binary, Open Ephys and NWB formats), or any registered reader, so
+  (Binary, Open Ephys and NWB formats), TDTReader for TDT Synapse
+  blocks, or any registered reader, so
   nothing above this class depends on the acquisition system.
   It discovers the files, gathers header metadata cheaply (without reading
   amplifier data), reads/filters/screens the data, streams a Kilosort4 .bin
@@ -1028,8 +1272,7 @@ Source: [pipeline/@EphysDataset/EphysDataset.m](https://github.com/dstolz/ephys_
     T  = ds.PerFile;                 % per-file header summary
     ds.ProbeFile = "probe.json";
     ds.PythonExe = "C:\miniconda3\python.exe";
-    res = ds.runSpikeInterface();    % SpikeInterface + Kilosort4, or
-    res = ds.runKilosort();          % toBin, then Kilosort4 natively
+    res = ds.runKilosort();          % toBin, then Kilosort4
 
   Derived signals (the intan2matlab conversion, any layout)
   ---------------------------------------------------------
@@ -1041,6 +1284,15 @@ Source: [pipeline/@EphysDataset/EphysDataset.m](https://github.com/dstolz/ephys_
   ------------------------------
     E = ds.eventEpochs(EventSource="behavior", Window=[-0.2 0.5]);
     out = ds.exportEpochs();         % the same, saved as <Name>_epochs.mat
+
+  Current source density (kCSD-python)
+  ------------------------------------
+    out = ds.exportKCSD();           % <Name>_kcsd.npz: ele_pos, pots, events
+
+  Neurodata Without Borders
+  -------------------------
+    out = ds.exportNWB(PythonExe=..., Metadata=struct('Species', "Mus musculus"));   % <Name>.nwb
+
 
   Processed files, loaded on demand
   ---------------------------------
@@ -1084,6 +1336,44 @@ Source: [pipeline/@EphysDataset/addArtifact.m](https://github.com/dstolz/ephys_a
 
 </details>
 
+##### EphysDataset.adjustArtifacts
+
+```matlab
+[iv, adjusted, row] = adjustArtifacts(obj, iv)
+```
+
+Detected artifacts with the bounds moved by hand.
+
+Source: [pipeline/@EphysDataset/adjustArtifacts.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/adjustArtifacts.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `iv` | `(:,2) double` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [IV, ADJUSTED, ROW] = ds.adjustArtifacts(IV) takes detected artifacts IV
+  ([k x 2] [tStart tEnd) in recording-relative seconds, one row per
+  detection as the detector gives them: analyzeArtifacts' intervals,
+  artifactIntervals' automatic part) and returns the same rows with the
+  bounds of those listed in ds.ArtifactAdjustments moved to where they
+  were set (setArtifactAdjustment). A row is matched by its detected
+  bounds, to a quarter of a sample. The rows keep their order and
+  nothing is merged, so row k is still the preview's artifact k.
+  ADJUSTED [k x 1] flags the rows moved, and ROW [k x 1] is the row of
+  ArtifactAdjustments each came from (0 = none).
+
+  An adjustment whose artifact the detector no longer finds (other
+  detection settings, another common reference) is not applied; it stays
+  in the list, and applies again if those settings come back.
+
+  See also EphysDataset.setArtifactAdjustment, EphysDataset.artifactIntervals,
+  EphysDataset.ArtifactAdjustments.
+```
+
+</details>
+
 ##### EphysDataset.analyzeArtifacts
 
 ```matlab
@@ -1122,7 +1412,8 @@ Source: [pipeline/@EphysDataset/analyzeArtifacts.m](https://github.com/dstolz/ep
   detectArtifacts on each chunk with the dataset's ArtifactConfig, and
   accumulates statistics WITHOUT writing anything to disk. It is the read-only
   counterpart to toBin's blanking step, used by the Artifacts tab to preview
-  how much of the recording would be zeroed.
+  how much of the recording would be zeroed. ExcludeChannels take no part
+  in the detection (as in artifactIntervals) and count 0 in channelCounts.
 
   Options (any omitted option falls back to ds.ArtifactConfig)
   -----------------------------------------------------------
@@ -1146,11 +1437,15 @@ Source: [pipeline/@EphysDataset/analyzeArtifacts.m](https://github.com/dstolz/ep
     method, threshold, rmsWindowMs, mergeGapMs, minChannels, padMs
     fs, nSamples, durationSec, nChan, channelNames
     channelCounts  [1 x nChan]  samples each channel exceeded its threshold
+                   (0 for ExcludeChannels)
     channelPct     [1 x nChan]  channelCounts as percent of nSamples
     nBlanked       combined samples flagged (would be zeroed on every channel)
     fraction       nBlanked / nSamples
     pctDuration    100 * fraction
     nIntervals     number of contiguous artifact intervals (summed per file)
+    intervals      [nIntervals x 2] those intervals, [tStart tEnd] in
+                   recording-relative seconds (the artifactIntervals
+                   convention; one per chunk, never merged across chunks)
     files          files analyzed
 
   See also EphysDataset.detectArtifacts, EphysDataset.toBin.
@@ -1161,7 +1456,7 @@ Source: [pipeline/@EphysDataset/analyzeArtifacts.m](https://github.com/dstolz/ep
 ##### EphysDataset.applyManifest
 
 ```matlab
-tf = applyManifest(obj)
+[tf, why] = applyManifest(obj)
 ```
 
 Restore the editable per-dataset state from the
@@ -1170,11 +1465,63 @@ Restore the editable per-dataset state from the
 
 ```text
   on-disk manifest (if present) so a re-scan recovers prior work:
-  probe file, channel exclusions, manual artifact periods, an
-  explicit ("manual") sorting folder and the behavior file.
-  Returns true when a manifest was found and read. Header metadata
-  is always re-parsed. Schema /1 (probe + exclusions only) and /2
-  are accepted; any other schema is ignored with a warning.
+  probe file, channel exclusions, manual artifact periods, the
+  detected artifacts' bounds moved by hand, an
+  explicit ("manual") sorting folder and the behavior file. The
+  probe, sorting folder and behavior file are restored as
+  recorded even while they are not there (an unplugged disk, a
+  share that is down): the steps then report them missing rather
+  than use something else, and the next writeManifest keeps them.
+  TF is true when a manifest was found and read. WHY is "" then,
+  and when there is none; otherwise it says why the manifest was
+  ignored ("not valid JSON", "unknown schema ..."), with a warning
+  (EphysDataset:applyManifest:Unreadable / :Schema). Header
+  metadata is always re-parsed. Schema /1 (probe + exclusions
+  only) and /2 are accepted.
+```
+
+</details>
+
+##### EphysDataset.applyReference
+
+```matlab
+X = applyReference(obj, X)
+```
+
+Subtract the common reference from [nSamples x nChan] data.
+
+Source: [pipeline/@EphysDataset/applyReference.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/applyReference.m)
+
+<details><summary>Help text</summary>
+
+```text
+  Y = ds.applyReference(X) subtracts, sample by sample, one global
+  reference from every channel of X (all of the recording's amplifier
+  channels, in recording order, microvolts), as ArtifactConfig.Reference
+  says:
+    "none"  X is returned unchanged
+    "car"   common average reference: the mean across the reference
+            channels (Ludwig et al. 2009, J Neurophysiol 101:1679)
+    "cmr"   common median reference: their median, which a large spike or
+            artifact on a few channels cannot drag along
+  The reference channels are referenceChannels(): every channel except
+  ExcludeChannels and ReferenceExclude. Those channels are still
+  referenced; they only stay out of the average. Each sample is referenced
+  on its own, so the result does not depend on how the recording is cut
+  into chunks or windows.
+
+  readChunkUV and readWindowUV call this on every read, so the reference
+  comes before artifact detection, the noise levels of the artifact fill,
+  the Kilosort4 .bin and spike detection; deriveSignals subtracts the same
+  reference (referenceTrace) from the derived signals that take it
+  (referenceSignals: MUA and SPIKE by default). The one exception is the
+  "commonmode" artifact detector, which looks for the very mean this
+  subtracts and so reads the chunk unreferenced. readData itself returns
+  the recording as stored.
+
+  See also EphysDataset.referenceTrace, EphysDataset.referenceChannels,
+  EphysDataset.suggestReferenceExclude,
+  EphysDataset.prepareReference.
 ```
 
 </details>
@@ -1185,13 +1532,14 @@ Restore the editable per-dataset state from the
 iv = artifactIntervals(obj, opts)
 ```
 
-Merged artifact periods (seconds) for SI silence_periods.
+Merged artifact periods (seconds) erased before sorting.
 
 Source: [pipeline/@EphysDataset/artifactIntervals.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/artifactIntervals.m)
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `IncludeAuto` |  | `[]` | [] -&gt; ds.ArtifactConfig.Enabled |
+| `IncludeManual` | `(1,1) logical` | `true` |  |
 | `Files` | `(1,:) string` | `string.empty(1,0)` |  |
 | `Method` | `(1,1) string` | `""` |  |
 | `Threshold` | `(1,1) double` | `NaN` |  |
@@ -1213,24 +1561,35 @@ Source: [pipeline/@EphysDataset/artifactIntervals.m](https://github.com/dstolz/e
 ```text
   IV = ds.artifactIntervals() returns a [k x 2] matrix of [tStart tEnd] in
   seconds, recording-relative (file 1 = t0), combining:
-    * every manual period in ds.ManualArtifacts (always included), and
+    * every manual period in ds.ManualArtifacts (unless IncludeManual is
+      false), and
     * the automatic amplitude-deviation detector's intervals when
-      ds.ArtifactConfig.Enabled (or opts.IncludeAuto) is true.
-  Overlapping / adjacent periods are merged into one. runSpikeInterface passes
-  this list to the generated Python so SpikeInterface's silence_periods zeros
-  exactly these spans in the recording it feeds Kilosort4; the *.rhd files are
-  never modified.
+      ds.ArtifactConfig.Enabled (or opts.IncludeAuto) is true, with the
+      bounds moved by hand in ds.ArtifactAdjustments (adjustArtifacts;
+      unless IncludeManual is false).
+  Overlapping / adjacent periods are merged into one. Every period is
+  half-open, [tStart tEnd) on the 0-based sample clock (detectArtifacts,
+  manualArtifactMask), so an artifact cut by a chunk boundary comes back as
+  one period. runKilosort passes this list to toBin, which erases exactly
+  these spans in the .bin it feeds Kilosort4; the recording files are never
+  modified.
 
   Auto intervals are found with the same streamPlan + artifactChunk loop the
   Artifacts-tab preview uses (analyzeArtifacts), one chunk in memory at a time
   (per worker with UseParallel), so the preview and the actual run agree.
   Each chunk's intervals are shifted by the running sample offset so they are
   global (recording-relative). The result does not depend on UseParallel.
+  ExcludeChannels take no part in the detection: a dead or broken site
+  (which after a common reference also carries the reference's inverse)
+  must not erase a period on every channel.
 
   Options (auto-detection params; each omitted option falls back to
   ds.ArtifactConfig)
   -------------------------------------------------------------------
     IncludeAuto  logical  run the detector (default = ds.ArtifactConfig.Enabled)
+    IncludeManual logical  add ds.ManualArtifacts and apply
+      ds.ArtifactAdjustments (default true; false gives the automatic
+      detection alone, as the detector finds it and EphysPipeline caches it)
     Files        (1,:) string  subset/order of files (default: all)
     Method/Threshold/RmsWindowMs/MergeGapMs/MinChannels/PadMs   detection params
     Filter/FilterType/FilterCutoff/FilterOrder   detect on a filtered view
@@ -1245,7 +1604,70 @@ Source: [pipeline/@EphysDataset/artifactIntervals.m](https://github.com/dstolz/e
       each chunk (serial) or as each chunk finishes (parallel)
 
   See also EphysDataset.detectArtifacts, EphysDataset.analyzeArtifacts,
-  EphysDataset.runSpikeInterface, EphysDataset.ManualArtifacts.
+  EphysDataset.runKilosort, EphysDataset.ManualArtifacts.
+```
+
+</details>
+
+##### EphysDataset.artifactSamples
+
+```matlab
+rows = artifactSamples(iv, Fs, nSamp)
+```
+
+The samples [k x 2] artifact periods replace.
+
+<details><summary>Help text</summary>
+
+```text
+  ROWS = EphysDataset.artifactSamples(IV, FS, NSAMP) returns the
+  [first last] 1-based rows of a recording at FS (NSAMP rows)
+  inside the [k x 2] second periods IV, merged where they touch.
+  A period [a b) covers 0-based samples round(a*FS) ..
+  round(b*FS) - 1, the samples a detectArtifacts interval came
+  from, so every route that erases or rejects them (the .bin,
+  the derived signals, spike rejection) takes the same samples.
+  A reversed period (b < a) is empty, as in mergeIntervals.
+  See also manualArtifactMask, intervalRows.
+```
+
+</details>
+
+##### EphysDataset.artifactsFile
+
+```matlab
+f = artifactsFile(obj)
+```
+
+Path of the artifact-interval file (&lt;outputFolder&gt;/&lt;Name&gt;_artifacts.json).
+
+<details><summary>Help text</summary>
+
+```text
+  Written by EphysPipeline.artifactIntervalsFor when
+  Artifacts.CacheIntervals is on; it is not there otherwise.
+```
+
+</details>
+
+##### EphysDataset.artifactsManifest
+
+```matlab
+s = artifactsManifest(obj)
+```
+
+Manifest block describing the dataset's artifacts.
+
+<details><summary>Help text</summary>
+
+```text
+  file / exists / created / detected / detected_s come from the
+  artifact-interval file (artifactsFile): the number of
+  automatically detected artifacts and their total length in
+  seconds, null when there is no readable file. manual and
+  adjusted count the manual periods and the detected artifacts
+  moved by hand. handling is ArtifactHandling (null before a
+  config is applied). The intervals themselves stay in the file.
 ```
 
 </details>
@@ -1264,12 +1686,15 @@ Source: [pipeline/@EphysDataset/associateFolderBehavior.m](https://github.com/ds
 
 ```text
   TF = ds.associateFolderBehavior() sets BehaviorFile when none is
-  associated (BehaviorFile is "" or no longer exists) and the recording
+  associated (BehaviorFile is "": a recorded one is kept even while its
+  file is not there, e.g. on a disk that is not connected) and the recording
   folder holds exactly one Epsych2 session file (a .mat with Data and
   Info) at its top level. That is where the app's Copy tab puts a
   session's ePsych file, or its stitched file, next to the recording.
   Returns true when it set BehaviorFile. With none, or several, nothing
-  changes: several files are left to the behavior step or to the user.
+  changes: several files are left to the behavior step or to the user,
+  with a warning (EphysDataset:associateFolderBehavior:SeveralBehaviorFiles)
+  naming them, since a session folder is meant to hold one.
   The manifest is not written here (EphysProject.refresh writes it).
 
   The behavior, signals, spikes and export outputs do not hold Data and
@@ -1325,9 +1750,40 @@ Manifest block for the associated Epsych2 session.
 <details><summary>Help text</summary>
 
 ```text
-  file, subject, start_time, n_trials (only Info is read; any
-  read failure leaves the summary fields empty) and pairing (the
+  file (as recorded, even while it is not there), exists,
+  subject, start_time, n_trials (only Info is read; any read
+  failure leaves the summary fields empty) and pairing (the
   recorded TrialPairing, [] when none).
+```
+
+</details>
+
+##### EphysDataset.behaviorSource
+
+```matlab
+[src, store] = behaviorSource(obj)
+```
+
+Where this dataset's trials come from.
+
+Source: [pipeline/@EphysDataset/behaviorSource.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/behaviorSource.m)
+
+<details><summary>Help text</summary>
+
+```text
+  [SRC, STORE] = ds.behaviorSource() returns
+    "epsych2"  an Epsych2 session is associated (BehaviorFile, also while
+               its file is not there); it always wins
+    "epocs"    no session, and the recording is a TDT block whose event
+               line TrialConfig.TrialLine is one of its epoc stores: each
+               epoc of that store is a trial and the other epoc stores give
+               the trial parameters (see readBehavior, TDTReader.epocTrials);
+               STORE is the store's name (the line's native name)
+    ""         neither
+  The trial line is matched by its final name (after LabelField /
+  LineNames), as pairTrials matches it.
+
+  See also EphysDataset.readBehavior, EphysDataset.pairTrials.
 ```
 
 </details>
@@ -1357,7 +1813,9 @@ Source: [pipeline/@EphysDataset/behaviorStruct.m](https://github.com/dstolz/ephy
     meta       file, stem, subject, startTime, nTrials, responseCodeField...
     file, subject, startTime, nTrials   copied from meta for convenience
     pairing    [] unless a pairing is given (below)
-  Returns [] when no behavior file is associated or it no longer exists.
+  Returns [] when no behavior file is associated or it no longer exists,
+  unless the trials come from a TDT block's epocs (behaviorSource
+  "epocs"; file is "" then, see readBehavior).
 
   B = ds.behaviorStruct(Pairing=P) with P from pairTrials also appends the
   pairing columns to trials (TrialOnset / TrialOffset seconds, sample rows
@@ -1391,6 +1849,7 @@ Source: [pipeline/@EphysDataset/behaviorToMat.m](https://github.com/dstolz/ephys
 | `MatVersion` | `(1,1) string` | `"-v7.3"` | `mustBeMember(opts.MatVersion, ["-v7.3", "-v7"])` |
 | `Overwrite` | `(1,1) logical` | `false` |  |
 | `Pairing` |  | `[]` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
 
@@ -1416,13 +1875,49 @@ Source: [pipeline/@EphysDataset/behaviorToMat.m](https://github.com/dstolz/ephys
     Pairing     [] (default) or a pairTrials result to add to the trials
 
   Errors with EphysDataset:behaviorToMat:NoFile when no Epsych2 session is
-  associated (BehaviorFile) or it no longer exists.
+  associated (BehaviorFile) or it no longer exists, unless the trials come
+  from a TDT block's epocs (behaviorSource "epocs"; behaviorFile is "").
 
   OUT fields: file, bytes, seconds, behaviorFile, nTrials, paired (true
   when the pairing columns were written).
 
   See also EphysDataset.behaviorStruct, EphysDataset.readBehavior,
   DatasetOutputs.
+```
+
+</details>
+
+##### EphysDataset.binScale
+
+```matlab
+[scale, source] = binScale(obj, dtype)
+```
+
+The .bin's units per microvolt for this recording.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `dtype` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [SCALE, SOURCE] = ds.binScale(DTYPE) is what toBin, matrixToBin and
+  runKilosort use when no Scale= is passed (DTYPE: the .bin's, default
+  ds.Dtype):
+    - ds.Scale when it is a number (SOURCE "set: ds.Scale");
+    - else the recording's own resolution, 1 / its microvolts per
+      stored unit (EphysReader.storageFormat), when every channel
+      has the same one and one stored unit maps onto one unit of
+      an int16 .bin without clipping: int16 samples, uint16 less
+      32768 (Intan's *.rhd) or int8. The .bin then holds the
+      recording's own integers: nothing is quantised again
+      (SOURCE starts "native");
+    - else DefaultScale (1/0.195), and SOURCE starts "default" and
+      says why (floating-point samples, mixed resolutions, wider
+      integers, a float .bin, or a reader that cannot tell).
+  Filtering, a common reference or an artifact fill change the
+  values, so only an unprocessed .bin is lossless.
 ```
 
 </details>
@@ -1444,7 +1939,12 @@ Source: [pipeline/@EphysDataset/blankArtifacts.m](https://github.com/dstolz/ephy
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `Fill` | `(1,1) string` | `"zero"` | `mustBeMember(opts.Fill, ["zero","hold","nan"])` |
+| `Fill` | `(1,1) string` | `"zero"` | `mustBeMember(opts.Fill, ["zero","noise","hold","nan"])` |
+| `NoiseSigma` | `(1,:) double` | `[]` | `mustBeNonnegative` |
+| `NoiseCenter` | `(1,:) double` | `[]` |  |
+| `Context` | `double` | `[]` |  |
+| `Fs` | `(1,1) double` | `NaN` |  |
+| `Stream` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
@@ -1453,14 +1953,91 @@ Source: [pipeline/@EphysDataset/blankArtifacts.m](https://github.com/dstolz/ephy
   MASK (as returned by detectArtifacts) to zero on every channel.
 
   Y = ds.blankArtifacts(X, MASK, opts) with:
-    Fill   "zero" | "hold" | "nan"   (default "zero")
-           "zero" set flagged samples to 0
-           "hold" hold the last clean sample value across each flagged run
-           "nan"  set flagged samples to NaN (caller must handle before int16)
+    Fill   "zero" | "noise" | "hold" | "nan"   (default "zero")
+           "zero"  set flagged samples to 0
+           "noise" replace each flagged run with a straight line from the
+                   signal's level just before it to its level just after
+                   it - the mean of the 1 ms of clean samples on either
+                   side, per channel - plus Gaussian noise matched to each
+                   channel's own noise level (see NoiseSigma). The line
+                   keeps the fill on the local broadband level (LFP, an
+                   artifact's tail), so the run's edges leave no step for
+                   a sorter's high-pass to turn into spike-like
+                   transients. A run with clean samples on one side only
+                   (at the start or end of X) is held at that side's
+                   level; see Context. A sorter reads a zeroed block as a
+                   signal discontinuity - Kilosort4's whitening, threshold
+                   and drift estimates all assume continuous noise - so
+                   noise is what the pipeline fills artifact periods with
+                   by default (ArtifactConfig.Fill).
+           "hold"  hold the last clean sample value across each flagged run
+           "nan"   set flagged samples to NaN (caller must handle before int16)
+    NoiseSigma   scalar or [1 x nChan] per-channel SD of the noise, in the
+                 units of X (microvolts). Default [] estimates it from the
+                 unflagged rows of X itself (robust SD, 1.4826 x MAD);
+                 pass ds.noiseLevels() to match the whole recording.
+    NoiseCenter  scalar or [1 x nChan] level of a run with no clean sample
+                 on either side - the mask covers X and no Context is given
+                 (default []: the median of the unflagged rows of X, or of
+                 every row when there are none).
+    Context      [k x nChan] clean samples that came just before X, e.g.
+                 the end of the previous chunk of a stream: a run at X's
+                 first row starts from their mean (default []: such a run
+                 is held at the level after it). toBin passes the clean
+                 samples before the run a chunk ended in, so a run cut by
+                 a chunk boundary stays continuous.
+    Fs           sample rate (Hz) the 1 ms is counted in (default ds.Fs)
+    Stream       RandStream used to draw the noise, so a run is
+                 reproducible (default []: the global stream).
 
   The mask length must equal size(X,1).
 
-  See also EphysDataset.detectArtifacts.
+  See also EphysDataset.detectArtifacts, EphysDataset.noiseLevels.
+```
+
+</details>
+
+##### EphysDataset.channelLayout
+
+```matlab
+L = channelLayout(obj, opts)
+```
+
+Where each recording channel sits on the assigned probe.
+
+Source: [pipeline/@EphysDataset/channelLayout.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/channelLayout.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ProbeFile` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  L = ds.channelLayout() reads ProbeFile (a Kilosort4 probe .json: chanMap,
+  xc, yc, kcoords) and places the amplifier channels, in recording order
+  (the columns readWindowUV and readChunkUV return).
+  L = ds.channelLayout(ProbeFile=F) reads F instead when it is not "": the
+  probe a dataset is used with when it has none of its own (the pipeline
+  config's default probe, EphysPipeline.probeFor). L has:
+    hasProbe  true when ProbeFile is readable and places at least one channel
+    shank     [1 x nChan] the channel's shank (kcoords; 1 when the probe
+              has none), NaN when the channel is not on the probe
+    x, y      [1 x nChan] the site's position (xc, yc) in um, NaN off the probe
+    order     [1 x nChan] the channels as they sit on the probe: by shank,
+              then from the top of the shank down (yc descending, as the
+              Probe tab draws it), then left to right; channels not on
+              the probe last, in recording order
+    shanks    [1 x k] the shanks holding at least one channel, ascending
+  Probe chanMap values are .bin rows, 0-based: channel c (in recording
+  order) sits at the site whose chanMap value is c - 1, as Kilosort4 and
+  readPhyUnits read the probe. The hardware numbers (ChannelNumbers) play
+  no part, so a recording with a channel disabled at acquisition needs a
+  probe that accounts for the gap, as for sorting. Without a usable probe
+  every channel is off it and ORDER is 1:nChan. The file is read on every
+  call.
+
+  See also EphysDataset.runKilosort, EphysDataset.readPhyUnits, EphysPipeline.probeFor.
 ```
 
 </details>
@@ -1483,34 +2060,19 @@ Default automatic artifact-detection settings.
   on a filtered view of each chunk (e.g. high-pass 300 Hz) instead
   of broadband; they apply everywhere the config is consulted
   (artifactIntervals, analyzeArtifacts, the Visualize overlay).
-```
-
-</details>
-
-##### EphysDataset.defaultSIConfig
-
-```matlab
-cfg = defaultSIConfig()
-```
-
-Default SpikeInterface preprocessing settings.
-
-<details><summary>Help text</summary>
-
-```text
-  Used to initialize SIConfig and consumed by runSpikeInterface.
-  Kilosort4 still high-pass filters and whitens internally, so the
-  SI bandpass is OFF by default (enabling it risks double-filtering)
-  and common reference is OFF; automatic bad-channel detection is ON
-  and augments the manual ExcludeChannels list (union). Fields:
-    Filter           logical  apply spikeinterface bandpass_filter
-    FilterFreqMin/Max  Hz      band edges when Filter is true
-    CommonReference  logical  apply common_reference (CMR/CAR)
-    ReferenceOperator "median"|"average"  common_reference operator
-    DetectBadChannels logical detect_bad_channels before sorting
-    BadChannelMethod  string  spikeinterface detector method
-                      ("coherence+psd","std","mad","neighborhood_r2")
-    BadChannelAction  "remove"|"interpolate"  what to do with bad ch
+  Fill/NoiseBandHz/NoiseSeed say how the flagged periods are
+  erased rather than which ones they are: by default with
+  Gaussian noise matched to the recording's own noise level
+  (noiseLevels), because Kilosort4 reads a block of zeros across
+  every channel as a signal discontinuity - its whitening,
+  threshold and drift estimates all assume continuous noise.
+  Reference/ReferenceBadLow/ReferenceBadHigh set the common
+  reference subtracted from every read before anything else
+  (applyReference): "none", "car" (mean) or "cmr" (median) of
+  the channels whose noise floor lies within [Low High] times
+  the median across channels (suggestReferenceExclude). The
+  pipeline sets them from its config's Reference section
+  (Mode, BadLow, BadHigh; EphysPipelineConfig.artifactConfig).
 ```
 
 </details>
@@ -1555,18 +2117,21 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
 | `badChannels` | `double` | `[]` |  |
 | `keepAmpChannels` | `double` | `[]` | `mustBeInteger, mustBePositive` |
 | `dataTypeOut` | `(1,:) string` | `"LFP"` |  |
-| `LFP_Fs` | `(1,1) double` | `1000` | `mustBePositive` |
+| `LFP_Fs` | `(1,1) double` | `1000` | `mustBePositive, mustBeFinite` |
 | `LFP_bpLoHi` | `(1,2) double` | `[0 Inf]` | `mustBeNonnegative` |
 | `LFP_NotchHz` | `(1,:) double` | `[]` | `mustBePositive, mustBeFinite` |
 | `LFP_NotchBW` | `(1,1) double` | `2` | `mustBePositive, mustBeFinite` |
-| `MUA_Fs` | `(1,1) double` | `2000` | `mustBePositive` |
+| `MUA_Fs` | `(1,1) double` | `2000` | `mustBePositive, mustBeFinite` |
 | `SPIKE_Fs` | `(1,1) double` | `inf` | `mustBePositive` |
 | `MUA_IntegrationHz` | `(1,1) double` | `1000` | `mustBePositive` |
 | `MUA_bpLoHi` | `(1,2) double` | `[300 5000]` | `mustBePositive` |
 | `SPIKE_bpLoHi` | `(1,2) double` | `[300 5000]` | `mustBePositive` |
-| `labelField` | `(1,1) string` | `"custom"` | `mustBeMember(opts.labelField, ["custom" "native"])` |
-| `lineNames` | `(1,:) string` | `string.empty(1,0)` |  |
-| `invertedLines` | `(1,:) string` | `string.empty(1,0)` |  |
+| `labelField` | `(1,1) string` | `""` | `mustBeMember(opts.labelField, ["" "custom" "native"])` |
+| `lineNames` |  | `[]` | `mustBeNameList` |
+| `invertedLines` |  | `[]` | `mustBeNameList` |
+| `probeFile` | `(1,1) string` | `""` |  |
+| `referenceSignals` | `(1,:) string` | `["MUA" "SPIKE"]` |  |
+| `artifactIntervals` | `(:,2) double` | `zeros(0, 2)` | `mustBeFinite` |
 | `ProgressFcn` |  | `[]` |  |
 
 <details><summary>Help text</summary>
@@ -1576,6 +2141,12 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
   through EphysDataset.readData -- so every supported layout works
   (traditional *.rhd, one-file-per-signal, one-file-per-channel) -- then
   derives the requested continuous signals and the digital-input events.
+  The dataset's common reference (ArtifactConfig.Reference: CAR / CMR over
+  referenceChannels, referenceTrace) is subtracted, once, from the signals
+  referenceSignals names (MUA and SPIKE by default; the LFP is taken as
+  recorded), as the .bin and spike detection take it, and the artifact
+  periods (artifactIntervals) are erased after it, so every signal derives
+  from the cleaned recording.
   This is the implementation behind INTAN2MATLAB, which is a thin wrapper
   around it: option names, processing and outputs are the same.
 
@@ -1583,7 +2154,8 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
   -------
   Y       struct with fields LFP, MUA, SPIKE (nSamples x nChan single) and
           AUX. Only the fields requested in dataTypeOut are filled; the
-          others are single([]).
+          others are single([]). Row k of a signal is at t = (k-1)/Fs, Fs
+          being INFO.<type>.Fs.
       Y.LFP   amplifier data resampled to LFP_Fs, then (only if requested)
               zero-phase Butterworth band-limiting LFP_bpLoHi and notch
               filters LFP_NotchHz, designed and applied at LFP_Fs. With the
@@ -1595,6 +2167,11 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
       Y.SPIKE optionally resampled to SPIKE_Fs (Inf = original rate), then a
               zero-phase 4th-order Butterworth bandpass SPIKE_bpLoHi
               designed at SPIKE_Fs.
+      Every filter runs in double precision, a block of channels at a
+      time: the MUA and SPIKE bandpasses through
+      EphysDataset.filterContinuous (FILTFILT), the LFP filters as
+      second-order sections with FILTFILT. The results are stored as
+      single.
       Y.AUX   the auxiliary inputs (the headstage accelerometer, 3 per Intan
               headstage) unprocessed, [nSamples x nAux] single VOLTS at their
               own rate (info.AUX.Fs). Not affected by keepAmpChannels,
@@ -1606,12 +2183,32 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
           [t_on t_off] in seconds on the original amplifier time base.
   INFO    struct: recordingFolder, filenames, recordingFormat, labels
           (amplifier labels from labelField, in the column order of Y), origFs,
-          LFP/MUA/SPIKE sub-structs (Fs, time vector; LFP also bpLoHi,
-          NotchHz, NotchBW and a text description of the filter applied;
-          MUA also IntegrationHz and bpLoHi; AUX also labels and units)
-          for the requested types (AUX only when present), and
-          importOptions (the options used; SPIKE_Fs is replaced by origFs
-          when Inf, and badChannels by the channels actually interpolated).
+          invertedLines (the lines whose events are low runs), badChannels
+          (the interpolation, see below), LFP/MUA/SPIKE sub-structs (Fs,
+          nSamples, reference: the common reference subtracted from that
+          signal, "none" | "car" | "cmr"; LFP also bpLoHi, NotchHz,
+          NotchBW and a text description of the filter applied; MUA also
+          IntegrationHz and bpLoHi) for the requested types, AUX (Fs, nSamples, labels,
+          units) when present, and importOptions (the options used, with
+          LFP_Fs / MUA_Fs / SPIKE_Fs the rates produced, SPIKE_Fs = origFs
+          when Inf, badChannels the columns actually interpolated, and
+          labelField / lineNames / invertedLines as resolved).
+          INFO.badChannels: columns (the interpolated columns, before
+          channelRemap), channels (their recording channels), method per
+          column ("geometry" | "columns") and weights [nKept x nBad] (each
+          geometry column's weights over the kept columns, summing to 1;
+          zero for a "columns" fill).
+          INFO.reference: the common reference: mode ("none" | "car" |
+          "cmr"), channels (the recording channels it was taken over,
+          referenceChannels) and signals (the derived signals it was
+          subtracted from). mode is "none", with no channels or signals,
+          when it was subtracted from none of them.
+          INFO.artifacts: the artifactIntervals option, what was erased
+          before any signal was derived: intervals ([k x 2] [tStart tEnd)
+          seconds on the recording's continuous clock, merged; zeros(0,2)
+          for none), fill ("line") and nSamples (recording samples
+          replaced). They hold for every signal and rate: row r of a
+          signal at Fs lies at (r-1)/Fs (EphysDataset.intervalRows).
 
   Options
   -------
@@ -1622,10 +2219,21 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
     channelRemap       integer vector []     final column order (1-based into
                        the kept channels), applied after processing;
                        INFO.labels is reordered to match
-    badChannels        integer vector or negative scalar []  columns (after
-                       keepAmpChannels, before channelRemap) replaced by
-                       spatial interpolation, FILLMISSING(...,'makima',2). A
-                       negative scalar flags channels with
+    badChannels        integer vector or negative scalar []  COLUMNS of the
+                       kept data (after keepAmpChannels, before
+                       channelRemap: column c is recording channel
+                       keepAmpChannels(c)) replaced in every signal by
+                       interpolation from the probe geometry
+                       (channelLayout of probeFile, else of the dataset's
+                       ProbeFile): the inverse-distance
+                       weighted mean of the 4 nearest good sites on the same
+                       shank (and any as near as the 4th). Without a probe
+                       layout, and for a channel off the probe or with no
+                       good site on its shank, a
+                       EphysDataset:deriveSignals:BadChannelGeometry warning
+                       is issued and the channel is interpolated across the
+                       neighbouring columns instead, FILLMISSING(...,
+                       'makima',2). A negative scalar flags channels with
                        abs(zscore(rms(LFP))) > abs(value), computed on
                        Y.LFP after any LFP filtering; requires "LFP".
     LFP_Fs             Hz  1000
@@ -1654,26 +2262,74 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
     SPIKE_Fs           Hz  Inf (= original rate)
     SPIKE_bpLoHi       [low high] Hz  [300 5000]  (high < SPIKE_Fs/2)
     labelField         "custom" | "native": channel, aux and digital-line
-                       names (default "custom")
-    lineNames          string list  []  "native=name" digital-line names
+                       names (default "": TrialConfig.LabelField)
+    lineNames          string list  "native=name" digital-line names
                        (e.g. "TTL4=InTrial"), overriding labelField
-    invertedLines      string list  []  digital lines with inverted TTL
+                       (default []: TrialConfig.LineNames)
+    invertedLines      string list  digital lines with inverted TTL
                        polarity (on while low): their EVENTS rows are the
                        low runs, onset = falling edge, offset = last low
                        sample (digitalLinePolarity); INFO.invertedLines
-                       lists the lines actually inverted
+                       lists the lines actually inverted (default []:
+                       TrialConfig.InvertedLines)
+    probeFile          probe .json whose geometry places the bad channels
+                       (default "": the dataset's ProbeFile); EphysPipeline
+                       passes the probe it sorts with (probeFor), the config's
+                       default for a dataset without a probe of its own
+    referenceSignals   string array  ["MUA" "SPIKE"]  the signals the
+                       dataset's common reference (ArtifactConfig.Reference;
+                       nothing for "none") is subtracted from, sample by
+                       sample: any of "LFP", "MUA", "SPIKE" ([] = none, the
+                       recording as stored, readChunkUV's Reference=false).
+                       The reference is taken over every channel of the
+                       recording, so with one all channels are read and
+                       keepAmpChannels picks from them. Reported in
+                       INFO.reference and INFO.<type>.reference
+    artifactIntervals  [k x 2] seconds  zeros(0,2)  artifact periods
+                       (EphysDataset.artifactIntervals: recording-relative,
+                       half-open) erased in the amplifier data before any
+                       signal is derived, so no filter or resampler spreads
+                       an artifact past its period: the samples
+                       EphysDataset.artifactSamples names (those the .bin
+                       and spike rejection take) become, per channel, a
+                       straight line from the mean of the 1 ms before the
+                       period to the mean of the 1 ms after it. LFP, MUA
+                       and SPIKE all derive from the filled data; AUX is
+                       not touched. Reported in INFO.artifacts
     ProgressFcn        function handle, called as ProgressFcn(nDone, nTotal,
                        message) before each step (one per file read, then one
                        per processing stage) and once more as
                        ProgressFcn(nTotal, nTotal, "Done"). It may throw to
                        abort. Not stored in INFO.importOptions.
 
-  Memory: the amplifier data are read as single (see readData Precision),
-  so peak memory is about twice the single-precision recording.
+  Resampling: RESAMPLE needs an integer ratio P/Q. It is taken from RAT,
+  exact for any rate with a short decimal expansion (24414.0625 Hz to
+  1000 Hz is 128/3125), with P and Q up to 2^18; a ratio that needs larger
+  factors is approximated (at worst 1e-4 relative), and the rate actually
+  produced, origFs*P/Q, is the one reported in INFO.<type>.Fs and
+  INFO.importOptions.
 
-  Requires the Signal Processing Toolbox (BUTTER, FILTFILT, RESAMPLE).
+  Memory: the amplifier data are read as single (see readData Precision)
+  and each signal is derived one channel at a time (8 at a time from 64
+  channels up, where FILTER runs on several threads) into a preallocated
+  single matrix; the spike band at the original rate overwrites the
+  amplifier data in place. Peak memory is about the single-precision
+  recording plus the derived signals plus the double-precision working
+  copies of one block of channels (at most about the recording again).
+  The common reference is computed once, a block of rows at a time, as one
+  [nSamples x 1] trace, and subtracted in place from the kept columns once
+  the signals taken as recorded are derived; with a reference and
+  keepAmpChannels every channel is read, so the kept columns are copied
+  out of the whole recording once. A SPIKE band taken as recorded next to
+  a referenced signal cannot overwrite the amplifier data, so it costs one
+  more copy of the recording.
 
-  See also INTAN2MATLAB, EphysDataset.toMat, EphysDataset.readData.
+  Requires the Signal Processing Toolbox (BUTTER, FILTFILT, RESAMPLE);
+  automatic bad-channel detection also needs ZSCORE (Statistics and
+  Machine Learning Toolbox).
+
+  See also INTAN2MATLAB, EphysDataset.toMat, EphysDataset.readData,
+  EphysDataset.channelLayout, EphysDataset.filterContinuous.
 ```
 
 </details>
@@ -1701,6 +2357,7 @@ Source: [pipeline/@EphysDataset/detectArtifacts.m](https://github.com/dstolz/eph
 | `MergeGapMs` | `(1,1) double` | `0` | `mustBeNonnegative` |
 | `PadMs` | `(1,1) double` | `0` | `mustBeNonnegative` |
 | `Fs` | `(1,1) double` | `NaN` |  |
+| `Channels` | `(1,:) double` | `NaN` |  |
 
 <details><summary>Help text</summary>
 
@@ -1708,7 +2365,12 @@ Source: [pipeline/@EphysDataset/detectArtifacts.m](https://github.com/dstolz/eph
   [MASK, INTERVALS, STATS] = ds.detectArtifacts(X) screens the
   [nSamples x nChan] signal X for artifacts and returns:
     MASK       [nSamples x 1] logical, true where an artifact is present
-    INTERVALS  [k x 2] artifact intervals in seconds [t_on t_off]
+    INTERVALS  [k x 2] artifact intervals in seconds [tStart tEnd), one per
+               contiguous run of MASK: half-open on the 0-based sample
+               clock, so row r (sample r-1, at (r-1)/Fs) is inside when
+               tStart <= (r-1)/Fs < tEnd. A run of rows a..b is [a-1, b]/Fs;
+               a one-sample run is one sample long. manualArtifactMask maps
+               it back to exactly those samples.
     STATS      struct with the threshold(s) used and per-channel exceedance
 
   Options
@@ -1724,12 +2386,23 @@ Source: [pipeline/@EphysDataset/detectArtifacts.m](https://github.com/dstolz/eph
                    sample is flagged on a channel when z > Threshold.
       "microvolts" absolute amplitude threshold in microvolts (|x| > Threshold).
       "commonmode" flag the across-channel mean when |mean| > Threshold (uV).
+                   Give it the signal as recorded: a common reference
+                   (CAR / CMR) subtracts that very mean, so on referenced
+                   data it stays near 0 (artifactIntervals, analyzeArtifacts
+                   and toBin read it unreferenced for this method).
     Threshold   scalar; default 9 (rms, in robust SD), 8 (mad),
                 1500 (microvolts/commonmode)
     RmsWindowMs running-RMS window length in milliseconds (Method "rms" only);
                 default ~1 ms. Converted to samples with Fs.
     MinChannels minimum channels that must exceed simultaneously (default 2;
                 ignored for "commonmode")
+    Channels    columns of X that take part (default NaN: all of them).
+                The others never flag a sample, count toward MinChannels
+                or enter the common mode, and report 0 in
+                channelExceedCounts; the streaming callers leave
+                ExcludeChannels out this way, so dead or broken sites
+                cannot erase a period on every channel. [] = none: nothing
+                is flagged.
     MergeGapMs  milliseconds; gaps of <= MergeGapMs of clean signal between two
                 flagged runs are filled so they blank as one continuous
                 artifact block ("stitching"). Applied before PadMs. Default 0.
@@ -1741,8 +2414,8 @@ Source: [pipeline/@EphysDataset/detectArtifacts.m](https://github.com/dstolz/eph
   STATS fields: method, threshold, rmsWindowMs, minChannels, mergeGapMs,
   padMs, fraction (of samples flagged), numIntervals, and
   channelExceedCounts [1 x nChan] - the number of samples each channel
-  exceeded its threshold (before the MinChannels combination), used to
-  summarize artifacts per channel.
+  exceeded its threshold (before the MinChannels combination; 0 for the
+  channels Channels leaves out), used to summarize artifacts per channel.
 
   See also EphysDataset.blankArtifacts, EphysDataset.toBin, EphysDataset.analyzeArtifacts.
 ```
@@ -1770,8 +2443,9 @@ RecordingFormat of the reader that claims FOLDER.
 ```text
   "traditional" | "one-file-per-signal" | "one-file-per-channel"
   (IntanReader), "binary" (BinaryReader), "openephys-binary" |
-  "openephys-legacy" | "openephys-nwb" (OpenEphysReader), or
-  "unknown" when no registered reader recognises the folder.
+  "openephys-legacy" | "openephys-nwb" (OpenEphysReader), "tdt"
+  (TDTReader), or "unknown" when no registered reader recognises
+  the folder.
   ReaderOptions= passes the reader options.
 ```
 
@@ -1809,6 +2483,7 @@ Source: [pipeline/@EphysDataset/detectSpikes.m](https://github.com/dstolz/ephys_
 | `EdgeHandling` | `(1,1) string` | `"nan"` | `mustBeMember(opts.EdgeHandling,           ["nan","drop"])` |
 | `Fs` | `(1,1) double` | `NaN` |  |
 | `TimeOffset` | `(1,1) double` | `0` |  |
+| `ThresholdScope` | `(1,1) string` | `"chunk"` | `mustBeMember(opts.ThresholdScope, ["chunk" "recording"])` |
 | `Files` | `(1,:) string` | `string.empty(1,0)` |  |
 | `ChannelOrder` | `(1,:) double` | `[]` | `mustBeInteger, mustBePositive` |
 | `MaxChunkSamples` | `(1,1) double` | `NaN` |  |
@@ -1816,6 +2491,7 @@ Source: [pipeline/@EphysDataset/detectSpikes.m](https://github.com/dstolz/ephys_
 | `ProgressFcn` |  | `[]` |  |
 | `UseParallel` | `(1,1) logical` | `false` |  |
 | `MaxWorkers` | `(1,1) double` | `NaN` |  |
+| `ArtifactIntervals` | `(:,2) double` | `zeros(0, 2)` | `mustBeFinite` |
 
 <details><summary>Help text</summary>
 
@@ -1885,7 +2561,8 @@ Source: [pipeline/@EphysDataset/detectSpikes.m](https://github.com/dstolz/ephys_
                   absolute value (default Inf = keep everything)
 
   Waveforms
-    Waveforms     force extraction even with one output (default false)
+    Waveforms     [] (default): extract when a second output is requested;
+                  true: extract even with one output; false: never extract
     WindowMs      [before after] in milliseconds relative to the aligned
                   sample (default [-0.5 1.5]; before <= after)
     WaveformSource
@@ -1919,14 +2596,37 @@ Source: [pipeline/@EphysDataset/detectSpikes.m](https://github.com/dstolz/ephys_
   them), the regions tile the recording exactly so nothing is detected twice,
   and MinPeriodMs is re-applied across the joins.
 
-  Thresholds, however, are still estimated PER CHUNK (info.thresholdScope is
-  "chunk"): the noise estimate of a chunk uses only that chunk's samples, as
-  it does for a block, so the threshold varies from chunk to chunk with the
-  noise. info.threshold / info.noise / info.degenerate are [nChunks x nChan]
-  for this reason. Use ThresholdMethod="absolute" (microvolts) for one fixed
-  threshold across the whole recording.
+  Thresholds are estimated PER CHUNK by default (ThresholdScope "chunk";
+  info.thresholdScope): the noise estimate of a chunk uses only that
+  chunk's samples, as it does for a block, so the threshold varies from
+  chunk to chunk with the noise, and with how the recording happens to be
+  split into files. info.threshold / info.noise / info.degenerate are then
+  [nChunks x nChan].
+
+  With ThresholdScope "recording", each channel gets one threshold from
+  its noise over the WHOLE recording: a first pass streams the recording
+  as detection does (the same chunks, context, artifact erasing and
+  band-pass) and counts every sample once, then detection runs with those
+  thresholds. The thresholds then follow neither the file layout nor each
+  chunk's noise (only the band-pass's settling at chunk joins, ~0.01 uV,
+  reaches them), and a session's thresholds compare with another's. "std"
+  and "rms" are exact; "mad" (median and median absolute deviation) and
+  "percentile" come from a histogram of 0.05 uV bins over +/-2000 uV
+  (info.noiseEstimate says so): a percentile lies within one bin of the
+  sample it estimates (the ceil(p*n)-th smallest |x|), and the noise
+  level from the median and MAD within ~0.1% of the exact value on a
+  band-passed trace, within ~0.2 uV on an unfiltered one (whose samples
+  sit on the recording's steps, 0.195 uV for Intan, so its exact median
+  and MAD are quantized too). A channel whose statistic lies beyond the
+  range, or within one bin of 0, is left degenerate. The first pass reads the
+  recording once more, chunk after chunk (UseParallel applies to the
+  detection pass only). info.threshold / info.noise / info.degenerate are
+  then [1 x nChan]. "absolute" thresholds are the same either way.
 
   Extra options, accepted only in this mode
+    ThresholdScope   (1,1) string  "chunk" (default: each chunk's own noise)
+                     | "recording" (each channel's noise over the whole
+                     recording; see above)
     Files            (1,:) string  subset/order of *.rhd files to detect on
                      (traditional format only; the split formats hold one
                      recording). Timestamps stay relative to the first sample
@@ -1937,7 +2637,9 @@ Source: [pipeline/@EphysDataset/detectSpikes.m](https://github.com/dstolz/ephys_
                      formats (see streamPlan)
     EdgePadMs        (1,1) double  context carried across chunk boundaries
                      (default 10 ms; always at least the waveform window, the
-                     alignment window and the minimum detection period)
+                     alignment window, the minimum detection period and,
+                     when filtering, 4 periods of the band's low edge, over
+                     which the band-pass settles: 40 ms for Band(1) = 100 Hz)
     ProgressFcn      function handle  ProgressFcn(i, nChunks, chunkName),
                      called before each chunk (serial) or on the client as
                      each chunk finishes (UseParallel; i is then the number
@@ -1959,6 +2661,18 @@ Source: [pipeline/@EphysDataset/detectSpikes.m](https://github.com/dstolz/ephys_
                      NaN = automatic). The cap is always limited by free
                      memory - about six copies of one chunk per worker - so
                      a 12-worker pool typically runs 4-5 chunks at a time.
+    ArtifactIntervals (:,2) double  artifact periods erased before
+                     detection (default none): [tStart tEnd) seconds on the
+                     clock of the returned timestamps (the recording's,
+                     TimeOffset aside), as EphysDataset.artifactIntervals
+                     gives them. The samples they cover
+                     (EphysDataset.artifactSamples, those the .bin and
+                     spike rejection take) are set to NaN in every chunk
+                     read, context included, so they stay out of the noise
+                     estimates, never cross threshold, and the band-pass
+                     runs a line across them (see Conventions): an
+                     artifact cannot ring into its neighbours or raise the
+                     threshold. Reported in INFO.artifacts.
 
   Memory: one chunk plus the padding is held at a time (per worker with
   UseParallel), but the returned
@@ -1977,7 +2691,9 @@ Source: [pipeline/@EphysDataset/detectSpikes.m](https://github.com/dstolz/ephys_
   enough to characterize the noise (a second or more) and expect chunk-to-chunk
   variation when streaming. Non-finite samples (e.g. NaN from
   blankArtifacts(Fill="nan")) are excluded from the estimates and never cross
-  threshold.
+  threshold; the band-pass sees them as a straight line between the finite
+  samples around them (held flat at the ends), so they do not ring into
+  their neighbours, and they are NaN again in the filtered trace.
 
   INFO fields
   -----------
@@ -2003,11 +2719,25 @@ Source: [pipeline/@EphysDataset/detectSpikes.m](https://github.com/dstolz/ephys_
 
   Whole-recording mode drops rejectedIndex/droppedEdgeIndex (they are
   chunk-local) and adds:
-    source "recording", thresholdScope "chunk"
-    threshold / noise / degenerate as [nChunks x nChan]
+    source "recording", thresholdScope "chunk" | "recording"
+    threshold / noise / degenerate as [nChunks x nChan] ("chunk") or
+            [1 x nChan] ("recording")
+    noiseEstimate  how the recording-wide noise was measured ([] for
+            "chunk", and for "absolute", which measures nothing): method,
+            estimator ("exact" for std / rms, "histogram" for mad /
+            percentile), binUV and rangeUV (the histogram; NaN when
+            exact), nSamples [1 x nChan] samples counted, nOutOfRange
+            [1 x nChan] of them beyond +/-rangeUV (counted, not placed),
+            beyondRange [1 x nChan] (the statistic lies beyond
+            +/-rangeUV: warning EphysDataset:detectSpikes:NoiseBeyondRange)
+            and belowResolution [1 x nChan] (a MAD or percentile below
+            one bin, a flat channel: noise NaN). Both leave the channel
+            degenerate.
     edgePadMs, edgePadSamples  context actually carried across boundaries
     chunks  struct array (name, sampleOffset, nSamples) of the chunks read
     files   the chunk names, in the order read
+    artifacts  the ArtifactIntervals erased: intervals (merged; zeros(0,2)
+            for none) and nSamples (recording samples set to NaN)
 
   Examples
   --------
@@ -2117,7 +2847,9 @@ Source: [pipeline/@EphysDataset/eventEpochs.m](https://github.com/dstolz/ephys_a
 | `Signals` | `(1,:) string` | `string.empty(1,0)` |  |
 | `Units` |  | `[]` |  |
 | `Groups` | `(1,:) string` | `["good" "mua"]` |  |
+| `UnitQuality` | `(1,1) logical` | `true` | units read with their quality metrics (EphysDataset.unitQuality) |
 | `Detected` |  | `true` |  |
+| `Sources` | `struct` | `struct()` |  |
 | `Events` | `(1,1) logical` | `true` |  |
 | `EventSource` | `(1,1) string` | `"line"` | `mustBeMember(opts.EventSource,           ["line","behavior","times"])` |
 | `EventLine` | `(1,1) string` | `""` |  |
@@ -2127,6 +2859,7 @@ Source: [pipeline/@EphysDataset/eventEpochs.m](https://github.com/dstolz/ephys_a
 | `OnsetRule` | `(1,1) string` | `"event"` | `mustBeMember(opts.OnsetRule, ["event","sample"])` |
 | `Incomplete` | `(1,1) string` | `"nan"` | `mustBeMember(opts.Incomplete, ["nan","drop","error"])` |
 | `NonFinite` | `(1,1) string` | `"keep"` | `mustBeMember(opts.NonFinite, ["keep","drop","error"])` |
+| `Artifacts` | `(1,1) string` | `"drop"` | `mustBeMember(opts.Artifacts, ["drop","keep"])` |
 | `SpikeTimeBase` | `(1,1) string` | `"onset"` | `mustBeMember(opts.SpikeTimeBase,           ["onset","window","absolute"])` |
 | `Class` | `(1,1) string` | `"double"` | `mustBeMember(opts.Class, ["double","single","asis"])` |
 | `MinDurationSec` | `(1,1) double` | `0` | `mustBeNonnegative` |
@@ -2148,14 +2881,18 @@ Source: [pipeline/@EphysDataset/eventEpochs.m](https://github.com/dstolz/ephys_a
   ChronuxDataset.spikeTrials (spike times), so the sample alignment and the
   spike-window rule are exactly the documented ones, and no trial is
   silently dropped with the defaults: a window that runs past the recording
-  is padded with NaN and flagged (EpochComplete) rather than removed.
+  is padded with NaN and flagged (EpochComplete) rather than removed, and
+  one that touches an artifact period of the extract (info.artifacts, the
+  periods erased before the signals were derived) is flagged
+  (EpochArtifact) and left out of the signals.
 
   Fields of E
   -----------
     event      how the epochs were defined: source ("line" | "behavior" |
                "times"), name (the digital line, the trial line of the
                pairing, or "times"), window [tPre tPost] seconds,
-               onsetRule, nEpochs, nTotalEvents, onsets / offsets /
+               onsetRule, eventFs (the recording rate, the clock the event
+               times count rows of), nEpochs, nTotalEvents, onsets / offsets /
                durations (seconds, one row per epoch), recordingRange and
                its source, nIncomplete, what the selection left out
                (droppedDuration / droppedTimeRange for a line,
@@ -2164,23 +2901,33 @@ Source: [pipeline/@EphysDataset/eventEpochs.m](https://github.com/dstolz/ephys_a
                Which event or trial each epoch came from is a column of the
                trials table
     trials     table, one row per epoch: EpochIndex, EpochOnset,
-               EpochOffset, EpochDuration, EpochComplete, plus EventIndex
-               (row in the line's event list) or BehaviorRow and the
-               behavior trial columns when the events came from a session
+               EpochOffset, EpochDuration, EpochComplete (the window lies
+               inside the recording and inside every signal, so no sample of
+               the epoch is NaN padding), EpochArtifact (the window touches
+               an artifact period), plus EventIndex (row in the line's
+               event list) or BehaviorRow and the behavior trial columns
+               when the events came from a session
     signals    struct, one field per exported signal (LFP / MUA / SPIKE /
                AUX): data [nTime x nEpochs x nChan] in the signal's units,
                t [1 x nTime] seconds relative to the onset, fs, labels,
-               units, nIncomplete / nNonFinite and the
+               units, nIncomplete / nNonFinite / nArtifact and the
                ChronuxDataset.trials info (keptTrials says which epochs the
-               data holds)
+               data holds; droppedArtifact the ones left out for an
+               artifact period)
     units      1 x nUnits struct array of the sorted units: id, label,
-               class, group, channel, channelName, times {1 x nEpochs} and
-               counts [1 x nEpochs]. Empty when no units were included
+               class, group, channel, channelName, times {1 x nEpochs},
+               counts [1 x nEpochs] and quality (the unit's quality
+               metrics, EphysDataset.unitQuality, with UnitQuality; else
+               []). Empty when no units were included
     detected   the same for threshold-detected spikes, one element per
                channel (channel, channelName, times, counts), or []
     spikes     how the spike times are stamped: timeBase, window, rule
     behavior   meta / pairing summary of the session the events came from,
                or []
+    artifacts  the extract's artifact periods (info.artifacts: intervals
+               [k x 2] [tStart tEnd) s on the continuous clock, fill,
+               nSamples); an epoch touches one when its window on that
+               clock, onset + [tPre tPost], overlaps it
     meta       provenance: tool, created, dataset, sourceFolder, sources,
                signals, window, nEpochs, conventions
 
@@ -2194,8 +2941,13 @@ Source: [pipeline/@EphysDataset/eventEpochs.m](https://github.com/dstolz/ephys_a
     Units          [] (default: the associated sorted units) | a units
                    struct | false (none)
     Groups         phy groups to keep when reading units (["good" "mua"])
+    UnitQuality    true (default): each unit carries its quality metrics
+                   (units.quality; EphysDataset.unitQuality); a failure is a
+                   warning and they are left out
     Detected       true (default: <Name>_spikes.mat when present) | a
                    spikes file | a detected struct | false
+    Sources        provenance of inputs passed as structs, as in
+                   exportChronux
     Events         true (default): use the extract's digital-input events;
                    EventSource="line" needs them
     EventSource    "line" (default) digital-input line | "behavior" the
@@ -2211,8 +2963,12 @@ Source: [pipeline/@EphysDataset/eventEpochs.m](https://github.com/dstolz/ephys_a
     OnsetRule      "event" (default) | "sample" (ChronuxDataset.trials)
     Incomplete     what to do with a window that runs past the recording:
                    "nan" (default: keep it, pad with NaN), "drop", "error"
-    NonFinite      epochs whose in-range samples hold NaN/Inf (e.g. blanked
-                   artifacts): "keep" (default), "drop", "error"
+    NonFinite      epochs whose in-range samples hold NaN/Inf: "keep"
+                   (default), "drop", "error"
+    Artifacts      epochs whose window touches an artifact period of the
+                   extract (the periods the Signals step erased): "drop"
+                   (default: flagged in EpochArtifact and left out of the
+                   signals) or "keep" (flagged only)
     SpikeTimeBase  "onset" (default: 0 at the event, spanning the window),
                    "window" (0 at the window start) or "absolute"
                    (recording times), see ChronuxDataset.spikeTrials
@@ -2220,9 +2976,9 @@ Source: [pipeline/@EphysDataset/eventEpochs.m](https://github.com/dstolz/ephys_a
     MinDurationSec / MaxDurationSec   pulse-length filter for the "line"
                    source (0 / Inf: every pulse)
 
-  With Incomplete="drop" or NonFinite="drop" a signal holds fewer epochs
-  than the trials table has rows; its info.keptTrials names the rows it
-  kept. The spike epochs always cover every row.
+  With Incomplete="drop", NonFinite="drop" or Artifacts="drop" a signal
+  holds fewer epochs than the trials table has rows; its info.keptTrials
+  names the rows it kept. The spike epochs always cover every row.
 
   See also EphysDataset.exportEpochs, ChronuxDataset.trials,
   ChronuxDataset.spikeTrials, EphysDataset.pairTrials.
@@ -2247,10 +3003,13 @@ Source: [pipeline/@EphysDataset/exportChronux.m](https://github.com/dstolz/ephys
 | `Signals` | `(1,:) string` | `string.empty(1,0)` |  |
 | `Units` |  | `[]` |  |
 | `Groups` | `(1,:) string` | `["good" "mua"]` |  |
+| `UnitQuality` | `(1,1) logical` | `true` | units read with their quality metrics (EphysDataset.unitQuality) |
 | `Detected` |  | `true` |  |
+| `Sources` | `struct` | `struct()` |  |
 | `Events` | `(1,1) logical` | `true` |  |
 | `Overwrite` | `(1,1) logical` | `false` |  |
 | `MatVersion` | `(1,1) string` | `"-v7.3"` | `mustBeMember(opts.MatVersion, ["-v7.3", "-v7"])` |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
 
@@ -2278,8 +3037,18 @@ Source: [pipeline/@EphysDataset/exportChronux.m](https://github.com/dstolz/ephys
                 channel, or []
     units       the readSortedUnits struct (ids, labels, channels, ...) or []
     detected    the spikesToMat detected struct or []
-    events      dig-in lines -> [k x 2] [t_on t_off] seconds (t = row/Fs)
-    export      provenance: tool, created, dataset, sources, signals
+    events      dig-in lines -> [k x 2] [t_on t_off] seconds, t = row/eventFs
+                on the recording's clock: on a signal at Fs that is row
+                round((t - 1/eventFs)*Fs) + 1 (ChronuxDataset.trials' "event"
+                rule)
+    artifacts   the artifact periods erased before the signals were
+                derived (the extract's info.artifacts): intervals [k x 2]
+                [tStart tEnd) seconds on the continuous clock -- the rows of
+                a signal they touch are those with t in or next to them,
+                EphysDataset.intervalRows -- fill and nSamples. No intervals:
+                nothing was erased
+    export      provenance: tool, created, dataset, sources, signals,
+                eventFs (the recording rate), timeConventions
 
   Options
   -------
@@ -2287,14 +3056,24 @@ Source: [pipeline/@EphysDataset/exportChronux.m](https://github.com/dstolz/ephys
     Extract    "" (default: <outputFolder>/<Name>_extract.mat, else the
                <Name>_extract_<TYPE>.mat files present), other extract
                file(s) -- several are merged, e.g. the per-type files of
-               toMat(SeparateFiles=true) -- or a toMat-shaped struct
-               (Y, events, info)
+               toMat(SeparateFiles=true), of which only those of Signals
+               are read -- or a toMat-shaped struct (Y, events, info)
     Signals    subset of ["LFP" "MUA" "SPIKE" "AUX"] ([] = all present)
     Units      [] (default: the associated sorted units when present) |
                a units struct | false (none)
     Groups     phy groups to keep when reading units (default ["good" "mua"])
+    UnitQuality  true (default): the units carry their quality metrics
+               (EphysDataset.unitQuality: firingRate, isiViolationsRatio,
+               presenceRatio, amplitudeCutoff, snr, drift...); a failure is a
+               warning (EphysDataset:exportChronux:NoUnitQuality) and the
+               units are written without them
     Detected   true (default: <Name>_spikes.mat when present) | a spikes
                file | a detected struct | false
+    Sources    provenance to record for inputs passed as structs: a struct
+               with any of extractFile, spikesFile, sortingDir (what is
+               read from files here replaces it). EphysPipeline.runExport
+               reads a dataset's inputs once and passes them to every format
+               this way
     Events     true (default) | false
     Overwrite  false (default): error if File exists
     MatVersion "-v7.3" (default) | "-v7"
@@ -2324,7 +3103,9 @@ Source: [pipeline/@EphysDataset/exportEpochs.m](https://github.com/dstolz/ephys_
 | `Signals` | `(1,:) string` | `string.empty(1,0)` |  |
 | `Units` |  | `[]` |  |
 | `Groups` | `(1,:) string` | `["good" "mua"]` |  |
+| `UnitQuality` | `(1,1) logical` | `true` | units read with their quality metrics (EphysDataset.unitQuality) |
 | `Detected` |  | `true` |  |
+| `Sources` | `struct` | `struct()` |  |
 | `Events` | `(1,1) logical` | `true` |  |
 | `EventSource` | `(1,1) string` | `"line"` |  |
 | `EventLine` | `(1,1) string` | `""` |  |
@@ -2334,10 +3115,12 @@ Source: [pipeline/@EphysDataset/exportEpochs.m](https://github.com/dstolz/ephys_
 | `OnsetRule` | `(1,1) string` | `"event"` |  |
 | `Incomplete` | `(1,1) string` | `"nan"` |  |
 | `NonFinite` | `(1,1) string` | `"keep"` |  |
+| `Artifacts` | `(1,1) string` | `"drop"` |  |
 | `SpikeTimeBase` | `(1,1) string` | `"onset"` |  |
 | `Class` | `(1,1) string` | `"double"` |  |
 | `MinDurationSec` | `(1,1) double` | `0` |  |
 | `MaxDurationSec` | `(1,1) double` | `Inf` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
 
@@ -2358,16 +3141,18 @@ Source: [pipeline/@EphysDataset/exportEpochs.m](https://github.com/dstolz/ephys_
                event     the events the epochs were cut around (source,
                          name, window, onsets, offsets, recordingRange, ...)
                trials    table, one row per epoch (EpochIndex, EpochOnset,
-                         EpochOffset, EpochDuration, EpochComplete, plus
-                         EventIndex or BehaviorRow and the behavior columns)
+                         EpochOffset, EpochDuration, EpochComplete,
+                         EpochArtifact, plus EventIndex or BehaviorRow
+                         and the behavior columns)
                signals   LFP / MUA / SPIKE / AUX: data [nTime x nEpochs x
                          nChan], t (seconds relative to the onset), fs,
                          labels, units, info
-               units     1 x nUnits: id, label, class, group, channel,
+               units     1 x nUnits: id, label, class, group, channel, quality,
                          times {1 x nEpochs}, counts
                detected  the same per detected channel, or []
                spikes    how the spike times are stamped
                behavior  the session and pairing the events came from, or []
+               artifacts the extract's artifact periods (info.artifacts)
                meta      provenance
     export   provenance: tool, created, dataset, sources, signals, window,
              nEpochs (the same struct as epochs.meta)
@@ -2377,13 +3162,17 @@ Source: [pipeline/@EphysDataset/exportEpochs.m](https://github.com/dstolz/ephys_
     File       target (default <outputFolder>/<Name>_epochs.mat)
     Overwrite  false (default): error if File exists
     MatVersion "-v7.3" (default) | "-v7"
-    Extract, Signals, Units, Groups, Detected, Events, EventSource,
-    EventLine, Times, Behavior, Window, OnsetRule, Incomplete, NonFinite,
-    SpikeTimeBase, Class, MinDurationSec, MaxDurationSec
-               as in EphysDataset.eventEpochs
+    Extract, Signals, Units, Groups, UnitQuality, Detected, Sources, Events,
+    EventSource, EventLine, Times, Behavior, Window, OnsetRule, Incomplete,
+    NonFinite, Artifacts, SpikeTimeBase, Class, MinDurationSec,
+    MaxDurationSec
+               as in EphysDataset.eventEpochs (Artifacts: "drop", the
+               default, leaves the epochs that touch an artifact period
+               out of the signals; "keep" only flags them)
 
   OUT fields: file, bytes, seconds, signals, nEpochs, nUnits,
-  nDetectedChannels, eventSource, eventName, window, sources.
+  nDetectedChannels, eventSource, eventName, window, nArtifact (epochs
+  that touch an artifact period), artifacts (Artifacts), sources.
 
   See also EphysDataset.eventEpochs, EphysDataset.exportChronux,
   EphysDataset.exportFieldTrip, ChronuxDataset.trials.
@@ -2408,11 +3197,14 @@ Source: [pipeline/@EphysDataset/exportFieldTrip.m](https://github.com/dstolz/eph
 | `Signals` | `(1,:) string` | `string.empty(1,0)` |  |
 | `Units` |  | `[]` |  |
 | `Groups` | `(1,:) string` | `["good" "mua"]` |  |
+| `UnitQuality` | `(1,1) logical` | `true` | units read with their quality metrics (EphysDataset.unitQuality) |
 | `Detected` |  | `true` |  |
+| `Sources` | `struct` | `struct()` |  |
 | `Events` | `(1,1) logical` | `true` |  |
 | `Overwrite` | `(1,1) logical` | `false` |  |
 | `MatVersion` | `(1,1) string` | `"-v7.3"` | `mustBeMember(opts.MatVersion, ["-v7.3", "-v7"])` |
 | `Validate` | `(1,1) logical` | `true` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
 
@@ -2431,25 +3223,285 @@ Source: [pipeline/@EphysDataset/exportFieldTrip.m](https://github.com/dstolz/eph
                 (data_AUX: accelerometer inputs, chanunit V), one trial
                 spanning the signal (label, time, trial [nChan x N], fsample,
                 sampleinfo, hdr, cfg). Each carries its own events at its own
-                rate in cfg.event, ready for ft_definetrial.
+                rate in cfg.event, ready for ft_definetrial: each onset on the
+                signal's sample nearest the recording sample that produced
+                it (FieldTripExport.event with EventFs = the recording rate).
+                The artifact periods erased before the signals were derived
+                are in cfg.artfctdef.preprocessing.artifact, [k x 2]
+                [begsample endsample] at the signal's rate on its
+                sampleinfo, the form ft_rejectartifact reads
+                (FieldTripExport.artifact); [] with none
     spike       FieldTrip spike structure of the sorted units (label,
                 timestamp in recording samples, hdr, cfg) or []
     spikeDetected  the same for threshold-detected spikes (one "unit" per
                 channel) or []
     event       FieldTrip event struct array at the recording rate
     export      provenance: tool, created, dataset, sources, signals,
-                validation (per structure: ok / message)
+                eventFs (the recording rate), artifacts (the extract's
+                info.artifacts: the periods in seconds), validation (per
+                structure: ok / message)
 
   Options
   -------
-    File, Extract, Signals, Units, Groups, Detected, Events, Overwrite,
-    MatVersion   as in exportChronux
+    File, Extract, Signals, Units, Groups, UnitQuality, Detected, Sources,
+    Events, Overwrite, MatVersion   as in exportChronux (the quality
+    metrics ride in spike.hdr.orig, the units struct)
     Validate   true (default): when FieldTrip is on the path run
                ft_datatype_raw / ft_datatype_spike on the structures and
                record the outcome (warn on failure); no-op otherwise
 
   See also FieldTripExport, EphysDataset.exportChronux, EphysDataset.toMat,
   EphysDataset.spikesToMat, EphysDataset.readSortedUnits.
+```
+
+</details>
+
+##### EphysDataset.exportKCSD
+
+```matlab
+out = exportKCSD(obj, opts)
+```
+
+Write this dataset's LFP and probe geometry for kCSD-python.
+
+Source: [pipeline/@EphysDataset/exportKCSD.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/exportKCSD.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `File` | `(1,1) string` | `""` |  |
+| `Extract` |  | `""` |  |
+| `ProbeFile` | `(1,1) string` | `""` |  |
+| `Dim` |  | `"auto"` |  |
+| `Sources` | `struct` | `struct()` |  |
+| `Events` | `(1,1) logical` | `true` |  |
+| `Overwrite` | `(1,1) logical` | `false` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
+
+<details><summary>Help text</summary>
+
+```text
+  OUT = ds.exportKCSD(Name=Value) writes the derived LFP and the probe
+  positions of its channels to one NumPy .npz whose arrays go straight
+  into kCSD-python's estimators (https://github.com/Neuroinflab/kCSD-python)
+  outside this app:
+
+      import json, numpy as np
+      from kcsd import KCSD1D, KCSD2D
+      d = np.load("<Name>_kcsd.npz")
+      i0 = d["event_onset_sample"][0]              # e.g. one stimulus onset
+      seg = d["pots"][:, i0 - 50 : i0 + 200]       # [n_ele x n_time] mV
+      K = KCSD1D if d["ele_pos"].shape[1] == 1 else KCSD2D
+      k = K(d["ele_pos"], seg, sigma=0.3)          # mm, mV, S/m
+      meta = json.loads(d["meta"].item())
+
+  Packaging is done by KCSDExport; Python is never needed here. Only the
+  LFP is written (kCSD estimates the sources of the LFP); sorted units,
+  detected spikes and behavior have their own exports.
+
+  Arrays in the file (n = electrodes, N = LFP samples)
+  ------------------
+    ele_pos     [n x dim] float64, mm: dim 1 = position along the shank
+                (the probe's yc), dim 2 = (xc, yc). Electrodes are the LFP
+                channels on the probe less the interpolated bad channels,
+                in probe order (by shank, top of the shank down, left to
+                right). See KCSDExport.electrodes
+    pots        [n x N] float32, mV; sample i (0-based) at t = i/fs s on
+                the continuous clock (the extract's row i+1)
+    fs          0-d float64, the LFP rate (Hz)
+    label, shank, x_um, y_um, extract_column, recording_channel   [n]
+                per electrode (the column and channel are 1-based: the
+                LFP column of the MATLAB extract and the amplifier channel)
+    excluded_label, excluded_recording_channel, excluded_reason   the LFP
+                channels left out and why
+    event_names [L] the dig-in lines; event_line [n_ev] 0-based index into
+                it; event_onset_s / event_offset_s seconds (t = row/eventFs
+                on the recording clock); event_onset_sample /
+                event_offset_sample int64 0-based LFP samples,
+                round((t - 1/eventFs)*fs), sorted by onset
+    artifact_s  [k x 2] the artifact periods erased before the LFP was
+                derived, [tStart tEnd) s; artifact_samples [m x 2] int64
+                0-based [start stop) samples every period touches, merged
+    meta        0-d unicode JSON: tool, created, dataset, sourceFolder,
+                sources (extractFile, probeFile), units, the LFP filter
+                and reference, eventFs, dim and the time conventions
+
+  Options
+  -------
+    File       target (default <outputFolder>/<Name>_kcsd.npz)
+    Extract    "" (default: <outputFolder>/<Name>_extract.mat, else the
+               per-type <Name>_extract_LFP.mat), other extract file(s),
+               or a toMat-shaped struct (Y, events, info) holding LFP
+    ProbeFile  "" (default: the dataset's ProbeFile) or the probe .json the
+               dataset is used with (EphysPipeline.probeFor: its own, a
+               rule's or the default probe). kCSD needs the positions, so
+               there is no export without a probe
+    Dim        "auto" (default: 1 on a single column of one shank, else 2)
+               | 1 | 2
+    Sources    provenance to record for an extract passed as a struct
+               (extractFile)
+    Events     true (default) | false
+    Overwrite  false (default): error if File exists
+
+  OUT: file, bytes, seconds, signals ("LFP"), nElectrodes, dim,
+  nExcluded, excluded (table: column, recordingChannel, label, reason),
+  nEvents, probeFile, sources.
+
+  The .npz is written as "~<name>.partial.npz" next to File and renamed
+  into place once complete.
+
+  See also KCSDExport, writeNPZ, EphysDataset.channelLayout,
+  EphysDataset.exportChronux, EphysDataset.exportFieldTrip.
+```
+
+</details>
+
+##### EphysDataset.exportNWB
+
+```matlab
+out = exportNWB(obj, opts)
+```
+
+Write this dataset as a Neurodata Without Borders (NWB 2) file, with pynwb.
+
+Source: [pipeline/@EphysDataset/exportNWB.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/exportNWB.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `File` | `(1,1) string` | `""` |  |
+| `Extract` |  | `""` |  |
+| `Signals` | `(1,:) string` | `string.empty(1,0)` |  |
+| `Units` |  | `[]` |  |
+| `Groups` | `(1,:) string` | `["good" "mua"]` |  |
+| `UnitQuality` | `(1,1) logical` | `true` |  |
+| `Detected` |  | `false` |  |
+| `Sources` | `struct` | `struct()` |  |
+| `Events` | `(1,1) logical` | `true` |  |
+| `Trials` | `(1,1) logical` | `true` |  |
+| `Behavior` |  | `""` |  |
+| `ProbeFile` | `(1,1) string` | `""` |  |
+| `Metadata` | `(1,1) struct` | `struct()` |  |
+| `PythonExe` | `(1,1) string` | `""` |  |
+| `CondaEnv` | `(1,1) string` | `""` |  |
+| `Inspect` | `(1,1) logical` | `true` |  |
+| `KeepStaging` | `(1,1) logical` | `false` |  |
+| `StageOnly` | `(1,1) logical` | `false` |  |
+| `Overwrite` | `(1,1) logical` | `false` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
+
+<details><summary>Help text</summary>
+
+```text
+  OUT = ds.exportNWB(Name=Value) writes <outputFolder>/<Name>.nwb:
+    electrodes          one row per amplifier channel that the exported
+                        signals or the units use, in recording order: the
+                        electrode group of its probe shank ("shank<k>";
+                        "unmapped" off the probe; "electrodes" without a
+                        probe), its site on the probe (rel_x, rel_y, um;
+                        only with a probe, NaN off it), channel_name (the
+                        native name), recording_channel (1-based) and
+                        interpolated (the Signals step replaced it as a
+                        bad channel); location Metadata.Location, else
+                        "unknown"
+    processing/ecephys  LFP in an LFP container; MUA and SPIKE each in a
+                        FilteredEphys container. Each is an
+                        ElectricalSeries of the extract's samples as they
+                        are (float32 microvolts), with conversion 1e-6 to
+                        volts, the signal's rate and starting_time 0, so
+                        sample i (0-based) is at i / rate s on the
+                        continuous clock. filtering lists the importOptions
+                        that made the signal, exactly
+    acquisition/AUX     the accelerometer inputs, volts, as a TimeSeries
+    units               the sorted units: spike_times (s, the continuous
+                        clock), id (the cluster id), electrodes (the peak
+                        channel's row), class, sort_label (the phy /
+                        Kilosort label), label, channel_name,
+                        peak_channel, shank, x_um / y_um (template centre),
+                        amplitude, contam_pct and, with UnitQuality, the
+                        quality metrics under SpikeInterface's names
+                        (firing_rate, isi_violations_ratio,
+                        isi_violations_count, presence_ratio,
+                        amplitude_cutoff, snr, drift_ptp, drift_std,
+                        drift_mad); resolution 1 / Fs
+    trials              the paired Epsych2 trials of the behavior file:
+                        start_time / stop_time from TrialOnset /
+                        TrialOffset, plus every column with one number,
+                        logical or text per trial (parameters, response
+                        code, PairingFlag, the pairing's sample columns;
+                        the names start_time, stop_time, id, tags and
+                        timeseries get "behavior_" in front). Trials
+                        without a paired interval are left out
+                        (OUT.nTrialsLeftOut); columns of other shapes are
+                        listed in OUT.trialColumnsLeftOut
+    intervals/<line>    each digital line's pulses (TimeIntervals); a
+                        line without one makes no table
+    invalid_times       the artifact periods the Signals step erased
+    general             session_description, session_start_time (the
+                        recording's start in Metadata.TimeZone),
+                        session_id = Name, the subject, experimenter, lab
+                        and institution (Metadata), notes = the provenance
+                        as JSON, source_script = the code version
+
+  One clock. The digital inputs count rows (t = row/Fs) while signals and
+  spikes put row r at (r-1)/Fs. NWB holds one clock, so every trial and
+  pulse time t is moved to the continuous clock: (round(t*Fs) - 1)/Fs,
+  the time of the recording sample that produced it (epochTable's
+  t0Continuous). The artifact periods already are on that clock.
+  Threshold-detected spikes are not exported: NWB has no table for them.
+
+  How. MATLAB writes the data to a staging folder next to the file:
+  stage.json (the structure and every text), stage.npz (every number, as
+  held: writeNPZ) and one <SIG>.npy per signal. nwb_export.py (next to
+  this file) then runs in Python. pynwb builds the file, written as
+  "~<name>.partial.nwb" and renamed when complete, and nwbinspector checks
+  it: pynwb's schema validation and the NWB best practices. The staging
+  folder needs as much disk as the signals and is deleted afterwards
+  (KeepStaging=true keeps it). It needs a Python with pynwb and
+  nwbinspector (pipeline/INSTALL.md); no MATLAB toolbox.
+
+  Options
+    File          target (default <outputFolder>/<Name>.nwb)
+    Extract, Signals, Units, Groups, UnitQuality, Sources, Events
+                  as in exportChronux (Detected is accepted and ignored)
+    Trials        true (default): the paired trials of Behavior
+    Behavior      "" (default: <outputFolder>/<Name>_behavior.mat when it
+                  exists, else no trials), a behavior .mat file, or a
+                  behaviorStruct
+    ProbeFile     "" (the dataset's) or the probe .json that places the
+                  electrodes (EphysPipeline.probeFor)
+    Metadata      struct of NWB metadata, the pipeline config's Export.NWB
+                  fields: SessionDescription, ExperimentDescription,
+                  Experimenter, Lab, Institution, Keywords, Location,
+                  SubjectId, Species, Sex, Age, SubjectDescription,
+                  Strain, Genotype, TimeZone (IANA name; "" = this
+                  computer's) and SessionStartTime ("yyyy-MM-dd
+                  HH:mm:ss"; "" = the recording's start: AcqDate, else
+                  the name pattern's). Fields left "" are not written;
+                  nothing is made up for them
+    PythonExe, CondaEnv   the Python to run ("" = the dataset's
+                  PythonExe / CondaEnv)
+    Inspect       true (default): run nwbinspector
+    KeepStaging   false
+    StageOnly     false: true writes the staging folder and stops there
+                  (no Python; OUT.stage names the folder, which is kept)
+    Overwrite     false: error if File exists
+    Provenance    ephysProvenance() of the run writing it ([] = made here)
+
+  OUT: file, bytes, seconds, signals, nElectrodes, nUnits, nTrials,
+  nTrialsLeftOut, trialColumnsLeftOut, nEventLines, sessionStartTime,
+  inspector (table: importance, check, message, objectType, objectName,
+  location; none without Inspect), inspectorFile, versions (Python's
+  packages), sources, command, stage (the staging folder when kept). The nwbinspector findings are written to
+  <name>_nwbinspector.json next to the file. Those of importance ERROR,
+  PYNWB_VALIDATION or CRITICAL warn (EphysDataset:exportNWB:Inspector).
+  A missing subject's species, sex or age is CRITICAL or a best-practice
+  violation for nwbinspector, so give them in Metadata.
+
+  Errors: EphysDataset:exportNWB:Exists, :NoPython, :ScriptMissing,
+  :NoStartTime, :BadTimeZone, :NoBehavior, :Python (the driver failed:
+  its message), and resolveExportInputs'.
+
+  See also EphysDataset.exportChronux, EphysDataset.exportFieldTrip,
+  EphysDataset.exportKCSD, writeNPZ, ephysProvenance.
 ```
 
 </details>
@@ -2480,7 +3532,11 @@ Source: [pipeline/@EphysDataset/filterContinuous.m](https://github.com/dstolz/ep
 ```text
   Y = ds.filterContinuous(X) high-pass filters X (default 300 Hz) using a
   zero-phase 4th-order Butterworth design and FILTFILT, applied column-wise
-  (time down the rows, channels across the columns).
+  (time down the rows, channels across the columns). A cut-off below 0.5%
+  of Nyquist (or Order > 4) is applied as second-order sections, which stay
+  stable far below the sample rate (1 Hz, or a [1 300] band at 20-30 kHz),
+  where the transfer-function form loses precision or produces NaN; above
+  that the transfer function is exact and ~3x faster, so it is used there.
 
   Y = ds.filterContinuous(X, opts) with name-value options:
     Type    "highpass" | "lowpass" | "bandpass"   (default "highpass")
@@ -2497,9 +3553,9 @@ Source: [pipeline/@EphysDataset/filterContinuous.m](https://github.com/dstolz/ep
   integer data as a signed or floating-point type (high-pass output is
   bipolar and would clip at zero).
 
-  Requires the Signal Processing Toolbox (BUTTER, FILTFILT).
+  Requires the Signal Processing Toolbox (BUTTER, ZP2SOS, SOS2TF, FILTFILT).
 
-  See also BUTTER, FILTFILT, EphysDataset.toBin.
+  See also BUTTER, ZP2SOS, FILTFILT, EphysDataset.toBin.
 ```
 
 </details>
@@ -2545,6 +3601,69 @@ True when the sorting results dir holds a params.py
 
 </details>
 
+##### EphysDataset.intervalRows
+
+```matlab
+rows = intervalRows(iv, Fs, nRows)
+```
+
+The rows of a signal at any rate that periods touch.
+
+<details><summary>Help text</summary>
+
+```text
+  ROWS = EphysDataset.intervalRows(IV, FS, NROWS) returns the
+  [first last] 1-based rows of a signal at FS (row r at
+  (r-1)/FS, NROWS rows) whose sample period [(r-1)/FS, r/FS)
+  overlaps a [k x 2] second period of IV, merged where they
+  touch. At the recording rate that is artifactSamples' rows for
+  periods on the sample grid; at a derived rate every row the
+  period falls in is kept, so a period shorter than one row is
+  never lost.
+```
+
+</details>
+
+##### EphysDataset.isOwnSource
+
+```matlab
+tf = isOwnSource(obj, folder)
+```
+
+Whether FOLDER, the source folder an output recorded, is this recording's.
+
+<details><summary>Help text</summary>
+
+```text
+  TF = ds.isOwnSource(FOLDER) for the sourceFolder in an output's
+  provenance (conversion / export) or the source_folder of a .bin
+  sidecar: true when it is Folder, or ends with the dataset's
+  DatasetKey (its folder below the project root), so outputs still
+  count after the project moved to another drive or root. Without
+  a key (no project, or the root itself) the folder's name is
+  compared. False for another recording's folder: for the dataset
+  mouse2/rec, the outputs of mouse1/rec, whose files have the same
+  names. See DatasetOutputs.
+```
+
+</details>
+
+##### EphysDataset.isRecordingFile
+
+```matlab
+tf = isRecordingFile(obj, files)
+```
+
+True when any of FILES (full paths) is one of the recording's own files.
+
+<details><summary>Help text</summary>
+
+```text
+  The reader's Files, below Folder. See BinFile.
+```
+
+</details>
+
 ##### EphysDataset.isTorchDevice
 
 ```matlab
@@ -2574,10 +3693,8 @@ Default Kilosort4 run folder (outputFolder/kilosort4).
 <details><summary>Help text</summary>
 
 ```text
-  This is the folder runKilosort / runSpikeInterface write their
-  bookkeeping into. The phy/npy output may live one or two levels
-  deeper for the SpikeInterface engine; use kilosortResultsDir to
-  locate the actual results.
+  This is the folder runKilosort writes the run files and the
+  phy/npy output into.
 ```
 
 </details>
@@ -2593,13 +3710,10 @@ Folder that actually holds the KS4 phy output.
 <details><summary>Help text</summary>
 
 ```text
-  Kilosort4's native files (params.py, spike_*.npy, templates.npy,
-  cluster_*.tsv) sit directly in kilosortDir() for the legacy
-  run_ks4.py engine, but SpikeInterface's run_sorter nests them
-  under <kilosortDir>/si/sorter_output. Return the first candidate
-  that contains a params.py (deepest/most-specific first), so phy,
-  the Review tab, and hasPhyOutput find the results for either
-  engine. Falls back to kilosortDir() when nothing is found yet.
+  Kilosort4's files (params.py, spike_*.npy, templates.npy,
+  cluster_*.tsv) sit directly in kilosortDir(), so this is
+  kilosortDir(); phy, the Review tab and hasPhyOutput go through
+  it.
 ```
 
 </details>
@@ -2610,7 +3724,7 @@ Folder that actually holds the KS4 phy output.
 result = launchSorting(obj, result, opts)
 ```
 
-Start a Kilosort4 run that runKilosort / runSpikeInterface prepared.
+Start a Kilosort4 run that runKilosort prepared.
 
 Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/launchSorting.m)
 
@@ -2627,13 +3741,12 @@ Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys
 
 ```text
   RESULT = ds.launchSorting(RESULT) starts the run described by RESULT,
-  the struct ds.runKilosort(Launch=false) or
-  ds.runSpikeInterface(Launch=false) returned once every file of the run
-  (the .bin included) was written. Keeping the two apart lets a caller
+  the struct ds.runKilosort(Launch=false) returned once every file of the
+  run (the .bin included) was written. Keeping the two apart lets a caller
   write a run's files, then start it later: EphysPipeline.runSorting
   waits for a free slot in between, and the app's monitor starts queued
-  runs as slots free. runKilosort / runSpikeInterface call this
-  themselves unless Launch=false.
+  runs as slots free. runKilosort calls this itself unless
+  Launch=false.
 
   Options
     Wait    (1,1) logical  block until Kilosort4 finishes (default true).
@@ -2650,13 +3763,29 @@ Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys
   The run folder's ks4_status.json and exit marker are deleted first, so
   they reflect this run only. A background run leaves an empty
   EphysDataset.SortExitMarker beside its status once its process exits
-  (EphysDataset.sortRunState).
+  (EphysDataset.sortRunState). On Windows it is started through a batch
+  file written to the run folder, ks4_launch.cmd, so that paths with & or
+  ^ in them survive; a launcher that does not start writes the exit marker
+  and throws EphysDataset:launchSorting:LaunchFailed.
+
+  Kilosort4 overwrites its own output in the results folder but not the
+  curation of an earlier sort there, and its cluster ids start again at
+  0, so that sort's notes and phy labels would land on unrelated units.
+  They are moved first into <results folder>\previous_<yyyyMMdd_HHmmss>
+  (never deleted): cluster_notes.tsv, phy's cluster_group.tsv (header
+  "cluster_id<TAB>group"; Kilosort4's own copy of cluster_KSLabel.tsv
+  stays), cluster_info.tsv, any other cluster_*.tsv but Kilosort4's
+  cluster_KSLabel / ContamPct / Amplitude, and phy's .phy cache. Phy's
+  merges and splits live in spike_clusters.npy, which the new sort
+  replaces. When a file cannot be moved (phy has the folder open), the
+  ones already moved go back and EphysDataset:launchSorting:SetAsideFailed
+  is thrown before anything starts.
 
   RESULT comes back with command (as run, --device included), status,
-  wait, background, device and launched (true) set.
+  wait, background, device, launched (true) and previousDir (the
+  previous_* folder, "" when there was nothing to move) set.
 
-  See also EphysDataset.runKilosort, EphysDataset.runSpikeInterface,
-  EphysDataset.sortRunState, waitForSortingSlot.
+  See also EphysDataset.runKilosort, EphysDataset.sortRunState, waitForSortingSlot.
 ```
 
 </details>
@@ -2689,8 +3818,10 @@ Snapshot of this dataset (metadata, probe, channel
 
 ```text
   exclusions, .bin and Kilosort4 output state) ready for jsonencode.
-  The filesystem inventory (.bin / probe / kilosort4 runs) is taken
-  from the DatasetTracker so the manifest and the GUI tables agree.
+  The kilosort block describes the run in kilosortDir()
+  (DatasetTracker.kilosortRunAt, as the GUI tables do). The
+  associations (probe, sorting, behavior) are written as recorded,
+  with "exists" saying whether their file or folder is there now.
 ```
 
 </details>
@@ -2721,6 +3852,11 @@ Source: [pipeline/@EphysDataset/manualArtifactMask.m](https://github.com/dstolz/
   seconds). SAMPLEOFFSET is the number of samples that precede this block in
   the whole recording, so the absolute (0-based) sample index of row k is
   SAMPLEOFFSET + k - 1 and its time is that divided by FS.
+
+  A period [a b] is half-open on that clock: it covers samples
+  round(a*FS) .. round(b*FS) - 1, the samples a detectArtifacts interval
+  came from (EphysDataset.artifactSamples). So every route (.bin blanking,
+  the derived signals, spike rejection) removes the same samples.
 
   MASK = ds.manualArtifactMask(NSAMP, SAMPLEOFFSET, FS, IV) masks the
   recording-relative [k x 2] second intervals IV instead of ManualArtifacts.
@@ -2770,7 +3906,7 @@ Source: [pipeline/@EphysDataset/matrixToBin.m](https://github.com/dstolz/ephys_a
   Options
   -------
     BinFile        (1,1) string  output path (default ds.BinFile)
-    Scale          (1,1) double  default ds.Scale
+    Scale          (1,1) double  default ds.binScale(Dtype) (see toBin)
     Offset         (1,1) double  default 0
     Dtype          string        default ds.Dtype
     Fs             (1,1) double  default ds.Fs
@@ -2778,7 +3914,101 @@ Source: [pipeline/@EphysDataset/matrixToBin.m](https://github.com/dstolz/ephys_a
     ChannelsAreRows logical      true if X is [nChan x nSamples] (default false)
     WriteMeta      logical       default true
 
+  Like toBin, it refuses (EphysDataset:matrixToBin:WouldOverwriteRecording)
+  a BinFile or JSON sidecar that is one of the recording's own files.
+
   See also MATRIX2KILOSORT, EphysDataset.toBin, EphysDataset.readData.
+```
+
+</details>
+
+##### EphysDataset.measureArtifacts
+
+```matlab
+M = measureArtifacts(obj, X, rows, opts)
+```
+
+Score a stretch of signal with every artifact detection method.
+
+Source: [pipeline/@EphysDataset/measureArtifacts.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/measureArtifacts.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `X` | `double` | *(required)* |  |
+| `rows` | `(:,1)` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Fs` | `(1,1) double` | `NaN` |  |
+| `Thresholds` | `(1,4) double` | `NaN(1, 4)` |  |
+| `RmsWindowMs` | `(1,1) double` | `NaN` |  |
+| `MinChannels` | `(1,1) double` | `2` | `mustBeInteger, mustBePositive` |
+| `Channels` | `(1,:) double` | `NaN` |  |
+| `CommonModeX` | `double` | `[]` |  |
+| `CommonMode` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  M = ds.measureArtifacts(X, ROWS) scores the rows ROWS (logical
+  [nSamples x 1], or row indices) of the [nSamples x nChan] signal X
+  (microvolts) with each method detectArtifacts has, the baselines (median
+  / MAD) taken over all of X as detection takes them over its chunk, and
+  says whether each method would flag the stretch. Display only: nothing
+  is written. The Artifacts tab measures a stretch dragged over its plot
+  with it (Measure), against the window drawn.
+
+  Options
+  -------
+    Fs           sample rate (Hz); defaults to ds.Fs
+    Thresholds   [rms mad microvolts commonmode]; NaN entries take
+                 detectArtifacts' defaults (9, 8, 1500, 1500)
+    RmsWindowMs  running-RMS window (ms); NaN = ~1 ms
+    MinChannels  channels that must exceed together (default 2)
+    Channels     columns of X that take part (default NaN: all); the
+                 others report NaN and count toward nothing
+    CommonModeX  the same samples unreferenced, for "commonmode" (a
+                 common reference subtracts the very mean it looks for);
+                 default [] = X itself
+    CommonMode   false when no unreferenced signal is to hand: the
+                 "commonmode" row then reports NaN (default true)
+
+  M struct
+  --------
+    nSamples, durationSec, nChan
+    rmsUV, peakUV, p2pUV   [1 x nChan] RMS, peak |x| and peak-to-peak of the
+                           stretch (microvolts)
+    methods  struct array, one per method (rms, mad, microvolts, commonmode):
+      method, label, unit ("SD" or "uV"), threshold, rmsWindowMs (rms only)
+      channelPeak   [1 x nChan] the method's peak statistic in the stretch
+                    (commonmode: one value repeated; NaN when left out)
+      peak          its largest over the channels taking part
+      channelsOver  channels whose peak exceeds the threshold
+                    (commonmode: 1 or 0)
+      fraction      share of the stretch's samples the method flags
+                    (MinChannels applied; no stitching or padding)
+      flags         true when it flags any sample of the stretch
+
+  See also EphysDataset.detectArtifacts, EphysDataset.analyzeArtifacts.
+```
+
+</details>
+
+##### EphysDataset.mergeIntervals
+
+```matlab
+iv = mergeIntervals(iv)
+```
+
+Sorted union of [k x 2] half-open second intervals.
+
+<details><summary>Help text</summary>
+
+```text
+  Overlapping or touching periods ([a b) and [b c)) become one;
+  empty ones are dropped. Returns zeros(0, 2) for none. The rule
+  of artifactIntervals, for callers that merge cached automatic
+  detections with the manual periods.
 ```
 
 </details>
@@ -2828,6 +4058,83 @@ Source: [pipeline/@EphysDataset/nameIdentity.m](https://github.com/dstolz/ephys_
 
 </details>
 
+##### EphysDataset.noiseLevels
+
+```matlab
+nl = noiseLevels(obj, opts)
+```
+
+Per-channel background noise level over the whole recording.
+
+Source: [pipeline/@EphysDataset/noiseLevels.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/noiseLevels.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Files` | `(1,:) string` | `string.empty(1,0)` |  |
+| `ChannelOrder` | `(1,:) double` | `[]` | `mustBeInteger, mustBePositive` |
+| `Filter` | `(1,1) logical` | `false` |  |
+| `FilterType` | `(1,1) string` | `"highpass"` | `mustBeMember(opts.FilterType, ["highpass","lowpass","bandpass"])` |
+| `FilterCutoff` | `(1,:) double` | `300` | `mustBePositive` |
+| `FilterOrder` | `(1,1) double` | `4` | `mustBeInteger, mustBePositive` |
+| `Reference` | `(1,1) logical` | `true` |  |
+| `MaxChunks` | `(1,1) double` | `Inf` | `mustBePositive` |
+| `MaxChunkSamples` | `(1,1) double` | `NaN` |  |
+| `UseParallel` | `(1,1) logical` | `false` |  |
+| `MaxWorkers` | `(1,1) double` | `NaN` |  |
+| `ProgressFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  NL = ds.noiseLevels() streams the recording one chunk at a time (the same
+  streamPlan loop as analyzeArtifacts and toBin, so only one chunk is ever in
+  memory) and returns the per-channel level of the noise the Gaussian
+  artifact fill is drawn from (blankArtifacts(Fill="noise"),
+  ArtifactConfig.Fill). Nothing is written.
+
+  The estimate is robust and covers the whole recording: each chunk
+  contributes its per-channel median and robust SD (1.4826 x MAD), and the
+  levels reported are the medians of those across every chunk. A robust
+  statistic is what makes the level the recording's *background* noise: the
+  artifacts being erased, however large, do not inflate it, so no artifact
+  detection is needed here.
+
+  Options
+  -------
+    Files          (1,:) string  subset/order of files (default: all)
+    ChannelOrder   (1,:) double  1-based reorder/subset of amplifier channels
+    Filter         (1,1) logical  filter each chunk before measuring (default
+                   false). The level must describe the signal the fill will
+                   sit in, so measure on the band the data is written in:
+                   toBin passes its own write filter when it filters, and a
+                   high-pass at ArtifactConfig.NoiseBandHz (the spike band a
+                   sorter works in) when it does not.
+    FilterType     "highpass"|"lowpass"|"bandpass" (default "highpass")
+    FilterCutoff   scalar or [lo hi] Hz  (default 300)
+    FilterOrder    (1,1) double          (default 4)
+    Reference      (1,1) logical  measure the common-referenced signal
+                   (default true: what readChunkUV returns, the signal the
+                   fill sits in); false measures the recording as stored
+                   (suggestReferenceExclude)
+    MaxChunks      (1,1) double  read at most this many chunks, spread evenly
+                   over the recording (default Inf: every chunk)
+    MaxChunkSamples (1,1) double  cap on samples per chunk (split formats)
+    UseParallel    (1,1) logical  run the chunks on a process pool (default
+                   false); the result is identical, and the rules and the
+                   memory cap on workers are those of detectSpikes
+    MaxWorkers     (1,1) double  cap on chunks in flight (NaN = automatic)
+    ProgressFcn    function handle  ProgressFcn(i, nChunks, chunkName)
+
+  Output NL struct: sigma [1 x nChan] robust SD in microvolts, center
+  [1 x nChan] median in microvolts, nChan, channelNames, nChunks, nSamples,
+  fs, filtered, filterType, filterCutoff, filterOrder, method ("mad").
+
+  See also EphysDataset.blankArtifacts, EphysDataset.toBin,
+  EphysDataset.analyzeArtifacts.
+```
+
+</details>
+
 ##### EphysDataset.normalizeArtifactConfig
 
 ```matlab
@@ -2843,24 +4150,6 @@ Fill missing fields from the defaults.
   saved before a field such as RmsWindowMs was added) by merging
   the given struct onto defaultArtifactConfig; unknown extra
   fields are dropped.
-```
-
-</details>
-
-##### EphysDataset.normalizeSIConfig
-
-```matlab
-cfg = normalizeSIConfig(cfg)
-```
-
-Fill missing fields from the SI defaults.
-
-<details><summary>Help text</summary>
-
-```text
-  Tolerates partial/stale SIConfig structs (e.g. a project saved
-  before a field was added) by merging onto defaultSIConfig; unknown
-  extra fields are dropped.
 ```
 
 </details>
@@ -2912,6 +4201,29 @@ A DatasetOutputs over this dataset's processed files.
 
 </details>
 
+##### EphysDataset.overlapsIntervals
+
+```matlab
+tf = overlapsIntervals(tStart, tStop, iv)
+```
+
+Which [tStart tStop] windows touch a period.
+
+<details><summary>Help text</summary>
+
+```text
+  TF = EphysDataset.overlapsIntervals(TSTART, TSTOP, IV) is true
+  for each window (closed, seconds) that overlaps one of the
+  half-open [k x 2] second periods IV: a <= tStop and b > tStart.
+  Windows and periods on the same clock (the continuous one,
+  row r at (r-1)/Fs, for artifact periods). The edges are
+  compared 1 ns apart, far below a sample, so a window edge
+  that should equal a period edge but is one rounding off it
+  (0.3 - 0.1 vs 0.2) counts as equal.
+```
+
+</details>
+
 ##### EphysDataset.pairTrials
 
 ```matlab
@@ -2942,8 +4254,13 @@ Source: [pipeline/@EphysDataset/pairTrials.m](https://github.com/dstolz/ephys_an
   exactly as approved. Nothing is written; see setTrialPairing to record or
   approve a result.
 
+  Trials from a TDT block's epocs (behaviorSource "epocs") are paired the
+  same way, with the intervals of the trial store's own event line, so
+  they pair one to one; such a new result is "approved" (autoApproved).
+
   P is the pairEpsychTrials struct plus
     status       "approved" | "unreviewed" (recorded or new)
+    source       "epsych2" | "epocs" (behaviorSource)
     autoApproved true when the recorded approval was automatic
                  (autoApproveTrialPairing)
     recorded     true when the cuts came from TrialPairing
@@ -2977,14 +4294,18 @@ Source: [pipeline/@EphysDataset/pairTrials.m](https://github.com/dstolz/ephys_an
 ch = parseChannelList(s)
 ```
 
-Parse "1,3,5-8" / "1 3 5:8" / [] into channel indices.
+Parse "1,3,5-8" / "1 3 5:8" / "[1:4 9]" / [] into channel indices.
 
 <details><summary>Help text</summary>
 
 ```text
-  Accepts a char/string spec (commas, spaces, colon or hyphen
-  ranges) or a numeric vector. Returns a sorted, unique row vector
-  of positive integers (empty when nothing valid is given).
+  Accepts a numeric vector, or text of numbers and ranges
+  separated by commas, semicolons or spaces, optionally in
+  brackets: N, N-M or N:M (inclusive), N:S:M or N-S-M (step S).
+  The text is parsed, never evaluated (it comes from manifests
+  and edit fields). Returns a sorted, unique row vector of
+  positive integers; empty when nothing is given or any part is
+  not of that form.
 ```
 
 </details>
@@ -3017,13 +4338,87 @@ Source: [pipeline/@EphysDataset/parseLineNames.m](https://github.com/dstolz/ephy
 
 </details>
 
+##### EphysDataset.pathKey
+
+```matlab
+k = pathKey(p)
+```
+
+Paths as comparable keys: "/" separators, no trailing
+
+<details><summary>Help text</summary>
+
+```text
+  separator, lower case on Windows (whose paths ignore case).
+```
+
+</details>
+
+##### EphysDataset.phyCurated
+
+```matlab
+tf = phyCurated(resultsDir)
+```
+
+True when phy saved the unit labels in RESULTSDIR.
+
+<details><summary>Help text</summary>
+
+```text
+  phy writes cluster_group.tsv with the header
+  "cluster_id<TAB>group". Kilosort4 (4.1.7) also writes a
+  cluster_group.tsv on every run - a copy of cluster_KSLabel.tsv
+  that keeps the "KSLabel" header - so only the header tells a
+  curated sort. Only the first line is read.
+```
+
+</details>
+
+##### EphysDataset.prepareReference
+
+```matlab
+tf = prepareReference(obj)
+```
+
+Settle the channels of the common reference before a read.
+
+Source: [pipeline/@EphysDataset/prepareReference.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/prepareReference.m)
+
+<details><summary>Help text</summary>
+
+```text
+  TF = ds.prepareReference() is called by every streaming entry point
+  (toBin, artifactIntervals, analyzeArtifacts, noiseLevels, detectSpikes)
+  and by deriveSignals
+  before it reads, so a reference is never taken over a channel list that
+  changes mid-run or is worked out again on every parallel worker. When
+  ArtifactConfig.Reference is "car" / "cmr" and ReferenceExclude was never
+  set (ReferenceExcludeSource ""), it takes suggestReferenceExclude's
+  channels, marks them "suggested" and writes the manifest so the choice
+  can be reviewed (Artifacts tab). TF is true when it did so.
+
+  A suggestion that would leave fewer than MinReferenceChannels (5)
+  channels in the reference is not applied: it warns
+  (EphysDataset:prepareReference:SuggestionNotApplied) and leaves no channel
+  out, still marked "suggested" so it is not worked out again on every
+  read. Review the noise floors and set ReferenceExclude by hand then.
+
+  A reference over fewer than MinReferenceChannels (5) channels warns: one
+  large unit can then dominate the average and appear on every channel
+  (Ludwig et al. 2009).
+
+  See also EphysDataset.suggestReferenceExclude, EphysDataset.applyReference.
+```
+
+</details>
+
 ##### EphysDataset.readBehavior
 
 ```matlab
 [trials, info, meta] = readBehavior(obj)
 ```
 
-Load the Epsych2 session associated with this dataset.
+Load the trials of this dataset: its Epsych2 session, or its TDT epocs.
 
 Source: [pipeline/@EphysDataset/readBehavior.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/readBehavior.m)
 
@@ -3032,11 +4427,19 @@ Source: [pipeline/@EphysDataset/readBehavior.m](https://github.com/dstolz/ephys_
 ```text
   [TRIALS, INFO, META] = ds.readBehavior() is readEpsychSession on
   ds.BehaviorFile (set it directly, through the manifest, or with the
-  pipeline's behavior step / the app's Project tab). Errors with
-  EphysDataset:readBehavior:NoFile when none is associated.
+  pipeline's behavior step / the app's Project tab). Without a session,
+  a TDT block whose TrialConfig.TrialLine is one of its epoc stores gives
+  the trials (behaviorSource "epocs"): one per epoc of that store on the
+  stream, in order, with a column per epoc store (the trial store's
+  values, and each other store's value at the trial's onset, NaN when
+  none is active; not "Tick"), in the same shapes as readEpsychSession:
+  INFO.Source is "TDT epocs" and INFO.WriteParams lists the parameter
+  columns; META.file is "" and META.responseCodeField "" (no response
+  codes). Errors with EphysDataset:readBehavior:NoFile when there is
+  neither.
 
-  See also readEpsychSession, EphysDataset.behaviorStruct,
-  matchEpsychSession.
+  See also readEpsychSession, EphysDataset.behaviorSource,
+  TDTReader.epocTrials, EphysDataset.behaviorStruct, matchEpsychSession.
 ```
 
 </details>
@@ -3044,10 +4447,30 @@ Source: [pipeline/@EphysDataset/readBehavior.m](https://github.com/dstolz/ephys_
 ##### EphysDataset.readChunkUV
 
 ```matlab
-X = readChunkUV(obj, chunk)
+X = readChunkUV(obj, chunk, opts)
 ```
 
 One streamPlan chunk as [nSamp x nChan] double microvolts.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `chunk` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Reference` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  The common reference of ArtifactConfig.Reference (CAR / CMR,
+  see applyReference) is subtracted, so every streaming
+  consumer - the .bin, artifact detection, noise levels, spike
+  detection and the app's views - sees the referenced signal.
+  readChunkUV(CHUNK, Reference=false) returns it as recorded.
+```
+
+</details>
 
 ##### EphysDataset.readData
 
@@ -3086,6 +4509,25 @@ The whole recording as the universal data struct.
 
 </details>
 
+##### EphysDataset.readManifest
+
+```matlab
+[m, why] = readManifest(file)
+```
+
+A dataset manifest decoded, or why it cannot be used.
+
+<details><summary>Help text</summary>
+
+```text
+  [M, WHY] = EphysDataset.readManifest(FILE): WHY is "" when FILE
+  holds a manifest of an accepted schema (ManifestSchemasAccepted)
+  and M is its struct; else M is [] and WHY is "missing" (no
+  FILE), "not valid JSON" or "unknown schema ""<schema>""".
+```
+
+</details>
+
 ##### EphysDataset.readPhyUnits
 
 ```matlab
@@ -3109,7 +4551,6 @@ Source: [pipeline/@EphysDataset/readPhyUnits.m](https://github.com/dstolz/ephys_
 | `ChannelMap` | `(1,:) double` | `[]` |  |
 | `ChannelNumbers` | `(1,:) double` | `double.empty(1,0)` |  |
 | `ChannelNames` | `(1,:) string` | `string.empty(1,0)` |  |
-| `ProbeFile` | `(1,1) string` | `""` |  |
 | `FsFallback` | `(1,1) double` | `NaN` |  |
 | `Identity` | `struct` | `struct([])` |  |
 
@@ -3137,13 +4578,9 @@ Source: [pipeline/@EphysDataset/readPhyUnits.m](https://github.com/dstolz/ephys_
     ChannelMap    [1 x nChanSorted] 1-based RECORDING channel for each sorted
                   channel (overrides the mapping worked out from the run)
     ChannelNumbers  recording channel hardware numbers (0-based,
-                  EphysDataset.ChannelNumbers), used to map SpikeInterface
-                  runs back to recording channels: run_si_ks4.py names the
-                  channels by these numbers and matches the probe chanMap
-                  to them (default 0..n_chan-1)
+                  EphysDataset.ChannelNumbers) for the channelNumber column
     ChannelNames  recording channel native names ("A-000", "CH1", ...) for
                   the channelName column
-    ProbeFile     probe .json used for the run (SpikeInterface mapping)
     FsFallback    sample rate to use, with a warning, when params.py has no
                   sample_rate (default NaN = error instead; never 30 kHz)
     Identity      struct with subject, recordingStart, labelSuffix and
@@ -3165,8 +4602,9 @@ Source: [pipeline/@EphysDataset/readPhyUnits.m](https://github.com/dstolz/ephys_
     datasetKey        Identity.datasetKey ("" without an Identity)
     channel           1-based peak channel of the RECORDING (see channelMap)
     channelName       its native name, e.g. "A-012" ("" without ChannelNames)
-    channelNumber     its hardware number, the probe chanMap value (NaN
-                      without ChannelNumbers)
+    channelNumber     its hardware number (NaN without ChannelNumbers); not
+                      the probe chanMap value, which is channel - 1 (the
+                      .bin row)
     ksChannel         1-based peak channel among the SORTED channels
     shank             from channel_shanks.npy (0 when absent)
     peakX, peakY      site position of the peak channel, probe units (um),
@@ -3180,17 +4618,38 @@ Source: [pipeline/@EphysDataset/readPhyUnits.m](https://github.com/dstolz/ephys_
     times             {nU x 1} seconds: samples / fs (recording-relative,
                       the same clock as readData's t)
     amplitude         cluster_Amplitude.tsv, else median amplitudes.npy
+                      (Kilosort4's units, from the whitened data)
     contamPct         cluster_ContamPct.tsv (NaN when absent)
-    templateWaveform  {nU x 1} [nS x 1] peak-channel template, unwhitened
-                      when whitening_mat_inv.npy exists, scaled by the
-                      unit's median amplitude (what the Review tab plots)
-    templateFull      [nS x nChanSorted x nU] (FullTemplates) else []
-    templateTimeMs    [1 x nS]
-  and per-run scalars: fs, resultsDir, engine ("spikeinterface" | "legacy" |
-  "unknown"), groupSource ("phy" | "kilosort" | "none"), curated, labelFile,
-  durationSec (last spike), nChannelsSorted, channelMap ([nChanSorted x 1]
-  1-based recording channels), channelMapSource ("manual" | "probe" |
-  "channel_map.npy" | "identity"), readAt.
+    templateWaveform  {nU x 1} [nS x 1] the unit's template on its peak
+                      channel, in templateUnits (what the Review tab plots):
+                      templates.npy, Kilosort4's mean of the unit's spikes
+                      in the data it sorted (high-passed, referenced,
+                      whitened; rebuilt from their PC features), unwhitened
+                      with whitening_mat_inv.npy. Not a raw-spike average
+                      (EphysDataset.readPhyWaveforms cuts the spikes)
+    templateFull     [nS x nChanSorted x nU] the same on every sorted
+                      channel (FullTemplates) else []
+    templateTimeMs    [1 x nS] ms from the spike: 0 is the template
+                      sample Kilosort4 puts on the spike time (nt0min in
+                      settings.json, else floor(20*nS/61))
+    templateUnits     what the template values are:
+                      "uV"        unwhitened, and divided by the .bin's
+                                  scale, its units per uV (bin_scale in the
+                                  run's settings.json; runKilosort writes it)
+                      "bin"       unwhitened, in the sorted .bin's units (no
+                                  bin_scale)
+                      "whitened"  as Kilosort4 stores them (no usable
+                                  whitening_mat_inv.npy)
+                      ""          no templates read
+                      Unwhitened templates also undo Kilosort4's own scale
+                      setting and invert_sign from settings.json.
+  and per-run scalars: fs, resultsDir, groupSource ("phy" when phy wrote
+  cluster_group.tsv, header "cluster_id<TAB>group"; "kilosort" for
+  Kilosort's own call, which Kilosort4 also copies to cluster_group.tsv
+  with the header "cluster_id<TAB>KSLabel"; "none"), curated (groupSource
+  is "phy"), labelFile, durationSec (last spike), nChannelsSorted,
+  channelMap ([nChanSorted x 1] 1-based recording channels),
+  channelMapSource ("manual" | "channel_map.npy" | "identity"), readAt.
 
   INFO carries the per-spike arrays for plotting: spikeSamples,
   spikeClusters, spikeAmplitudes, spikeUnitIdx (row into UNITS, 0 when the
@@ -3201,8 +4660,93 @@ Source: [pipeline/@EphysDataset/readPhyUnits.m](https://github.com/dstolz/ephys_
   Warning EphysDataset:readPhyUnits:OtherGroup names cluster labels that
   map to class "other".
 
-  See also EphysDataset.readSortedUnits, EphysDataset.resolvePhyDir,
-  ChronuxDataset.spikes, readNPY.
+  See also EphysDataset.readSortedUnits, EphysDataset.readPhyWaveforms,
+  EphysDataset.resolvePhyDir, ChronuxDataset.spikes, readNPY.
+```
+
+</details>
+
+##### EphysDataset.readPhyWaveforms
+
+```matlab
+[W, info] = readPhyWaveforms(resultsDir, samples, opts)
+```
+
+Spike waveforms cut from the data a Kilosort4 / phy sort read.
+
+Source: [pipeline/@EphysDataset/readPhyWaveforms.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/readPhyWaveforms.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `resultsDir` | `(1,1) string` | *(required)* |  |
+| `samples` |  | *(required)* | `mustBeNumeric` |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Channels` | `(1,:) double` | `[]` |  |
+| `MaxSpikes` | `(1,1) double` | `Inf` | `mustBePositive` |
+| `Filter` | `(1,1) logical` | `true` |  |
+| `DataFile` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  W = EphysDataset.readPhyWaveforms(resultsDir, samples) cuts one window
+  per spike from the binary file the sort's params.py names (dat_path, the
+  .bin runKilosort wrote) and prepares it the way Kilosort4 saw the data
+  before whitening: the sorted channels (channel_map.npy), each window's
+  channel means removed, the median across the sorted channels subtracted
+  when Kilosort4 did (do_CAR in settings.json, on by default), and
+  Kilosort4's zero-phase high-pass (a 3rd-order Butterworth at
+  highpass_cutoff, 300 Hz by default). The waveforms are then comparable
+  with the templates EphysDataset.readPhyUnits returns: the same channels,
+  time axis and units.
+
+  SAMPLES are spike_times.npy values: 0-based samples of the recording,
+  such as units.samples{u} from readPhyUnits. Each window spans the
+  template's samples, SAMPLES - nt0min + (0:nt-1) (nt and nt0min from
+  settings.json, else templates.npy's length and Kilosort4's default
+  floor(20*nt/61)), so W(:, c, k) lines up with units.templateTimeMs and
+  with templateFull(:, c, u). Spikes whose window leaves the file are
+  skipped (INFO.skipped). The high-pass runs over each window plus 10 ms
+  on either side, which it settles within.
+
+  RESULTSDIR may be the folder holding params.py, or a dataset / kilosort4
+  run folder above it (see EphysDataset.resolvePhyDir). When the file
+  dat_path names is not there (the output folder moved), a file of the same
+  name in the results folder or one of its two parents is used.
+
+  Options
+  -------
+    Channels   sorted channels to return, 1-based as units.ksChannel and
+               the templates' channels (default all)
+    MaxSpikes  read at most this many spikes, picked at random from the
+               SAMPLES whose window fits the file, with a fixed seed, so
+               the same call gives the same spikes (default Inf = all)
+    Filter     apply the high-pass (default true)
+    DataFile   binary file to read instead of dat_path
+
+  W is [nt x nChannels x nSpikes], in INFO.units:
+    "uV"        bin_scale (the .bin's units per uV) is in settings.json
+                (runKilosort writes it)
+    "bin"       the .bin's units (no bin_scale)
+    "whitened"  dat_path is Kilosort4's preprocessed copy (params.py
+                hp_filtered = True, temp_wh.dat) and it has no usable
+                whitening_mat_inv.npy; with one, that copy is unwhitened
+                into "uV" / "bin" as the templates are. The copy is used
+                as it is (already filtered and referenced)
+
+  INFO: samples (the spikes read, 0-based int64, in time order), skipped,
+  channels (sorted channels of W), binRows (their 1-based rows of the data
+  file), timeMs [1 x nt] (ms from the spike, as templateTimeMs), nt0min (W(nt0min+1,
+  :, k) is the spike's sample), units, dataFile, fs, highpassHz (NaN when
+  not filtered here), car (the median was subtracted here).
+
+  Error identifiers: EphysDataset:readPhyWaveforms:NoResultsDir,
+  :NoParams, :BadParams, :NoDataFile, :BadChannels.
+
+  See also EphysDataset.readPhyUnits, EphysDataset.readSortedUnits,
+  EphysDataset.runKilosort.
 ```
 
 </details>
@@ -3226,6 +4770,7 @@ Source: [pipeline/@EphysDataset/readSortedUnits.m](https://github.com/dstolz/eph
 | `FullTemplates` | `(1,1) logical` | `false` |  |
 | `ChannelMap` | `(1,:) double` | `[]` |  |
 | `FsFallback` | `(1,1) double` | `NaN` |  |
+| `Quality` | `(1,1) logical` | `false` |  |
 
 <details><summary>Help text</summary>
 
@@ -3234,15 +4779,18 @@ Source: [pipeline/@EphysDataset/readSortedUnits.m](https://github.com/dstolz/eph
   ds.sortingResultsDir() (an explicit SortingDir, else the auto-discovered
   kilosortResultsDir) through EphysDataset.readPhyUnits, with the dataset's
   own defaults: the recording rate as the sample-rate fallback, its channel
-  numbers, native names and probe file for the SpikeInterface channel
-  mapping, and
-  its unitIdentity, so every unit is labelled with the subject and
-  recording start ("su042_1255_260908T1039") and carries datasetKey.
+  numbers and native names, and its unitIdentity, so every unit is
+  labelled with the subject and recording start ("su042_1255_260908T1039")
+  and carries datasetKey.
   The identity is checked first: a Name that does not match NamePattern
   throws EphysDataset:unitIdentity:* before any sorter output is read.
 
   Options: ResultsDir (override the folder), and every readPhyUnits option
   (Groups, IncludeNoise, Templates, FullTemplates, ChannelMap, FsFallback).
+  Quality=true adds the quality metrics (EphysDataset.unitQuality:
+  firingRate, isiViolationsRatio, presenceRatio, amplitudeCutoff, snr,
+  drift...) as fields of UNITS, from the sort folder's cache when it is
+  current.
 
   See also EphysDataset.readPhyUnits, EphysDataset.unitIdentity,
   EphysDataset.sortingResultsDir,
@@ -3284,10 +4832,27 @@ Source: [pipeline/@EphysDataset/readUnitNotes.m](https://github.com/dstolz/ephys
 ##### EphysDataset.readWindowUV
 
 ```matlab
-X = readWindowUV(obj, sampleOffset, nSamp)
+X = readWindowUV(obj, sampleOffset, nSamp, opts)
 ```
 
 Bounded random-access read (readers that support it).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `sampleOffset` | `(1,1) double` | *(required)* |  |
+| `nSamp` | `(1,1) double` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Reference` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  Referenced as readChunkUV is; Reference=false skips it.
+```
+
+</details>
 
 ##### EphysDataset.recordedSignalFiles
 
@@ -3308,6 +4873,55 @@ Signal files minus an _AUX file that was not written.
   (accelerometer) inputs, so a missing one is not a missing
   extract. FILES = EphysDataset.recordedSignalFiles(FILES) drops
   it; every other file is kept whether it exists or not.
+```
+
+</details>
+
+##### EphysDataset.referenceChannels
+
+```matlab
+ch = referenceChannels(obj)
+```
+
+The channels averaged into the common reference.
+
+Source: [pipeline/@EphysDataset/referenceChannels.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/referenceChannels.m)
+
+<details><summary>Help text</summary>
+
+```text
+  CH = ds.referenceChannels() returns the 1-based amplifier channels (in
+  recording order) the CAR / CMR is taken over: all NumChannels of them
+  except ExcludeChannels (left out of sorting) and ReferenceExclude (left
+  out of the reference, see suggestReferenceExclude).
+
+  See also EphysDataset.applyReference.
+```
+
+</details>
+
+##### EphysDataset.referenceTrace
+
+```matlab
+r = referenceTrace(obj, X)
+```
+
+The common reference of [nSamples x nChan] data, per sample.
+
+Source: [pipeline/@EphysDataset/referenceTrace.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/referenceTrace.m)
+
+<details><summary>Help text</summary>
+
+```text
+  R = ds.referenceTrace(X) returns the [nSamples x 1] reference that
+  applyReference subtracts from every channel of X (all of the recording's
+  amplifier channels, in recording order, microvolts), in X's class, as
+  ArtifactConfig.Reference says: the mean ("car") or median ("cmr") across
+  referenceChannels(). It is [] for "none" and for an empty X.
+  deriveSignals computes it once and subtracts it from the signals that
+  take it (referenceSignals) only.
+
+  See also EphysDataset.applyReference, EphysDataset.referenceChannels.
 ```
 
 </details>
@@ -3406,10 +5020,9 @@ Folder that actually holds params.py under FOLDER.
 
 ```text
   Accepts the results folder itself, a kilosort4 run folder or a
-  dataset output folder: the SpikeInterface engine nests the phy
-  output under kilosort4/si/sorter_output, the legacy engine
-  writes it into kilosort4/ directly. Returns FOLDER unchanged
-  when no candidate holds a params.py.
+  dataset output folder (Kilosort4 writes the phy output into
+  kilosort4/ directly). Returns FOLDER unchanged when neither
+  holds a params.py.
 ```
 
 </details>
@@ -3420,7 +5033,7 @@ Folder that actually holds params.py under FOLDER.
 result = runKilosort(obj, opts)
 ```
 
-Run Kilosort4 natively (no SpikeInterface) via system().
+Run Kilosort4 on the recording via system().
 
 Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/runKilosort.m)
 
@@ -3440,6 +5053,7 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
 | `Wait` | `(1,1) logical` | `true` |  |
 | `Device` | `(1,1) string` | `""` |  |
 | `Launch` | `(1,1) logical` | `true` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
 
@@ -3448,14 +5062,15 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
   blanking the artifact intervals), writes a settings.json and a run_ks4.py
   into the results dir, then launches Kilosort4 by calling a configurable
   python/conda executable through SYSTEM (not MATLAB's pyenv).
-  ds.ProbeFile must point to an existing Kilosort4 probe .json (this class
-  never generates probe maps). This is the "kilosort" sorting engine; the
-  "spikeinterface" engine is runSpikeInterface.
+  ds.ProbeFile must point to an existing Kilosort4 probe .json that
+  Kilosort4 can read (probeMapProblems; a probe with problems is refused
+  with EphysDataset:runKilosort:BadProbe before anything is written). This
+  class never generates probe maps.
 
-  The probe's chanMap indexes .bin rows (0-based) directly. Unlike
-  runSpikeInterface, sites are not matched to channels by their native
-  number, so a recording with a channel disabled at acquisition needs a
-  probe that already accounts for the gap.
+  The probe's chanMap indexes .bin rows (0-based) directly: sites are not
+  matched to channels by their native number, so a recording with a
+  channel disabled at acquisition needs a probe that already accounts for
+  the gap.
 
   RESULT = ds.runKilosort(opts) with name-value options:
     PythonExe      python executable path (default ds.PythonExe)
@@ -3465,7 +5080,8 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
                    (default ds.ExcludeChannels). Excluded channels stay in the
                    .bin (n_chan_bin is unchanged) but are removed from the
                    probe's chanMap/xc/yc/kcoords via a derived probe written to
-                   the results dir; the original probe .json is never modified.
+                   the run folder (result.runDir); the original probe .json
+                   is never modified.
     BinFile        existing .bin to sort as is (default: write ds.BinFile
                    from the recording first)
     ArtifactIntervals [k x 2] seconds to blank when writing the .bin
@@ -3475,8 +5091,25 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
     ResultsDir     KS4 output dir (default OutputDir/kilosort4)
     NChanBin       n_chan_bin override (default from .bin JSON sidecar or NumChannels)
     Fs             sample rate override (default ds.Fs)
-    ExtraSettings  scalar struct merged into settings.json
-    DryRun         (1,1) logical  write files + build command, do NOT spawn (default false)
+    ExtraSettings  scalar struct merged into settings.json. Its
+                   shank_spacing (um, 0 = off) is not passed on as a
+                   Kilosort4 setting: Kilosort4 sorts with a derived probe
+                   <probe>_spaced.json in the run folder whose shanks
+                   (kcoords groups, in order of their mean x) are that much
+                   further apart along x; the probe .json is never
+                   modified. settings.json records shank_spacing and the
+                   unspaced probe as true_probe, and run_ks4.py puts its
+                   positions back in channel_positions.npy and
+                   spike_positions.npy once Kilosort4 finishes, so the
+                   sorted output has the true layout.
+    DryRun         (1,1) logical  write the run files + build the command,
+                   do NOT spawn (default false). The files go to
+                   <ResultsDir>\dryrun (result.runDir), never into ResultsDir
+                   itself, so the settings.json and run_ks4.py of a run
+                   already there (the record of how its results were made)
+                   stay as they are. The dry run's settings.json still
+                   names ResultsDir as results_dir, as the real run's would.
+                   No .bin is written.
     Wait           (1,1) logical  block until Kilosort4 finishes (default true).
                    When false, the process is launched detached (background)
                    with stdout/stderr redirected to the log, and the call
@@ -3496,109 +5129,33 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
   once its process exits, so a caller can poll for completion of a
   background run (EphysDataset.sortRunState).
 
+  The recording is referenced once: when the .bin carries the common
+  reference (ArtifactConfig.Reference "car" / "cmr", which toBin
+  subtracts; for a BinFile given, the reference its sidecar records),
+  settings.json sets do_CAR = false, so Kilosort4 does not subtract its own
+  (the median across the probe's channels) on top of it, whatever
+  ExtraSettings says. With Reference "none" Kilosort4's do_CAR is the one
+  reference, as ExtraSettings leaves it (on by default).
+
+  settings.json also records the .bin's scale, its units per uV
+  (bin_scale: ds.Scale when this call writes the .bin, else the .bin's
+  sidecar), which readPhyUnits needs to give the templates in uV.
+  run_ks4.py does not pass it to Kilosort4.
+
   Python/conda exe and conda env resolve most-specific-first:
   per-call opts -> dataset property -> (manager default, when pushed down).
 
-  A run into the default results dir (kilosortDir) first deletes a
-  SpikeInterface run's si/ subfolder there, so kilosortResultsDir finds
-  this run's output rather than the older one.
-
   RESULT struct: status, command, driverCommand, stdoutLog, scriptPath,
-  settingsPath, resultsDir, runDir, binFile, probeFile, dryRun, wait,
-  statusFile, background, engine ("kilosort"), device, launched.
+  settingsPath, resultsDir (where Kilosort4 writes its output), runDir
+  (the folder holding settings.json and run_ks4.py: resultsDir, or
+  resultsDir\dryrun for a dry run), binFile, probeFile (the probe
+  Kilosort4 sorts with), trueProbeFile (the probe whose positions the
+  output has: probeFile unless the shanks were spaced), shankSpacing (um
+  added between shanks; 0 when none), excludeChannels,
+  nExcludedChannels, dryRun, wait, statusFile, background, device,
+  launched, previousDir (see launchSorting).
 
   See also EphysDataset.launchSorting, EphysDataset.toBin, EPHYSPROJECT.
-```
-
-</details>
-
-##### EphysDataset.runSpikeInterface
-
-```matlab
-result = runSpikeInterface(obj, opts)
-```
-
-Convert + sort with SpikeInterface -&gt; Kilosort4 via system().
-
-Source: [pipeline/@EphysDataset/runSpikeInterface.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/runSpikeInterface.m)
-
-| Name-value option | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `PythonExe` | `(1,1) string` | `""` |  |
-| `CondaEnv` | `(1,1) string` | `""` |  |
-| `ProbeFile` | `(1,1) string` | `""` |  |
-| `ExcludeChannels` | `(1,:) double` | `[]` |  |
-| `ResultsDir` | `(1,1) string` | `""` |  |
-| `Fs` | `(1,1) double` | `NaN` |  |
-| `NChan` | `(1,1) double` | `NaN` |  |
-| `SIConfig` | `struct` | `struct()` |  |
-| `ExtraSettings` | `(1,1) struct` | `struct()` |  |
-| `ArtifactIntervals` | `double` | `NaN` |  |
-| `Files` | `(1,:) string` | `string.empty(1,0)` |  |
-| `DryRun` | `(1,1) logical` | `false` |  |
-| `Wait` | `(1,1) logical` | `true` |  |
-| `Device` | `(1,1) string` | `""` |  |
-| `Launch` | `(1,1) logical` | `true` |  |
-
-<details><summary>Help text</summary>
-
-```text
-  RESULT = ds.runSpikeInterface() writes an si_config.json and a run_si_ks4.py
-  into the dataset's kilosort4 run folder, then launches a configurable
-  python/conda executable through SYSTEM (not MATLAB's pyenv). The Python side
-  reads the recording directly with SpikeInterface (read_intan), attaches the
-  probe built from ds.ProbeFile, applies the SIConfig preprocessing chain
-  (optional bandpass / common reference, automatic bad-channel detection, and
-  artifact silencing from ds.artifactIntervals), and runs Kilosort4 through
-  spikeinterface.run_sorter. No MATLAB-side .bin is written: SpikeInterface
-  owns the conversion end to end.
-
-  Unlike runKilosort (which spawns kilosort.run_kilosort on a pre-written
-  .bin), this needs no ds.toBin first. ds.ProbeFile must point to an existing
-  Kilosort4 probe .json (this class never generates probe maps).
-
-  Output layout: run_sorter writes Kilosort4's native phy files under
-  <kilosort4>/si/sorter_output (resolved by ds.kilosortResultsDir); our
-  bookkeeping (si_config.json, run_si_ks4.py, ks4_run.log, ks4_status.json)
-  lives in <kilosort4>/ so run_sorter's folder wipe never touches it.
-
-  Options (name-value)
-    PythonExe        python executable path (default ds.PythonExe)
-    CondaEnv         conda env name; when set, uses `conda run -n <env> ...`
-    ProbeFile        KS4 probe .json (default ds.ProbeFile)
-    ExcludeChannels  (1,:) double  1-based channels to drop (default ds.ExcludeChannels)
-    ResultsDir       KS4 run folder (default ds.kilosortDir())
-    Fs / NChan       overrides (default ds.Fs / ds.NumChannels)
-    SIConfig         scalar struct override (default ds.SIConfig)
-    ExtraSettings    scalar struct of Kilosort4 settings merged into ks4 block
-    ArtifactIntervals [k x 2] seconds periods to silence; [] silences nothing
-                     (default NaN: computed from ds.artifactIntervals(),
-                     manual + auto when enabled)
-    DryRun           (1,1) logical  write files + build command, do NOT spawn
-    Wait             (1,1) logical  block until finished (default true). When
-                     false, launched detached (background) with stdout/stderr
-                     redirected to the log; result.status is the launcher's.
-    Device           (1,1) string  torch device for the run ("cuda:1", "cpu";
-                     default "" = Kilosort4's choice), see launchSorting
-    Launch           (1,1) logical  start the run (default true). false
-                     writes the run files and returns; ds.launchSorting(
-                     result) starts it later (EphysPipeline.runSorting waits
-                     for a free slot in between).
-
-  Whether blocking or not, run_si_ks4.py writes ks4_status.json (state "done"
-  or "error") in the run folder on completion, and a background run also
-  leaves an empty EphysDataset.SortExitMarker there once its process exits,
-  so a caller (pollKSRuns) can poll a background run exactly as for
-  runKilosort (EphysDataset.sortRunState).
-
-  RESULT struct: status, command, driverCommand, stdoutLog, scriptPath,
-  settingsPath, resultsDir, runDir, probeFile, excludeChannels, dryRun,
-  wait, statusFile, background, engine ("spikeinterface"), device,
-  launched.
-
-  See also EphysDataset.launchSorting, EphysDataset.runKilosort,
-  EphysDataset.artifactIntervals,
-  EphysDataset.kilosortResultsDir.
 ```
 
 </details>
@@ -3632,10 +5189,44 @@ save() the fields of S to a temp file, verify, rename.
 
 </details>
 
+##### EphysDataset.setArtifactAdjustment
+
+```matlab
+setArtifactAdjustment(obj, detected, bounds)
+```
+
+Move a detected artifact's bounds by hand, or put them back.
+
+Source: [pipeline/@EphysDataset/setArtifactAdjustment.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/setArtifactAdjustment.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `detected` | `(1,2) double` | *(required)* | `mustBeFinite` |
+| `bounds` | `double` | `[]` | `mustBeFinite` |
+
+<details><summary>Help text</summary>
+
+```text
+  ds.setArtifactAdjustment(DETECTED, BOUNDS) records that the detected
+  artifact DETECTED ([tStart tEnd) in recording-relative seconds, as the
+  detector found it: a row of analyzeArtifacts' intervals) is
+  [BOUNDS(1) BOUNDS(2)) instead, wherever the automatic detection applies
+  (adjustArtifacts). It replaces an earlier adjustment of that artifact.
+  The bounds are put on the sample grid and inside the recording, and
+  must keep at least one sample. BOUNDS on the same samples as DETECTED,
+  or [] (the default), puts the artifact back as detected.
+
+  The caller saves the manifest (writeManifest), as for ManualArtifacts.
+
+  See also EphysDataset.adjustArtifacts, EphysDataset.ArtifactAdjustments.
+```
+
+</details>
+
 ##### EphysDataset.setTrialPairing
 
 ```matlab
-setTrialPairing(obj, P, status, opts)
+[file, saved] = setTrialPairing(obj, P, status, opts)
 ```
 
 Record (or approve) a trial pairing in the manifest.
@@ -3661,12 +5252,24 @@ Source: [pipeline/@EphysDataset/setTrialPairing.m](https://github.com/dstolz/eph
   later pairTrials calls reuse it while the session and the trial-line
   intervals match its fingerprint. ds.setTrialPairing([]) clears it.
 
+  An existing <outputFolder>/<Name>_behavior.mat is rewritten with P
+  (behaviorToMat) unless it already carries this record (status, cuts,
+  fingerprint), so the status the analysis and the exports read from that
+  file follows every approval, automatic ones included. No behavior file
+  is created here. FILE is the behavior file rewritten, "" when there was
+  none to rewrite; a failed rewrite warns
+  (EphysDataset:setTrialPairing:BehaviorFile) and returns "".
+
+  [FILE, SAVED] = ds.setTrialPairing(...) also says whether the manifest
+  was written (writeManifest): when it was not, the record holds only in
+  this dataset object, and writeManifest has warned why.
+
   Options
     Auto   false (default): true records an approval as automatic
            (auto_approved; see autoApproveTrialPairing)
 
   See also EphysDataset.pairTrials, EphysDataset.autoApproveTrialPairing,
-  pairEpsychTrials.
+  EphysDataset.behaviorToMat, pairEpsychTrials.
 ```
 
 </details>
@@ -3713,6 +5316,24 @@ Share of a recording covered by artifact intervals.
 
 </details>
 
+##### EphysDataset.sortingMissing
+
+```matlab
+tf = sortingMissing(obj)
+```
+
+True when the hand-picked SortingDir holds no sorted output now.
+
+<details><summary>Help text</summary>
+
+```text
+  The association is kept (e.g. a phy-curated copy on a disk
+  that is not connected): the steps that read sorted units
+  report the missing folder instead of using another sort.
+```
+
+</details>
+
 ##### EphysDataset.sortingResultsDir
 
 ```matlab
@@ -3728,7 +5349,8 @@ Folder holding the sorted units for this dataset.
   a phy-curated copy or results sorted on another machine), else
   the auto-discovered kilosortResultsDir(). Every consumer of
   sorted output (Review tab, phy launch, readSortedUnits,
-  ChronuxDataset.spikes) goes through this accessor.
+  ChronuxDataset.spikes) goes through this accessor. A SortingDir
+  that is not there is still returned (see sortingMissing).
 ```
 
 </details>
@@ -3744,11 +5366,51 @@ Manifest block describing the sorted-output association.
 <details><summary>Help text</summary>
 
 ```text
-  results_dir  folder holding params.py ("" when none exists yet)
+  results_dir  SortingDir when set (as recorded, even while it is
+               not there), else the kilosort4 folder once it holds
+               params.py ("" before)
   source       "manual" when SortingDir is set, else "auto"
-  curated      true when a phy cluster_group.tsv is present
+  exists       true when results_dir holds params.py
+  curated      true when phy saved the unit labels there
+               (EphysDataset.phyCurated)
   num_units    rows of the label table (NaN when none)
   updated      modification time of spike_clusters.npy ("" if none)
+```
+
+</details>
+
+##### EphysDataset.sortRunProcesses
+
+```matlab
+n = sortRunProcesses(statusFiles)
+```
+
+How many processes each background Kilosort4 run has going.
+
+Source: [pipeline/@EphysDataset/sortRunProcesses.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/sortRunProcesses.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `statusFiles` | `(1,:) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  N = EphysDataset.sortRunProcesses(STATUSFILES) counts, for the run
+  whose ks4_status.json is STATUSFILES(k), the processes whose command
+  line names the run folder's driver (<run folder>\run_ks4.py: the
+  cmd.exe that ks4_launch.cmd runs the command in, conda, Python), the
+  ones stopSortRun would end. One search covers every run (Win32_Process
+  through PowerShell on Windows, pgrep elsewhere). N(k) is 0 for a run
+  with no process left, and NaN where the search failed.
+
+  A background run leaves its exit marker once its launcher ends, so
+  sortRunState reports it "running" until then. A launcher that never
+  ends, as when the computer restarts under a run, leaves no marker: such
+  a run still reads "running" and has 0 processes here. The app does not
+  follow such a run again when it next opens (followKeptKSRuns).
+
+  See also EphysDataset.stopSortRun, EphysDataset.sortRunState.
 ```
 
 </details>
@@ -3765,7 +5427,7 @@ How a background Kilosort4 run stands.
 
 ```text
   [STATE, MESSAGE] = EphysDataset.sortRunState(STATUSFILE) reads
-  the ks4_status.json that runKilosort / runSpikeInterface
+  the ks4_status.json that runKilosort
   drivers write when they finish: STATE is its "done" or
   "error" ("cancelled" for a run ended by stopSortRun), and
   "running" while there is none yet (or it is caught
@@ -3783,79 +5445,80 @@ How a background Kilosort4 run stands.
 out = spikesToMat(obj, opts)
 ```
 
-Detect and/or load spikes for this recording and save a .mat.
+Threshold-detect spikes over this recording and save a .mat.
 
 Source: [pipeline/@EphysDataset/spikesToMat.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/spikesToMat.m)
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `File` | `(1,1) string` | `""` |  |
-| `Source` | `(1,1) string` | `"detect"` | `mustBeMember(opts.Source, ["detect","sorted","both"])` |
 | `DetectOptions` | `(1,1) struct` | `struct()` |  |
 | `Channels` | `(1,:) double` | `[]` | `mustBeInteger, mustBePositive` |
-| `RejectArtifacts` | `(1,1) logical` | `true` |  |
+| `ArtifactMode` | `(1,1) string` | `"reject"` | `mustBeMember(opts.ArtifactMode, ["reject","erase","none"])` |
 | `ArtifactIntervals` | `double` | `NaN` |  |
-| `Groups` | `(1,:) string` | `["good" "mua"]` |  |
-| `IncludeNoise` | `(1,1) logical` | `false` |  |
-| `Templates` | `(1,1) logical` | `true` |  |
 | `MatVersion` | `(1,1) string` | `"-v7.3"` | `mustBeMember(opts.MatVersion, ["-v7.3", "-v7"])` |
 | `Overwrite` | `(1,1) logical` | `false` |  |
 | `ProgressFcn` |  | `[]` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
 
 ```text
   OUT = ds.spikesToMat(Name=Value) writes one MAT-file per dataset holding
-  spike events from up to two sources:
-    * "detect"  voltage-threshold detection over the whole recording with
-                EphysDataset.detectSpikes (one entry per channel), with
-                events inside artifact periods removed;
-    * "sorted"  the sorted units associated with the dataset, read with
-                EphysDataset.readSortedUnits (Kilosort4 / phy output, with
-                phy-curated labels).
+  voltage-threshold detections over the whole recording, made with
+  EphysDataset.detectSpikes (one entry per channel), with the artifact
+  periods erased first or the events inside them removed (ArtifactMode).
+  Sorted units are not part of it: they stay in the sorting folder, read
+  with EphysDataset.readSortedUnits.
   The recording files are only read. The file is written atomically (see
   EphysDataset.saveAtomically), so a failed or cancelled run never leaves a
-  complete-looking file behind. The file is rewritten as a whole: whichever
-  sources are enabled are present, the others are stored as [].
+  complete-looking file behind.
 
   Variables in the file
   ---------------------
-    detected    struct or []: ts {1 x nChan} spike times (s, (index-1)/Fs,
+    detected    struct: ts {1 x nChan} spike times (s, (index-1)/Fs,
                 recording-relative), wf {1 x nChan} [nSpikes x nWin] uV or
                 [] when waveforms were not requested, info (detectSpikes'
                 info, filtered to the kept events), channels (1-based
                 recording channels, in order), channelNames, and detection
-                (the options used, the artifact intervals applied and
-                nRejectedArtifact per channel)
-    units       struct or []: the readSortedUnits struct (unitId, group,
-                times, samples, channel, templateWaveform, ...)
+                (the options used, artifactMode, the artifact intervals
+                applied and nRejectedArtifact per channel; with "erase"
+                info.artifacts says how many samples were erased)
     conversion  provenance (tool, created, dataset, sourceFolder, ...)
 
   Options
   -------
     File              target path (default <outputFolder>/<Name>_spikes.mat)
-    Source            "detect" (default) | "sorted" | "both"
     DetectOptions     struct of detectSpikes options (Filter, Band,
-                      ThresholdMethod, Threshold, Waveforms, WindowMs,
-                      MaxChunkSamples, UseParallel, MaxWorkers, ...). Do not
-                      include Fs, ChannelOrder or ProgressFcn here.
+                      ThresholdMethod, Threshold, ThresholdScope,
+                      Waveforms, WindowMs, MaxChunkSamples, UseParallel,
+                      MaxWorkers, ...). Do not include Fs, ChannelOrder or
+                      ProgressFcn here. detected.info.thresholdScope says
+                      whether the thresholds are per chunk or recording-wide.
     Channels          1-based recording channels to detect on, in order
                       ([] = all)
-    RejectArtifacts   true (default): drop detected events inside the
-                      artifact periods (ArtifactIntervals, else
-                      ds.artifactIntervals(): manual periods always, the
-                      automatic detector when ds.ArtifactConfig.Enabled)
+    ArtifactMode      what detection does with the artifact periods
+                      (ArtifactIntervals, else ds.artifactIntervals():
+                      manual periods always, the automatic detector when
+                      ds.ArtifactConfig.Enabled):
+                        "reject" (default) detect on the recording as
+                                 read, then drop the events inside a period
+                        "erase"  erase the periods before detection
+                                 (detectSpikes' ArtifactIntervals: NaN, left
+                                 out of the thresholds, a line for the
+                                 band-pass), so detection runs on the
+                                 cleaned recording: no event lies inside a
+                                 period and no artifact rings into the
+                                 samples around it
+                        "none"   ignore them
     ArtifactIntervals [k x 2] seconds to use instead of ds.artifactIntervals()
                       ([] = none; default NaN = ds.artifactIntervals())
-    Groups            sorted units to keep by phy label (default ["good" "mua"])
-    IncludeNoise      keep clusters labelled "noise" (default false)
-    Templates         read template waveforms for sorted units (default true)
     MatVersion        "-v7.3" (default) | "-v7"
     Overwrite         false (default): error if File already exists
     ProgressFcn       ProgressFcn(nDone, nTotal, message); may throw to abort
 
-  OUT: file, bytes, seconds, source, nChannels, nDetected (per channel),
-  nRejectedArtifact (per channel), nUnits, matVersion.
+  OUT: file, bytes, seconds, nChannels, nDetected (per channel),
+  nRejectedArtifact (per channel), matVersion.
 
   See also EphysDataset.detectSpikes, EphysDataset.readSortedUnits,
   EphysDataset.artifactIntervals, EphysDataset.toMat.
@@ -3882,13 +5545,15 @@ Source: [pipeline/@EphysDataset/stopSortRun.m](https://github.com/dstolz/ephys_a
 ```text
   [STOPPED, MESSAGE] = EphysDataset.stopSortRun(STATUSFILE) ends the run
   whose ks4_status.json is STATUSFILE (a launchSorting result's
-  statusFile, or a LaunchedRuns element's). Every process whose command
-  line names the run folder's driver (<run folder>\run_si_ks4.py or
-  run_ks4.py: the launcher's cmd.exe, conda, Python) is ended with its
-  child processes (taskkill /T on Windows, pkill elsewhere). Then
-  ks4_status.json is written as {"state": "cancelled", "message":
-  "stopped by the user"} and the SortExitMarker beside it, so
-  sortRunState reports "cancelled" and the run's slot frees. Whatever
+  statusFile, or a LaunchedRuns element's). First ks4_status.json is
+  written as {"state": "cancelled", "message": "stopped by the user"}, so
+  sortRunState reports "cancelled" from then on and the run's slot frees.
+  Then every process whose command line names the run folder's driver
+  (<run folder>\run_ks4.py: the cmd.exe that ks4_launch.cmd runs the
+  command in, conda, Python) is ended with its child processes (taskkill
+  /T on Windows, pkill elsewhere); ks4_launch.cmd itself goes on to write
+  the exit marker and ends, and the SortExitMarker is written here all
+  the same. Whatever
   Kilosort4 had written so far stays in the run folder.
 
   STOPPED is false, and nothing is touched, when the run is not running
@@ -3924,6 +5589,69 @@ Reader-agnostic list of streaming chunks (see EphysReader).
   Each element (kind, name, file, sampleOffset, nSamples) is read
   with readChunkUV, so every streaming caller (toBin, artifacts,
   detectSpikes, the Visualize tab) shares one loop.
+```
+
+</details>
+
+##### EphysDataset.suggestReferenceExclude
+
+```matlab
+[bad, info] = suggestReferenceExclude(obj, opts)
+```
+
+Channels to leave out of the common reference.
+
+Source: [pipeline/@EphysDataset/suggestReferenceExclude.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/suggestReferenceExclude.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Low` | `(1,1) double` | `NaN` |  |
+| `High` | `(1,1) double` | `NaN` |  |
+| `CutoffHz` | `(1,1) double` | `NaN` |  |
+| `MaxChunks` | `(1,1) double` | `8` | `mustBePositive` |
+| `ProgressFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [BAD, INFO] = ds.suggestReferenceExclude() applies the rule of Ludwig et
+  al. (2009, J Neurophysiol 101:1679): a channel is "good" for the common
+  average when its noise floor lies between ReferenceBadLow (0.3) and
+  ReferenceBadHigh (2) times the typical noise floor across the channels.
+  Channels outside that band - dead or shorted sites below it, broken or
+  high-impedance sites (typically 3-6x) above it - are returned in BAD
+  (1-based, recording order). ExcludeChannels are already left out of the
+  reference, so they are neither suggested nor counted in the level.
+
+  The typical noise floor is the MEDIAN across the channels, not the
+  paper's mean: a few floating channels at 25x the others would pull a mean
+  up so far that every good channel fell below the lower bound and all of
+  them were suggested.
+
+  The noise floor is the robust SD (1.4826 x MAD) of the unreferenced
+  signal above the spike-band cut-off, which spikes and artifacts barely
+  move - the paper's SD after removing the threshold crossings. It is
+  measured on a sample of the recording (MaxChunks chunks spread evenly
+  over it), which is enough for a per-channel level.
+
+  Nothing is changed: set ReferenceExclude (and ReferenceExcludeSource)
+  to use the suggestion. prepareReference does that for a dataset whose
+  list was never set.
+
+  Options
+  -------
+    Low        (1,1) double  lower bound, x median (default ArtifactConfig.ReferenceBadLow)
+    High       (1,1) double  upper bound, x median (default ArtifactConfig.ReferenceBadHigh)
+    CutoffHz   (1,1) double  high-pass the level is measured above
+               (default ArtifactConfig.NoiseBandHz, 300 Hz when that is 0)
+    MaxChunks  (1,1) double  chunks read (default 8; Inf = the whole recording)
+    ProgressFcn function handle  ProgressFcn(i, nChunks, chunkName)
+
+  INFO: sigma [1 x nChan] noise floor (uV, NaN for ExcludeChannels),
+  ratio [1 x nChan] sigma / medianSigma, medianSigma, low, high, cutoffHz,
+  bad, excluded (ExcludeChannels), channelNames, nChunks, summary (one line).
+
+  See also EphysDataset.applyReference, EphysDataset.noiseLevels.
 ```
 
 </details>
@@ -3966,9 +5694,14 @@ Source: [pipeline/@EphysDataset/toBin.m](https://github.com/dstolz/ephys_analysi
 | `ArtifactMergeGapMs` | `(1,1) double` | `NaN` |  |
 | `ArtifactMinChannels` | `(1,1) double` | `NaN` |  |
 | `ArtifactPadMs` | `(1,1) double` | `NaN` |  |
+| `ArtifactFill` | `(1,1) string` | `""` | `mustBeMember(opts.ArtifactFill, ["","noise","zero"])` |
+| `NoiseBandHz` | `(1,1) double` | `NaN` |  |
+| `NoiseSeed` | `(1,1) double` | `NaN` |  |
+| `NoiseLevels` | `struct` | `struct([])` |  |
 | `WriteMeta` | `(1,1) logical` | `true` |  |
 | `BinFile` | `(1,1) string` | `""` |  |
 | `ArtifactIntervals` | `double` | `NaN` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
 
@@ -3991,7 +5724,10 @@ Source: [pipeline/@EphysDataset/toBin.m](https://github.com/dstolz/ephys_analysi
   -------
     Files          (1,:) string  subset/order of files (default: all, chronological)
     ChannelOrder   (1,:) double  1-based reorder/subset of amplifier channels
-    Scale          (1,1) double  multiplier before cast (default ds.Scale)
+    Scale          (1,1) double  multiplier before cast (default ds.binScale(Dtype):
+                   ds.Scale when set, else the recording's own resolution
+                   when one stored unit maps onto one .bin unit, else 1/0.195;
+                   info.scaleSource and the sidecar's scale_source say which)
     Offset         (1,1) double  added after scaling (default 0)
     Dtype          string        on-disk class (default ds.Dtype)
     Filter         (1,1) logical  high/band-pass before writing (default false)
@@ -4002,6 +5738,12 @@ Source: [pipeline/@EphysDataset/toBin.m](https://github.com/dstolz/ephys_analysi
     OverlapSamples (1,1) double  samples carried across file edges (overlap mode)
     Blank          (1,1) logical  force automatic artifact detect + blank.
                    When false, blanking still runs if ds.ArtifactConfig.Enabled.
+                   It erases the detections as found, so bounds moved by
+                   hand (ArtifactAdjustments) warn and are not applied:
+                   pass ArtifactIntervals=ds.artifactIntervals() for them.
+                   ExcludeChannels take no part in the detection, and the
+                   "commonmode" method measures the chunk before the common
+                   reference is subtracted (see detectArtifacts).
     ArtifactMethod / ArtifactThreshold / ArtifactRmsWindowMs / ArtifactMergeGapMs /
     ArtifactMinChannels / ArtifactPadMs   detection params; each falls back to
                    ds.ArtifactConfig when left at its default. See
@@ -4009,18 +5751,53 @@ Source: [pipeline/@EphysDataset/toBin.m](https://github.com/dstolz/ephys_analysi
     ArtifactIntervals [k x 2] recording-relative seconds to blank instead of
                    the manual periods and the detector ([] = blank nothing;
                    default NaN = ManualArtifacts, plus detection as above)
+    ArtifactFill   "noise" | "zero"  what replaces the artifact samples
+                   (default: ds.ArtifactConfig.Fill, "noise"). Kilosort4
+                   reads a block of zeros across every channel as a signal
+                   discontinuity, so each period is filled with a straight
+                   line between the signal's level on either side plus
+                   per-channel Gaussian noise matched to the recording's own
+                   noise level (blankArtifacts): the fill follows the local
+                   broadband level, so its edges leave no step. A period cut
+                   by a chunk boundary is held at the level before it up to
+                   the boundary and continues from there in the next chunk.
+    NoiseBandHz    (1,1) double  band the noise level is measured in: the
+                   level is taken on a high-pass-filtered view of the
+                   recording at this cut-off, the band a sorter works in
+                   (default ds.ArtifactConfig.NoiseBandHz, 300 Hz; 0 =
+                   broadband). Ignored when Filter is on - the level is then
+                   measured through that same write filter.
+    NoiseSeed      (1,1) double  RNG seed for the fill, so the .bin is
+                   reproducible (default NaN: ds.ArtifactConfig.NoiseSeed,
+                   itself 0; set that to NaN for a new draw each run)
+    NoiseLevels    struct  precomputed levels from ds.noiseLevels() (sigma /
+                   center, microvolts, one per written channel). Default
+                   struct([]): toBin measures them itself before it writes,
+                   on up to 16 chunks spread evenly over the recording.
     WriteMeta      (1,1) logical  write JSON sidecar (default true)
-    BinFile        (1,1) string   override output path (default ds.BinFile)
+    BinFile        (1,1) string   override output path (default ds.BinFile);
+                   a bare file name goes in ds.outputFolder()
 
-  Output INFO struct: filename, dtype, nChan, nSamples, fs, scale, offset,
-  nClipped, nBytes, metaFile (if written), nManualBlanked, nAutoBlanked, and
-  autoArtifact (struct: enabled, method, threshold, rmsWindowMs, mergeGapMs,
-  minChannels, padMs, nBlanked, fraction, pctDuration, nIntervals, channelCounts).
+  toBin never writes over the recording itself: a BinFile (or its JSON
+  sidecar) that is one of the recording's files - a universal-format
+  recording's data file named <Name>.bin in the output folder, say - is
+  refused before anything is opened (EphysDataset:toBin:WouldOverwriteRecording).
+
+  Output INFO struct: filename, dtype, nChan, nSamples, fs, scale,
+  scaleSource (where the scale came from, see Scale), offset,
+  nClipped, nBytes, metaFile (if written), nManualBlanked, nAutoBlanked,
+  artifactFill, noiseFill (struct: bandHz, seed, sigma, center - empty when
+  filling with zeros) and autoArtifact (struct: enabled, method, threshold,
+  rmsWindowMs, mergeGapMs, minChannels, padMs, nBlanked, fraction,
+  pctDuration, nIntervals, channelCounts) and reference (struct: mode -
+  "none" | "car" | "cmr" - and channels, the 1-based channels the
+  common reference was taken over; see applyReference).
 
   GUARD: every file must have the same amplifier channel count as the first;
   a flat int16 .bin cannot represent a mid-dataset channel-count change.
 
-  See also MATRIX2KILOSORT, EphysDataset.matrixToBin, EphysDataset.filterContinuous.
+  See also MATRIX2KILOSORT, EphysDataset.matrixToBin, EphysDataset.filterContinuous,
+  EphysDataset.noiseLevels, EphysDataset.blankArtifacts.
 ```
 
 </details>
@@ -4043,6 +5820,7 @@ Source: [pipeline/@EphysDataset/toMat.m](https://github.com/dstolz/ephys_analysi
 | `SeparateFiles` | `(1,1) logical` | `false` |  |
 | `Overwrite` | `(1,1) logical` | `false` |  |
 | `ProgressFcn` |  | `[]` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
 
@@ -4058,6 +5836,10 @@ Source: [pipeline/@EphysDataset/toMat.m](https://github.com/dstolz/ephys_analysi
   variables as the combined file, but Y holds only that signal (the other
   Y fields are single([])) and info only that signal's sub-struct, so every
   reader of the combined file reads it too. The derivation runs once.
+  Every file carries info.artifacts, the artifact periods erased before
+  the signals were derived (SignalOptions.artifactIntervals; see
+  deriveSignals), so whatever reads one signal knows which of its rows
+  they cover.
   AUX (the accelerometer inputs) is written only when the recording has
   them: a requested AUX that is absent gets no _AUX file.
 
@@ -4076,6 +5858,7 @@ Source: [pipeline/@EphysDataset/toMat.m](https://github.com/dstolz/ephys_analysi
     SeparateFiles  false (default): one file; true: one file per signal
     SignalOptions  struct of deriveSignals options (dataTypeOut, LFP_Fs,
                    keepAmpChannels, ...); omitted fields use its defaults
+                   (labelField, lineNames and invertedLines: TrialConfig)
     MatVersion     "-v7.3" (default, any size) | "-v7"
     Overwrite      false (default): error if File (or any per-type
                    file) already exists
@@ -4087,8 +5870,10 @@ Source: [pipeline/@EphysDataset/toMat.m](https://github.com/dstolz/ephys_analysi
   OUT fields: file (one per file written, in dataTypeOut order when
   SeparateFiles), types (the signal type(s) in each file), bytes (per file), seconds, matVersion, recordingFormat, origFs,
   signals (struct array: name, nSamples, nChannels, class, Fs), events
-  (struct array: name, count), badChannels (the channels actually
-  interpolated, from info.importOptions).
+  (struct array: name, count), badChannels (the columns actually
+  interpolated, from info.importOptions; info.badChannels says how),
+  reference (info.reference: the common reference subtracted first),
+  artifacts (info.artifacts: the periods erased and the samples replaced).
 
   See also EphysDataset.deriveSignals, INTAN2MATLAB.
 ```
@@ -4138,10 +5923,140 @@ Subject, recording start and key labelling this dataset's units.
 
 </details>
 
+##### EphysDataset.unitQuality
+
+```matlab
+[units, Q] = unitQuality(obj, units, info, opts)
+```
+
+Add quality metrics to this dataset's sorted units.
+
+Source: [pipeline/@EphysDataset/unitQuality.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/unitQuality.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `units` |  | `[]` |  |
+| `info` |  | `[]` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ResultsDir` | `(1,1) string` | `""` |  |
+| `Cache` | `(1,1) logical` | `true` |  |
+| `Noise` | `(1,1) logical` | `true` |  |
+| `Metrics` | `(1,1) struct` | `struct()` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [UNITS, Q] = ds.unitQuality() reads the sorted units (readSortedUnits)
+  and adds, per unit, the metrics of unitQualityMetrics (SpikeInterface's
+  definitions) through EphysDataset.unitQualityOf: firingRate,
+  isiViolationsRatio, isiViolationsCount, presenceRatio, amplitudeCutoff,
+  snr, driftPtp, driftStd, driftMad as column fields of UNITS, and
+  UNITS.quality. Q is the same as a table (unitId first).
+  [UNITS, Q] = ds.unitQuality(UNITS, INFO) takes what readSortedUnits /
+  readPhyUnits returned instead of reading it.
+
+  What the dataset adds to unitQualityOf:
+    length   the samples the sort covered: its .bin's (settings.json
+             filename, n_chan_bin, data_dtype) when the .bin is there,
+             else the recording's (NumSamples)
+    noise    for SNR: noiseLevels of the recording high-passed at
+             settings.json's highpass_cutoff (300 Hz) with a 3rd-order
+             filter, as Kilosort4 filters, its common reference applied
+             as the dataset reads it, over 4 chunks spread over the
+             recording; measured once per channel and kept in the
+             sort's quality_metrics.json
+
+  Options
+    ResultsDir   the sort to read ("" = sortingResultsDir)
+    Cache        true: read and write quality_metrics.json
+    Noise        true: measure the recording's noise for SNR (false:
+                 snr NaN and nothing read from the recording)
+    Metrics      struct of unitQualityMetrics options (IsiThresholdMs,
+                 PresenceBinS, AmplitudeBins, DriftIntervalS, ...)
+
+  See also EphysDataset.unitQualityOf, unitQualityMetrics, unitQualityPass,
+  EphysDataset.readSortedUnits, writeUnitQualityReport.
+```
+
+</details>
+
+##### EphysDataset.unitQualityOf
+
+```matlab
+[units, Q] = unitQualityOf(units, info, opts)
+```
+
+Add quality metrics to sorted units, given the recording's length.
+
+Source: [pipeline/@EphysDataset/unitQualityOf.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/unitQualityOf.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `units` | `(1,1) struct` | *(required)* |  |
+| `info` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `NumSamples` | `(1,1) double` | *(none: absent unless given)* | `mustBePositive, mustBeInteger` |
+| `NumSamplesSource` | `(1,1) string` | `"given"` |  |
+| `NoiseFcn` |  | `[]` |  |
+| `Cache` | `(1,1) logical` | `true` |  |
+| `Metrics` | `(1,1) struct` | `struct()` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [UNITS, Q] = EphysDataset.unitQualityOf(UNITS, INFO, NumSamples=N)
+  is ds.unitQuality without a dataset: UNITS and INFO as readPhyUnits /
+  readSortedUnits return them, N the samples of the recording that was
+  sorted (its .bin). Kilosort4 sorts from tmin to tmax of it (the sort's
+  settings.json; 0 and the end by default) and counts spike times from
+  its start, so the metrics are taken over that span: its samples, its
+  start subtracted from the spike times. It adds per unit the metrics of
+  unitQualityMetrics
+  (SpikeInterface's definitions) as column fields of UNITS -
+  firingRate, isiViolationsRatio, isiViolationsCount, presenceRatio,
+  amplitudeCutoff, snr, driftPtp, driftStd, driftMad - and UNITS.quality
+  (the settings, where the length came from, how SNR was measured, the
+  cache). Q is the same as a table, unitId first.
+
+  From the sort's results folder (UNITS.resultsDir):
+    amplitudes   amplitudes.npy, through INFO.spikeAmplitudes (Kilosort4's
+                 per-spike template scaling): the amplitude cutoff
+    positions    the y column of spike_positions.npy (Kilosort4's per-spike
+                 location, um): drift; NaN without it
+  SNR is the largest |value| of the unit's template on its peak channel
+  (UNITS.templateWaveform, used only when UNITS.templateUnits is "uV")
+  over that channel's noise, which NoiseFcn(CHANNELS) returns in uV
+  (ds.unitQuality measures the recording); NaN without uV templates or
+  a NoiseFcn.
+
+  Cache: the spike-train metrics of every cluster in the folder and the
+  noise of each channel measured are kept in <resultsDir>/
+  quality_metrics.json (schema ephys-unit-quality/1) with the size and
+  time of the files they came from, N and the settings; a later call with
+  the same files and settings reads it. A merge or split in phy (which
+  rewrites spike_clusters.npy) makes it stale. A folder that cannot be
+  written is a warning (EphysDataset:unitQuality:CacheNotWritten).
+
+  Options
+    NumSamples        required
+    NumSamplesSource  text recorded in UNITS.quality (default "given")
+    NoiseFcn          [] | @(channels) uV noise per 1-based recording channel
+    Cache             true
+    Metrics           struct of unitQualityMetrics options
+
+  See also EphysDataset.unitQuality, unitQualityMetrics, unitQualityPass.
+```
+
+</details>
+
 ##### EphysDataset.writeManifest
 
 ```matlab
-writeManifest(obj)
+tf = writeManifest(obj)
 ```
 
 Write/refresh this dataset's JSON manifest on disk.
@@ -4150,7 +6065,11 @@ Write/refresh this dataset's JSON manifest on disk.
 
 ```text
   Called by the app whenever metadata, the assigned probe/exclusions,
-  or Kilosort4 output change. Failures warn but never interrupt the
+  or Kilosort4 output change. TF is true when it was written.
+  A manifest file this code cannot read (not JSON, or an unknown
+  schema such as a newer version's) is never replaced: it warns
+  (EphysDataset:writeManifest:Kept) and leaves the file for you to
+  fix or delete. Other failures warn too but never interrupt the
   caller (the manifest is a convenience, not the source of truth).
 ```
 

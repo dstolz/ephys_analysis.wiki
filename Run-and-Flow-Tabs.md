@@ -1,207 +1,424 @@
-The **Run** tab validates the config, shows what a run would do, runs it and reports the results, step by step. The **Diagram** tab draws what the config does to the data, from the raw recording to every file written, and takes you to the setting behind each box. It used to be called the Flow tab, hence this page's name. In the tab strip, **Diagram** comes just before **Run**.
+<!-- Generated from documentation/EphysPipelineApp.md ("## Diagram", "## Run") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
-## Run tab
+# Diagram
 
-![Run tab after a run](images/app-run-results.png)
+A diagram of what the working config does, redrawn whenever the tab is
+shown and on every config edit while it is open. **View** picks one of two
+drawings, and the choice is kept as a preference:
 
-### Steps and selection
+- **Every parameter**: every step's stages with their parameters, described
+  next.
+- **Data-flow overview** (the default): only the steps and the data passing
+  between them (see [Data-flow overview](#data-flow-overview)).
 
-The **Steps (same switches as on each tab)** panel lists the pipeline steps in the order they run. Each checkbox is the same switch as the **Enable** box on that step's tab.
+**Refresh** draws it again. The summary line beside the buttons counts the
+steps enabled and, with an active dataset, names the recording drawn
+(`| recording: <name>`). **Save as HTML...** and **Open in Browser** write
+the drawing out ([below](#data-flow-overview)).
 
-| Step | Checkbox | What it does |
+Both are drawn by `PipelineDiagram`, which needs no app, so a script can
+write a config's diagram too:
+`writelines(PipelineDiagram.overview(cfg, []), "overview.html")`
+(`PipelineDiagram.detail(cfg, ds, Layout="steps")` for the other).
+
+Either drawing sits in a frame you can zoom and pan. The buttons at its top
+right zoom out (**−**), back to actual size (the percentage shown), in
+(**+**) and **Fit** the whole diagram in the frame. The mouse wheel zooms
+about the pointer, and dragging the diagram pans it (a drag never opens a
+box; a click still does). The overview opens fitted to the frame and
+follows it as the window resizes; Every parameter opens at 100% from the
+top. Once zoomed or panned, a view keeps its place until you close the app,
+even as the diagram is redrawn (on a config edit, or on leaving and coming
+back to the tab); each view, and each layout of Every parameter, keeps its
+own.
+
+![The Diagram tab, Every parameter view](images/app-diagram-tab.png)
+
+**Every parameter** is one tree: the raw
+recording at the top, then the common reference, drawn once, and under it
+the steps that read the recording, each drawn top-down from its own coloured
+step box to the files it writes:
+
+- **Common reference** (`Reference.Mode`, set on the Artifacts tab): the one box for the
+  whole pipeline, since every step subtracts it once from its own read of the
+  recording. It lists what leaves it out: the Signals not ticked for it
+  (*not Signals' LFP* by default) and the common-mode artifact detector,
+  which looks for the very mean it subtracts. Dashed *none (as recorded)*
+  when it is off.
+- **Artifacts**: chunked reading, the detection
+  filter, the detector (method, window, threshold), channel coincidence,
+  merge / pad, the automatic intervals, and the artifact periods
+  (automatic and manual) that Sorting, Signals and Spikes read. Its boxes
+  below the periods are Sorting, Signals and then Spikes when they hang
+  there, else *Reject in Spikes* (or a dashed *Spikes: ignores the periods*).
+- **Sorting**, **Signals** and **Spikes** hang from those artifact periods
+  when they erase them from the recording before reading it: Sorting always
+  (the `.bin`), Signals while `Signals.BlankArtifacts` is on (the amplifier
+  data LFP / MUA / SPIKE are derived from), Spikes while
+  `Spikes.ArtifactMode` is `"erase"` (the trace it detects on). Otherwise
+  they hang from the common reference. Sorting: the blanked artifact
+  periods (noise-filled or zeroed), the `.bin` write, the probe map
+  (`chanMap` indexes `.bin` rows; manifest exclusions), then Kilosort4
+  (`run_kilosort`): crop, its own high-pass, CAR (dashed *off (do_CAR =
+  false)* while the `.bin` carries the common reference, so the recording is
+  referenced once), artifact threshold,
+  whitening, drift correction, template matching and clustering, ending in
+  the phy-ready sorted units in `kilosort4/`.
+- **Signals**: channel selection,
+  then an *Erase artifact periods* box
+  (orange: *manual + automatic* or *manual periods only*, *a line across each,
+  before any filter*, *recorded in every file*; dashed *off (as recorded)*
+  when `Signals.BlankArtifacts` is off) over the LFP (resample, band filter,
+  notch), MUA (bandpass, rectify, resample, integrate) and SPIKE (resample,
+  bandpass) branches, each of whose first box says whether it takes the
+  common reference (*common CMR referenced*) or not (*as recorded (no common
+  reference)*); the AUX and digital-event branches hang from the read
+  beside the channel selection, since neither is referenced or
+  channel-selected. The amplifier branches end with bad-channel
+  interpolation, the channel remap and the output file. Export hangs from the
+  first signal file (from the digital events when no amplifier signal is
+  computed): its inputs, then one branch per format; the *Event epochs* box
+  says whether epochs touching an artifact period are dropped or kept,
+  flagged.
+- **Spikes**: chunking, channels, the erased artifact periods (with
+  `ArtifactMode` `"erase"`: *NaN: out of the thresholds, a line across each
+  for the filter*), bandpass, threshold, alignment, minimum period, amplitude
+  cap, waveforms, artifact rejection (with `"reject"`; dashed *ignored* with
+  `"none"`) and the spikes file.
+
+Stages the config leaves off are dashed, a disabled step's branch is faded (a step hanging from it keeps its
+own state, and so do the artifact periods: the manual ones apply with
+detection off), and artifact periods feeding another step are marked orange.
+
+**Layout** (this view only; it is off in the overview) switches to **Tree per step**: a tree of its own for Artifacts and
+Spikes (Spikes only while it does not erase the periods, and Signals too
+while `Signals.BlankArtifacts` is off), each from the recording box and its
+common reference, then the steps hung from another step's output (Sorting,
+Signals and Spikes from the artifact periods, Export) under
+**Downstream**, each under a box for what it reads (*Artifact periods, from
+Artifacts*). The choice is kept as a preference. In either layout the tab's
+summary line (`N of 4 raw-data step(s) enabled`) counts Artifacts, Sorting,
+Signals and Spikes, wherever they hang.
+
+With an active dataset the recording node shows its name, rate and channel
+count, and the Sorting branch shows its probe and exclusions.
+
+**Click a box to open the setting it draws**: the app switches to the tab that
+holds it, scrolls it into view, focuses it and colours it blue and bold until
+you leave the tab. A box usually stands for several controls (the *Threshold*
+box for the method, the threshold and the polarity; *Drift correction* for
+`nblocks`, `sig_interp`, `binning_depth`, `dmin` and `dminx`) — all of them are
+marked, and the first one decides the tab. A step box opens its **Enable**
+box. Boxes lead where the setting lives rather than where they are drawn, so
+*Blank artifact periods* in the Sorting tree opens the Artifacts tab,
+*Erase artifact periods* in the Signals tree the Signals tab, *Read in
+chunks* opens the Run tab's parallel settings, and the recording box opens the
+project root. Keyboard: tab to a box and press Enter or Space.
+
+## Data-flow overview
+
+![The Diagram tab, Data-flow overview](images/app-diagram-overview.png)
+
+Every pipeline step as one box in its colour, with the files it writes hung
+under it. The three inputs are above them: the raw recording, the Epsych2
+sessions (their search folders and how they are matched, or, with
+`Behavior.Search` off, the active dataset's associated session) and the probe map
+(the active dataset's own, else the default). The recording box also stands
+for the dataset's manifest (probe, channel exclusions, manual artifact
+periods) and names the common reference. An arrow runs from each input or
+written file to every step that reads it, in the colour of whatever wrote
+it:
+
+| Step | Reads | Writes |
 | --- | --- | --- |
-| `probe` | **Probe check (always)** | assigns the default probe to datasets without one; checks channel counts |
-| `behavior` | **Behavior: match Epsych2 sessions** | matches sessions, pairs trials, writes `<Name>_behavior.mat` ([Project tab](Project-Tab#behavior-epsych2-sessions), [Trials tab](Trials-Tab)) |
-| `artifacts` | **Artifacts: automatic detection** | computes and caches artifact periods ([Artifacts tab](Artifacts-Tab)) |
-| `sorting` | **Sorting: SpikeInterface + Kilosort4** | sorts with the engine chosen on the [Sorting tab](Sorting-Tab) (SpikeInterface or native Kilosort4, whatever the label says) |
-| `signals` | **Signals: LFP / MUA / SPIKE / AUX .mat** | derives continuous signals ([Signals tab](Signals-Tab)) |
-| `spikes` | **Spikes: detected / sorted .mat** | detects spikes and collects units ([Spikes tab](Spikes-Tab)) |
-| `export` | **Export: analysis-toolbox files** | writes the export files: toolbox formats and event epochs ([Export tab](Export-Tab)) |
+| Probe check (always runs) | the recording's channel count, the probe map | nothing, a probe rule's probe (`Probe.AutoAssign`) or the default probe (`Probe.WriteDefaultToManifest`) into the manifest |
+| Behavior | the Epsych2 sessions; the recording's trial line (`PairTrials`) | the trial pairing (in the manifest; reviewed on the Trials tab), `<Name>_behavior.mat` (`WriteFile`) |
+| Artifacts | the recording, and the manual periods in its manifest | the artifact periods: automatic (cached in `<Name>_artifacts.json`) + manual |
+| Sorting | the recording, the artifact periods (always blanked), the probe map | `kilosort4/`, the sorted units |
+| Signals | the recording; the artifact periods (`BlankArtifacts`) | the signal files, `<Name>_extract_<TYPE>.mat` |
+| Spikes | the recording and the artifact periods (threshold detection; the periods rejected or erased first, unless `ArtifactMode` is none) | `<Name>_spikes.mat` |
+| Export | the signal files; the sorted units (`IncludeUnits`); the spikes file (`IncludeDetected`); the behavior file (epochs around the paired trials) | one file per format |
 
-| Control | Meaning | Config field |
+A read the config leaves off is drawn dashed and grey, and a file the config
+does not write is a dashed box. A disabled step and the arrows into it are
+faded. The arrows out of its files keep their colour, since a file written
+by an earlier run still feeds the steps after it. The artifact periods never
+fade, because the manual ones apply with detection off. The summary line
+counts all seven steps (`N of 7 steps enabled`).
+
+The arrows run at right angles through the gaps between the boxes, never
+through one. The arrows from one source share their first stretch, like the
+branches of a tree, and two different sources never share a line (a few
+arrows cross). Hover over a box (or tab to it) to light up its arrows and
+the boxes at their other ends. In a browser (**Open in Browser**), hovering
+over an arrow shows what it carries, or why it is off. As in the other view,
+a click on a box opens the setting behind it. Use **Every parameter** for
+the parameters themselves.
+
+**Save as HTML...** writes the chart shown, in the view picked, as a
+standalone page. Saved pages are not clickable: the boxes only come alive
+when the app's HTML component calls the page's `setup()`. The overview's
+hover highlighting, and the zoom and pan, work in a saved page too; a
+printed page shows the whole diagram at 100%.
+
+**Open in Browser** writes the chart to a temp file and opens it in your
+default web browser, same as **Save as HTML...** but without the save dialog.
+
+The synthetic project's config, every parameter, as **Save as HTML...** writes it:
+
+![Every parameter of the synthetic project's config](images/flow-full.png)
+
+# Run
+
+The Run tab validates the config, shows what a run would do, runs it and
+reports the results, step by step.
+
+![The Run tab after a run](images/app-run-results.png)
+
+## Steps and selection
+
+The **Steps (same switches as on each tab)** panel lists the steps in the
+order they run. Each box is the same switch as the **Enable** box on the
+step's own tab.
+
+| Step | Box | Does |
 | --- | --- | --- |
-| **Kilosort4 runs at once** (under the Sorting box, default 1) | how many background Kilosort4 runs go at once. Each further dataset waits for one to finish; its run files (the `.bin` for the native engine) are written first, so it is ready to go. Runs from an earlier Run that are still going count too. Greyed out when **Execution** ([Sorting tab](Sorting-Tab)) is blocking, which always goes one at a time | `Sorting.MaxConcurrent` |
-| **GPUs** (blank by default) | torch devices the runs share, separated by commas: `cuda:0, cuda:1`. Each background run gets the GPU the fewest running runs use, so on a two-GPU machine with two runs at once each run has its own. Blocking runs use the first. Blank leaves the choice to Kilosort4, which takes the first GPU | `Sorting.Devices` |
-| **Queue the waiting runs; the Run goes on** (off by default) | instead of waiting for a free slot, the sorting step hands each dataset's run to the background monitor and the Run carries on at once ([below](#queued-kilosort4-runs)). Greyed out when Execution is blocking. Remembered between sessions | (an app preference) |
-| **Parallel: chunks on the process pool** | the artifacts step, spike detection and the Artifacts tab's preview process their chunks on a process pool | `Parallel.Enabled` |
-| **Max workers** | cap on chunks processed at once; blank = automatic | `Parallel.MaxWorkers` |
-| selection text | `Selection: 2 of 4 dataset(s) ticked.`, or `Selection: all N dataset(s).` | `Project.Selection`, `Project.Datasets` |
+| `probe` | *Probe check (always)* (a label: it always runs) | checks each dataset's probe against its channel count; with **Assign automatically**, first gives a dataset without one its probe rule's ([Probe](Probe-Tab#probe)) |
+| `behavior` | *Behavior: match Epsych2 sessions* | matches the Epsych2 sessions, pairs the trials, writes `<Name>_behavior.mat` ([Behavior (Epsych2) sessions](Project-Tab#behavior-epsych2-sessions), [Trials](Trials-Tab#trials)) |
+| `artifacts` | *Artifacts: automatic detection* | detects the artifact periods and caches them ([Artifacts](Artifacts-Tab#in-a-run)) |
+| `sorting` | *Sorting: Kilosort4* | writes the `.bin` and runs Kilosort4 ([Sorting](Sorting-Tab#sorting)) |
+| `signals` | *Signals: LFP / MUA / SPIKE / AUX .mat* | the derived signals ([Signals](Signals-Tab#signals)) |
+| `spikes` | *Spikes: detected spikes .mat* | threshold spike detection ([Spikes](Spikes-Tab#spikes)) |
+| `export` | *Export: analysis-toolbox files* | the files for other tools ([Export](Export-Tab#export)) |
 
-### Validate, plan, run
+The line under the panel's switches gives the selection:
+`Selection: 2 of 4 dataset(s) ticked.` (the rows ticked on the Project tab)
+or `Selection: all 4 dataset(s).` (none ticked).
 
-| Button | Effect |
+- **Kilosort4 runs at once** (under the Sorting box, default 1):
+  `Sorting.MaxConcurrent`. With background execution, a run sorts this many
+  datasets at a time and starts the next as one finishes. It writes each
+  dataset's run files first (the `.bin` included), so the next
+  one is ready to go. The run stays busy until the last dataset has started;
+  **Cancel** stops the wait (runs already started carry on). The current-step
+  line says how many are running, finished and still to start. Runs from an
+  earlier Run that are still going count too. With two or more at once and
+  no more than one GPU listed under it, every run goes on the same GPU, where
+  several can run out of memory on a small card; **Validate config** (and the
+  Run's own check) warns. Greyed out when Execution
+  (Sorting tab) is blocking, which always goes one at a time. See
+  [Background Kilosort4 runs](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#background-kilosort4-runs).
+- **GPUs** (under it, blank by default): `Sorting.Devices`, torch devices
+  separated by commas, such as `cuda:0, cuda:1`. Each background run gets the
+  GPU the fewest running runs use, so on a two-GPU machine with two runs at
+  once each run has its own. Blocking runs use the first. Blank leaves the
+  choice to Kilosort4, which takes the first GPU.
+- **Queue the waiting runs; the Run goes on** (a preference, off by
+  default): see [Queued Kilosort4 runs](#queued-kilosort4-runs). Greyed out
+  when Execution is blocking.
+- **Parallel: chunks on the process pool** and **Max workers** (blank =
+  automatic): `Parallel.Enabled` / `MaxWorkers`, used by the artifacts step,
+  the Artifacts tab's **Detect / Preview** and spike detection. The results
+  are the same with and without the pool, and the number of chunks in flight
+  is capped by free memory. Without the Parallel Computing Toolbox, or when
+  memory allows fewer than two workers, the steps run serially and warn; see
+  [Parallel execution](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#parallel-execution).
+
+## Validate, plan, run
+
+| Button | Does |
 | --- | --- |
-| **Validate config** | checks the config and fills **Issues (Validate)** with one row per problem: **Step**, **Field**, **Severity**, **Message**. Errors block a run; warnings don't. Only enabled steps are checked |
-| **Plan (writes nothing)** | fills the results table with what each step would do for each ticked dataset (below) |
-| **Run pipeline** | validates, plans, then runs every enabled step in order over the ticked datasets |
-| **Dry run** | the same, but the sorting, signals, spikes and export steps only report what they would write. The probe, behavior and artifacts steps still run as usual: they still update manifests, write `<Name>_behavior.mat` and fill the artifact cache |
-| **Cancel** | stops the run at the next progress point |
-| **Show the run diagram** | draws the steps of the run beside the progress bars ([below](#the-run-diagram)). Remembered between sessions |
-| **Monitor CPU, memory, disk and GPU** | shows the computer's load under the Steps panel ([below](#resource-use)). Remembered between sessions |
+| **Validate config** | checks the config (`cfg.validate()`) and fills **Issues (Validate)**, one row per problem: **Step**, **Field**, **Severity**, **Message**. Errors stop a run; warnings do not. The project, source, parallel, probe and reference settings are always checked, a step's own only while it is enabled |
+| **Plan (writes nothing)** | fills the results table with `pipe.plan()`: what each step would do for each selected dataset ([The plan](#the-plan)) |
+| **Run pipeline** | validates, plans, then runs every enabled step in order over the selected datasets (`EphysPipeline.run`) |
+| **Dry run** | the same, writing nothing: each step reports what it would do in `dry run` rows. Sorting writes only its `settings.json` and `run_ks4.py`, into `kilosort4\dryrun` |
+| **Cancel** | stops the run at the next progress point ([Progress and results](#progress-and-results)) |
+| **Show the run diagram** | a diagram of the run beside the progress bars ([The run diagram](#the-run-diagram)) |
+| **Monitor CPU, memory, disk and GPU** | the computer's load under the Steps panel ([Resource use](#resource-use)) |
 
-The **Run** menu has the same commands, and **Run pipeline** is Ctrl+R. Each step tab's **Run this step** runs just that step (even if it is switched off) and switches here.
+The **Run** menu has the same commands, and **Run pipeline** is Ctrl+R. Each
+step tab's **Run this step** runs just that step over the selected datasets,
+even when it is switched off, here on the Run tab.
 
-### The plan
+A config with validation errors, or a plan with blocking rows (`checkRun`:
+duplicate outputs, `error: ...`), stops the Run before it starts, with an
+alert. **Scan** and **Refresh metadata** are off while it runs.
 
-| Column | Meaning |
-| --- | --- |
-| **Step**, **Dataset**, **Key** | step (`export:chronux`, `export:fieldtrip` for the export formats) and dataset |
-| **Output** | the file or folder the step writes |
-| **Status**, **Note** | see below |
+## The plan
+
+**Plan** puts one row per step and dataset in the results table (one per
+file for Signals, one per format for Export, as `export:chronux`): **Step**,
+**Dataset**, **Key**, **Output** (the file or folder the step writes),
+**Status** and **Note**. The status bar sums it up:
+`Plan: N row(s), K blocking.`
 
 | Status | Meaning |
 | --- | --- |
-| `ready` | will run. The note may say more, e.g. `default probe will be assigned`, `manual periods only (auto-detection off)`, `cache present (reused when the settings match)` |
-| `ok`, `associated` | nothing to do: the probe is assigned; a behavior session is already associated |
-| `exists: skip`, `exists: overwrite` | the output file exists; the step's **Overwrite** decides |
+| `ready` | will run; the note may say more, such as `cache present (reused when the settings match)` |
+| `ok`, `associated` | nothing to do: the probe fits; the Epsych2 session is already associated |
+| `exists: skip`, `exists: overwrite` | the output exists; the step's **Overwrite** decides |
 | `exists: skip (SkipExisting)`, `exists: will re-sort` | sorted output exists; **Skip datasets already sorted** decides |
-| `no recording files` | the folder has no readable recording |
-| `no probe`, `probe file missing`, `probe-channel mismatch` | probe problems (a mismatch means the probe has more sites than the recording has channels) |
-| `no sorting output` | the Spikes step needs sorted units this dataset does not have |
-| `no extract file` | the Export step needs the Signals files, and Signals is not part of this run |
-| `duplicate output` | two ticked datasets would write the same file (same folder name under one output root) |
-| `error: unit identity` | units are requested but the dataset name does not match the name pattern |
-| `error: unit label collision` | two recordings of one subject start in the same minute, so their unit labels would clash |
-| `error: …` | a setting cannot apply to this dataset, e.g. `error: LFP_Fs above the recording rate` |
+| `skip: Kilosort4 queued`, `skip: Kilosort4 running` | a Kilosort4 run of the dataset waits in the queue or is going |
+| `no recording files` | the folder holds no readable recording |
+| `no probe`, `probe file missing`, `probe-channel mismatch` | the probe check (a mismatch: the probe has more sites than the recording has channels) |
+| `behavior file missing`, `no session` | the associated session file is not there; none is associated and **Search** is off |
+| `no extract file` | Export needs the Signals files, which are not there, and Signals is not part of this run |
+| `duplicate output` | another dataset of the project writes the same file |
+| `error: ...` | the dataset cannot run: a setting that cannot apply to it (`error: LFP_Fs above the recording rate`), an output folder shared with another dataset, its sorted-output folder missing, a name that gives no unit identity, unit labels that would clash with another recording's |
 
-**Rows starting with `duplicate` or `error` block the run.** The status bar shows `Plan: N row(s), K blocking.`
+Rows whose status starts with `duplicate` or `error` block the run. The full
+list is in [Plan](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#plan).
 
-![Run tab showing the plan](images/app-run-plan.png)
+![The Run tab after Validate and Plan, with the run diagram and the resource monitor shown](images/app-run-plan.png)
 
-### Progress and results
+## Progress and results
 
 During a run:
 
-- **Overall** shows how far the step underway is through its datasets (`spikes 2/3`: dataset 2 of 3), and **Current** how far it is on the dataset in hand. The line under them names the step, the dataset and what is being done. Each step reports its start and its own progress: artifact detection that the Sorting or Spikes step needs reports as that step, and the export formats report as one `export` step;
-- the **Log** gets one timestamped line per event;
-- the results table fills with one row per step and dataset: **Step**, **Dataset**, **Status**, **Message**, **Output**, **Seconds**.
-
-Some steps give several rows. Signals gives one per file. Export gives one per format. Behavior gives up to three: `behavior` (the match), `behavior:pairing` and `behavior:file`.
+- **Overall** shows how far the step underway is through its datasets
+  (`spikes 2/3`: dataset 2 of 3), and **Current** how far it is on the
+  dataset in hand. The line under them names the step, the dataset and what
+  is being done. The artifact detection a Sorting, Signals or Spikes step
+  needs reports as that step, and the export formats as one `export` step.
+- The **Log** gets one timestamped line per event.
+- The results table fills as the Run goes, one row per step and dataset:
+  **Step**, **Dataset**, **Status**, **Message**, **Output**, **Seconds**. A
+  row shows at the pipeline's next progress event after it is recorded (the
+  table is only touched when a row was added), and a row the Kilosort4
+  monitor restates during the Run shows at once. Signals gives a row per
+  file, Export one per format, and Behavior up to three: `behavior` (the
+  match), `behavior:pairing` and `behavior:file`. The last Run's results stay
+  in the table: the monitor goes on restating its background runs there.
 
 | Status | Meaning |
 | --- | --- |
 | `done` | written |
-| `skipped` | the output exists and **Overwrite** is off, or the dataset has no recording files |
-| `dry run` | would have written the file |
-| `launched` | a background sorting run started. When it ends, the monitor turns the row into `done` or `error` and adds the time it ran to **Seconds** |
-| `queued` | a background sorting run is waiting for the monitor to start it ([below](#queued-kilosort4-runs)); it turns `launched`, then `done` or `error`, or `cancelled` by **Stop queue** |
-| `cancelled` (sorting) | a background run stopped with **Stop runs...** ([below](#stopping-a-run)), or dropped from the queue by **Stop queue** |
+| `skipped` | nothing to do: the output exists and **Overwrite** is off, the dataset has no recording files, or (sorting) it has no probe, a Kilosort4 run of it is queued or going, or it is already sorted with **Skip datasets already sorted** |
+| `dry run` | what a dry run would have written |
+| `launched` | a background Kilosort4 run started. The monitor turns the row into `done` or `error` when the run ends, adding the time it ran to **Seconds** |
+| `queued` | a background Kilosort4 run handed to the monitor ([below](#queued-kilosort4-runs)); it turns `launched`, then `done` or `error` |
 | `error` | failed on this dataset; the message says why. The run goes on with the next dataset |
-| `cancelled` | stopped by **Cancel** |
-| probe: `ok`, `no probe`, `probe file missing`, `probe-channel mismatch` | the probe check |
-| behavior: `associated`, `matched (prefix)`, `matched (time)`, `ambiguous`, `unmatched` | session matching |
-| behavior:pairing: `approved`, `auto-approved`, `needs review`, `count mismatch`, `no trial line`, `error` | trial pairing (`auto-approved`: approved just now by [auto approval](Trials-Tab#auto-approval)) |
+| `cancelled` | stopped by **Cancel**; for sorting also a run stopped with **Stop runs...** or dropped from the queue by **Stop queue** |
 
-**Cancel.**
+The probe and behavior rows carry their own statuses: `ok`, `no probe`,
+`probe file missing`, `probe-channel mismatch` (probe); `associated`,
+`matched (prefix)`, `matched (time)`, `ambiguous`, `unmatched` (behavior);
+`approved`, `auto-approved`, `needs review`, `count mismatch`, `no trial line`
+(behavior:pairing; `auto-approved`: approved just now by
+[auto approval](Trials-Tab#auto-approval)).
 
-- The dataset being processed is marked `cancelled` and nothing is written for it: every `.mat` output is saved to a temporary file and renamed only when complete.
-- The remaining datasets of that step are marked `cancelled`, and later steps do not run.
-- Cancelling does not stop background Kilosort4 processes that were already launched. While the sorting step waits for a free slot, **Cancel** stops the wait: the dataset it was waiting to start and the rest are `cancelled`.
+**Cancel** takes effect at the next progress boundary. The dataset in hand
+is marked `cancelled`, and nothing is written for it: every output is
+written to a temporary file and renamed only when complete. The rest of that
+step's datasets are marked `cancelled` (`not run`), and the later steps do not
+run. Cancelling does not stop the background Kilosort4 runs already
+launched; while the sorting step waits for a free slot, it stops the wait.
 
-**Background Kilosort4 runs** at the bottom summarizes sorting runs still in progress, for example `Background Kilosort4: 1 of 3 finished (1 running, 1 waiting to start).` They are watched as on the [Sorting tab](Sorting-Tab#watching-background-runs). While the sorting step waits for a slot, the line under the progress bars reads `waiting for a free Kilosort4 slot (1 at a time): 1 running, 0 finished, 1 still to start`, and the Run stays busy until the last dataset has started.
+**Background Kilosort4 runs** launched by a Run are handed to the same
+monitor as the Sorting tab's
+([Watching background runs](Sorting-Tab#watching-background-runs)) as each one starts.
+The label under the log counts them, as in
+`Background Kilosort4: 1 of 3 finished (1 running, 1 waiting to start).`,
+where waiting to start means queued, or still in the Run's sorting step.
 
-### Queued Kilosort4 runs
+## Queued Kilosort4 runs
 
-With **Queue the waiting runs; the Run goes on** ticked, the sorting step does not wait for a free slot:
+With **Queue the waiting runs; the Run goes on** ticked, the sorting step
+does not wait for a free slot. It writes each dataset's run files and hands
+the run to the background monitor; its result row says `queued`. The Run
+goes straight on to its next step and ends without waiting, which leaves the
+app free. The monitor starts each queued run, in order, as a slot frees
+(with the working config's runs at once and GPUs, so raising **Kilosort4
+runs at once** drains the queue faster), and the row turns `launched`.
+While a Run that waits for its own slots is under way, the queue waits until
+it ends. **Stop queue** (beside the Kilosort4 label under the log) drops the
+queued runs that have not started (their rows turn `cancelled`; their run
+files stay); the runs already going carry on. Clean up refuses to delete
+files while runs are queued.
 
-- it writes each dataset's run files (the `.bin` for the native engine) and hands the run to the background monitor. The row says `queued`;
-- the Run goes straight on to its next step and ends without waiting, which leaves the app free;
-- the monitor starts the queued runs in order as slots free, with the current **Kilosort4 runs at once** and **GPUs** (so raising the limit drains the queue faster), and each row turns `launched`;
-- while a Run that waits for its own slots is under way, the queue waits until that Run ends;
-- **Stop queue**, beside the Kilosort4 line under the log, drops the queued runs that have not started. Their rows turn `cancelled`; their run files stay on disk. Runs already going carry on;
-- closing the app with runs queued asks first, because closing drops them. The runs already going finish on their own. **Clean up** refuses to delete files while runs are queued.
+**Closing with background runs.** With runs queued, closing the app asks:
+**Keep the queue for next time**, **Drop the queue** (running the Sorting
+step again writes and starts them) or **Cancel**. A kept queue is stored
+per project root (the `KeptSortingQueue` preference: each run's dataset key
+and the prepared run `launchSorting` starts). Once that root is next
+scanned, the app lists the kept runs: those that can go back in the queue,
+and those that cannot, with why (the dataset is no longer in the project, a
+run file such as the `.bin` is gone, or Kilosort4 is already queued or
+going in its folder). **Queue them again** puts the first back in the queue,
+where the monitor starts them as slots free; **Drop them** does not. When
+none can go back, an alert says why instead. Either way the kept queue of
+that root is then forgotten; the log names each run. Runs that are going
+when the app closes carry on as processes, and the next launch follows them
+again (the `KeptSortingRuns` preference): their log streams on, they take
+slots, and one that ended meanwhile is logged as done or failed. A run that
+has not ended but has no process left (the computer restarted under it,
+`EphysDataset.sortRunProcesses`) is not followed; the log says so, and
+sorting its dataset again finishes it.
 
-### Stopping a run
+## Stopping a run
 
-**Stop runs...**, beside **Stop queue**, is on while background Kilosort4 runs are going. With one run it asks for a confirmation; with several it lists them (dataset, GPU, minutes running), all selected, to pick from. Each chosen run's processes are ended (Python, conda and the launcher, found by the run folder in their command line), `ks4_status.json` is written as `{"state": "cancelled", "message": "stopped by the user"}`, the log says `[stopped]` and the row turns `cancelled` ("stopped before it finished"). What Kilosort4 wrote so far stays in the run folder.
+**Stop runs...** (beside **Stop queue**, on while background runs are
+going) stops runs that are going. With one run it asks for a confirmation;
+with several it lists them (dataset, GPU, minutes running), all selected,
+to pick from. Each chosen run's `ks4_status.json` is set to `cancelled`
+(`stopped by the user`) and then its processes are ended
+(`EphysDataset.stopSortRun`: Python, conda and the launcher, found by the run
+folder in their command line); the log says `[stopped]` and its row turns
+`cancelled` ("stopped before it finished"). What Kilosort4 wrote so far
+stays in the run folder. The freed slot goes to the next queued run, so
+press **Stop queue** too to stop everything. Blocking runs cannot be
+stopped: MATLAB waits for them.
 
-The freed slot goes to the next queued run, so press **Stop queue** as well to stop everything. Blocking runs cannot be stopped this way: MATLAB waits for them. From a script, `EphysDataset.stopSortRun(res.statusFile)` does the same.
+## The run diagram
 
-### The run diagram
+**Show the run diagram** (under the Run buttons) splits the right side in
+two, 3:1: the progress bars, issues, results and log keep the left three
+quarters and a diagram of the run takes the right quarter. It draws every
+step in execution order (Probe check, Behavior, Artifacts, Sorting, Signals,
+Spikes, Export), in the Diagram tab's step colours, each with a line saying
+what it does under the working config.
 
-**Show the run diagram** splits the right side of the tab in two: the progress bars, issues, results and log keep the left half, and a diagram of the run takes the right half.
+- The step underway is tinted, framed in its colour with a pulsing ring, and
+  shows `RUNNING`, its percentage, a moving bar, the dataset (*Dataset 2 of
+  5: name*) and what it is doing; the diagram scrolls to it as the run moves
+  on.
+- Every step of the run has a percentage: how far it is through its
+  datasets, (dataset − 1 + progress within the dataset) / datasets. Finished
+  steps show `done` at 100 % with their result counts (done, in the
+  background, dry run, skipped, to check, errors, cancelled; a background
+  Kilosort4 run moves from "in the background" to done or errors when the
+  monitor sees it end), red when any row is an error.
+- A cancel leaves its step at the percentage it reached and the later steps
+  `not run`. Steps outside the run are dashed.
+- The headline says which step of how many is underway and for how long, or
+  how the run ended.
 
-- It draws every step in the order it runs (Probe check, Behavior, Artifacts, Sorting, Signals, Spikes, Export), in the Diagram tab's step colours, each with a line saying what it does under the working config.
-- The step underway is tinted and framed, with a pulsing ring, `RUNNING`, its percentage, a moving bar, the dataset (*Dataset 2 of 5: name*) and what it is doing. The diagram scrolls to it as the run moves on.
-- Every step has a percentage: how far it is through its datasets. A finished step shows `done` at 100 % with its result counts (done, in the background, dry run, skipped, to check, errors, cancelled), in red when any row is an error. A background Kilosort4 run counts as "in the background" until the monitor sees it end; then it counts as done or as an error. Steps outside the run are dashed.
-- A cancel leaves its step at the percentage it reached and the later steps `not run`.
-- The headline says which step of how many is underway and for how long, or how the run ended.
+Before the first run the diagram previews the ticked steps and follows the
+checklist; afterwards it keeps the last run until the next one starts. The
+switch is remembered between sessions.
 
-Before the first run, the diagram previews the ticked steps and follows the checklist. Afterwards it keeps the last run until the next one starts, also while it is hidden.
+## Resource use
 
-### Resource use
-
-**Monitor CPU, memory, disk and GPU** opens a **Resource use** panel under the Steps panel, with a bar and figures for each:
+**Monitor CPU, memory, disk and GPU** (under the run diagram switch) opens a
+**Resource use** panel under the Steps panel with a bar and figures for each:
 
 | Row | Shows |
 | --- | --- |
-| CPU | all cores, counted as Task Manager counts them |
+| CPU | all cores, as Task Manager counts them |
 | Memory | memory in use, of the total |
 | Disk | the busiest physical disk's active time, with the read + write rate over all disks |
 | GPU | the busiest GPU's use and memory; `n/a` without an NVIDIA driver |
 
-Tooltips give the detail (for example every GPU). A bar turns orange at 90 %. Use it to see what limits a run: a disk at 100 % means more workers will not help ([Parallel execution](#parallel-execution)).
-
-The sampling runs outside MATLAB, in a small Windows PowerShell process at idle priority that writes a sample every 2 s; together with its `nvidia-smi` it uses well under 1 % of one core. The app reads the samples only while the Run tab is shown, so a busy MATLAB never stops the sampling. Unticking the box or closing the app stops the sampler; if no sample comes for 15 s, the app starts a new one.
-
-### Parallel execution
-
-With **Parallel** on, the two steps that stream the recording chunk by chunk, artifact detection and spike detection, process chunks on a process pool: the open pool, or a new one. The other steps are unaffected:
-
-- signals holds the whole recording in memory, and its filters are already multithreaded;
-- sorting runs in Python;
-- export is limited by file writes.
-
-Results are **identical** with and without the pool, so the artifact cache is shared between modes.
-
-- **Worker cap.** The number of chunks in flight is capped by **free memory**: each chunk needs about five (artifacts) or six (spikes) copies of itself in double precision, and a reserve is kept for MATLAB itself. On a 32 GB machine with 60 s, 64-channel files that is 4–5 workers, whatever the pool size.
-- **Disk speed.** Every worker reads the disk. On an internal SSD the steps scale with the worker cap. On a slow external disk, parallel reads can be no faster than serial ones. Compare the **Seconds** column before relying on it.
-- **Serial fallback.** When a pool cannot be used, the step runs serially and warns with the reason. That happens without the Parallel Computing Toolbox, with a thread pool open, when memory allows fewer than two workers, or with **Max workers** = 1.
-
-<a name="flow-tab"></a>
-
-## Diagram tab
-
-The tab titled **Diagram** (formerly **Flow**; the app's **Help for this tab** still opens this section) is a diagram of what the working config does, redrawn when you open the tab and on every config edit while it is open.
-
-![Diagram tab](images/app-diagram-tab.png)
-
-Each step that reads the raw recording gets its own tree, from the recording at the top to the file it writes at the bottom:
-
-| Tree | Stages drawn |
-| --- | --- |
-| **Artifacts** | chunked reading, the detection filter, the detector (method, window, threshold), channel coincidence, merging and padding, the automatic intervals and the manual periods, and where they go (Sorting, Spikes) |
-| **Sorting** | with the SpikeInterface engine: the SpikeInterface recording, cropping, the probe map, band-pass, bad channels (manifest exclusions plus detection, removed or interpolated), common reference, silenced artifact periods. With the native engine: the `.bin` written with the artifact periods zeroed, and the probe map. Then Kilosort4's own stages: high-pass, CAR, artifact threshold, whitening, drift correction, template matching, clustering |
-| **Signals** | reading and channel selection, then one branch each for LFP, MUA, SPIKE, AUX and the digital inputs, down to each output file |
-| **Spikes** | chunks, channels, band-pass, threshold, alignment, minimum period, amplitude cap, waveforms, artifact rejection, the spikes file |
-| **Downstream** | steps that read other steps' outputs: *Spikes: sorted units* and *Export* |
-
-How to read it:
-
-- Stages the config leaves off are dashed.
-- Disabled steps are faded.
-- Artifact periods feeding another step are orange.
-- With a scanned project, the recording box names the active dataset with its rate and channel count, and the Sorting tree shows its probe and exclusions.
-
-### Click a box to open its setting
-
-Every box leads to the controls it draws. Click one and the app switches to the tab that holds them, scrolls them into view, focuses the first and marks them all in bold blue until you leave that tab.
-
-- A box often stands for several controls: the *Threshold* box for the method, the threshold and the polarity; *Drift correction* for `nblocks`, `sig_interp`, `binning_depth`, `dmin` and `dminx`. All of them are marked, and the first decides the tab.
-- A step's header opens its **Enable** box.
-- Boxes lead to where a setting lives, not to where they are drawn: *Silence artifact periods* in the Sorting tree opens the Artifacts tab, *Read in chunks* the Run tab's parallel settings, and the recording box the project root.
-- From the keyboard: Tab to a box, then Enter or Space.
-
-### Buttons
-
-| Button | Effect |
-| --- | --- |
-| **Refresh** | redraws the diagram |
-| **Save as HTML...** | writes it as a standalone page to keep with a project. A saved page is not clickable: the boxes only lead somewhere inside the app |
-| **Open in Browser** | writes it to a temporary file and opens it in your default web browser, for a bigger view or to print; like **Save as HTML...** without the dialog |
-
-The summary line says how many of the four raw-data steps are enabled and, with a scanned project, which recording the diagram describes.
-
-The full diagram for the synthetic project's config:
-
-![Full diagram of the synthetic project config](images/flow-full.png)
+Tooltips give the detail (every GPU, say). A bar turns orange at 90 %. It
+shows what limits a run: with a disk at 100 %, more workers will not help.
+The sampling is done outside MATLAB by
+[`resource_monitor.ps1`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/resource_monitor.ps1), a Windows
+PowerShell script launched at idle priority that opens the performance
+counters once, keeps one `nvidia-smi` running in loop mode for the GPU, and
+every 2 s overwrites one small JSON file in its own temporary folder;
+together they use well under 1 % of one core. The app only reads that file
+on a 2 s timer, and not at all while another tab is showing, so a busy
+MATLAB never stops the sampling itself. Unticking, or closing the app, stops
+the sampler (it also stops by itself when MATLAB exits) and it deletes its
+folder; if no sample comes for 15 s, the app starts a new one. The switch is
+remembered between sessions.

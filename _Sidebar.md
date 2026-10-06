@@ -2,21 +2,23 @@
 
 **User guide: preprocess your data**
 - [Installation](Installation)
+- [Platforms](Platforms) · Windows, macOS, Linux
 - [Quick start](Quick-Start)
 - [App overview](App-Overview)
 - Tabs, in workflow order
   - [Copy](Copy-Tab) · copy and stitch sessions, by hand or on a schedule
   - [Project](Project-Tab) · acquisition, scan recordings
   - [Trials](Trials-Tab) · pair behavior trials
-  - [Probe](Probe-Tab) · probe maps, exclusions
-  - [Artifacts](Artifacts-Tab) · detect, mark
+  - [Probe](Probe-Tab) · probe maps, rules, exclusions
+  - [Artifacts](Artifacts-Tab) · detect, mark, common reference
   - [Sorting](Sorting-Tab) · Kilosort4
   - [Signals](Signals-Tab) · LFP / MUA / SPIKE
-  - [Spikes](Spikes-Tab) · spike times
-  - [Export](Export-Tab) · toolbox formats
+  - [Spikes](Spikes-Tab) · threshold detection
+  - [Export](Export-Tab) · toolbox formats, NWB, kCSD
   - [Diagram and Run](Run-and-Flow-Tabs)
   - [Visualize](Visualize-Tab) · traces
-  - [Review](Review-Tab) · sorted units
+  - [Review](Review-Tab) · sorted units, quality
+  - [Synthetic](Synthetic-Tab) · design test datasets
   - [Clean up](Clean-Up-Tab) · free disk space
 - [Output files](Output-Files)
 - [Kilosort4 notes](Kilosort4-Notes) · choosing `whitening_range`, `shank_spacing`
@@ -53,10 +55,18 @@
   - [EphysPipelineConfig](API-EphysPipelineConfig)
   - [EphysPipeline](API-EphysPipeline)
   - [EphysPipelineScript](API-EphysPipelineScript)
-  - [EphysPreprocessingApp](API-EphysPreprocessingApp)
+  - [EphysPipelineApp](API-EphysPipelineApp)
   - [ChronuxDataset](API-ChronuxDataset)
   - [FieldTripExport](API-FieldTripExport)
   - [ProbeDesignerApp](API-ProbeDesignerApp)
+  - [ChannelMapperApp](API-ChannelMapperApp)
+    - [ChannelMap](API-ChannelMap)
+    - [HardwareBank](API-HardwareBank)
+  - [ManifestViewerApp](API-ManifestViewerApp)
+  - [EphysTraceViewer](API-EphysTraceViewer)
+    - [EphysTraceSource](API-EphysTraceSource)
+    - [EphysTraceEnvelope](API-EphysTraceEnvelope)
+  - [SyntheticDesign](API-SyntheticDesign)
   - [CopySchedule](API-CopySchedule)
   - [Functions](API-Functions)
   - Analysis

@@ -1,0 +1,207 @@
+`ManifestViewerApp` is a window that shows **one dataset manifest** (`<Name>_manifest.json`, the dataset's state that is not in the config: probe, exclusions, artifact periods, the sorted-output and behavior associations, the trial pairing; schema in [File formats](File-Formats#dataset-manifest)), with its paths checked on disk. It only reads the manifest; its **Rewrite** button writes the file again from the dataset's current state. Open it from the pipeline app's **Dataset → View manifest...** (the active dataset) or the Project tab's **Tools** panel, or from a script:
+
+```matlab
+ManifestViewerApp(ds)                                  % an EphysDataset
+ManifestViewerApp("D:\EPHYS\subj1_260101_120000")      % a folder: its newest *_manifest.json
+ManifestViewerApp(ds, DefaultProbeFile=cfg.Probe.DefaultProbeFile)
+T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no window
+```
+
+`DefaultProbeFile=` names the probe a dataset without one of its own is used with, as `EphysPipeline.probeFor` resolves it; the default is used, never assigned, so the manifest's `probe.file` stays empty. The tabs and buttons are described in [documentation/ManifestViewerApp.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ManifestViewerApp.md).
+
+**Source:** [`pipeline/ManifestViewerApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ManifestViewerApp.m). Tested by [`test_ManifestViewerApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ManifestViewerApp.m), headlessly.
+
+## Reference
+
+**Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/ManifestViewerApp.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ManifestViewerApp.m)
+
+#### Properties
+
+| Property | Type / default | Attributes | Description |
+| --- | --- | --- | --- |
+| `File` | `string` = `""` | SetAccess=private | manifest shown ("" before one is loaded) |
+| `Manifest` | = `[]` | SetAccess=private | decoded JSON ([] when it did not parse) |
+| `Dataset` | = `EphysDataset.empty` | SetAccess=private | source dataset, when opened from one |
+| `DefaultProbeFile` | `string` = `""` | SetAccess=private | probe used by a dataset without its own ("" = none) |
+| `Rows` | `table` = `table()` | SetAccess=private | the Summary table (summaryRows) |
+| `Fig` |  | Hidden |  |
+| `PathField` |  | Hidden |  |
+| `OpenButton` |  | Hidden |  |
+| `ReloadButton` |  | Hidden |  |
+| `FolderButton` |  | Hidden |  |
+| `RewriteButton` |  | Hidden |  |
+| `Tabs` |  | Hidden |  |
+| `SummaryTable` |  | Hidden |  |
+| `TimeAxes` |  | Hidden |  |
+| `ProbeAxes` |  | Hidden |  |
+| `Tree` |  | Hidden |  |
+| `JsonArea` |  | Hidden |  |
+| `StatusLabel` |  | Hidden |  |
+
+#### Constructor
+
+| Method | Description |
+| --- | --- |
+| [`obj = ManifestViewerApp(src, opts)`](#manifestviewerappmanifestviewerapp) | Read-only viewer for a dataset's &lt;Name&gt;_manifest.json. |
+
+#### Public methods
+
+| Method | Description |
+| --- | --- |
+| [`delete(obj)`](#manifestviewerappdelete) |  |
+| [`load(obj, src)`](#manifestviewerappload) | Show the manifest of an EphysDataset, a .json file or a folder. |
+| [`reload(obj)`](#manifestviewerappreload) | Re-read the manifest from disk. |
+| [`tf = rewrite(obj)`](#manifestviewerapprewrite) | Write the manifest again from obj.Dataset (writeManifest) and reload. |
+
+#### Static methods
+
+| Method | Description |
+| --- | --- |
+| [`[file, note] = resolveFile(src)`](#manifestviewerappresolvefile) | The manifest file for a .json path or a folder. |
+| [`T = summaryRows(m, opts)`](#manifestviewerappsummaryrows) | The Summary table of a decoded manifest struct. |
+
+#### Non-public methods
+
+| Method | Access | Description |
+| --- | --- | --- |
+| `build(obj)` | private |  |
+| `onOpen(obj)` | private |  |
+| `onOpenFolder(obj)` | private |  |
+| `onRewrite(obj)` | private | The file is replaced by the dataset's in-memory state, which a |
+| `onRewriteAnswer(obj, e)` | private |  |
+| `renderProbe(obj, m)` | private | The dataset's own probe, else the default it is used with |
+| `renderSummary(obj)` | private |  |
+| `renderTimeline(obj, m)` | private |  |
+| `renderTree(obj, m)` | private |  |
+| `show(obj, note)` | private | Read obj.File and fill every tab. |
+
+#### Method details
+
+##### ManifestViewerApp.ManifestViewerApp
+
+```matlab
+obj = ManifestViewerApp(src, opts)
+```
+
+Read-only viewer for a dataset's &lt;Name&gt;_manifest.json.
+
+Source: [pipeline/ManifestViewerApp.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ManifestViewerApp.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `src` |  | `[]` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `DefaultProbeFile` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  ManifestViewerApp(SRC) opens a window showing one dataset manifest
+  (schema in documentation/file-formats.md, "Dataset manifest"). SRC is an
+  EphysDataset, a manifest .json file, or a recording folder that holds a
+  *_manifest.json (the newest one when there are several). With no
+  argument a file dialog asks for the file.
+
+  ManifestViewerApp(SRC, DefaultProbeFile=F) names the probe a dataset
+  without one of its own is used with (the pipeline config's
+  Probe.DefaultProbeFile, as EphysPipeline.probeFor): the Summary names
+  it and the probe plot draws it.
+
+  Tabs:
+    Summary           every field by section, with a live check of each
+                      path it names (still on disk? and was it when the
+                      file was written?), probe vs recording channel
+                      counts, excluded and reference-excluded channels and
+                      artifact periods out of range, the trial pairing
+                      status, and when the behavior session started
+                      relative to the recording
+    Timeline & probe  the recording span with its manual artifact periods
+                      (and the behavior start), and the probe geometry
+                      with the excluded and reference-excluded channels
+                      marked
+    Tree              the decoded JSON as an expandable tree
+    JSON              the file's text
+
+  Reload re-reads the file. Rewrite (only when opened from an
+  EphysDataset) asks, then calls ds.writeManifest() and reloads;
+  V.rewrite() does the same without asking. The viewer never edits the
+  manifest itself.
+
+  V = ManifestViewerApp(SRC) returns the viewer; V.load(SRC) shows another
+  manifest in the same window. ManifestViewerApp.summaryRows(M) returns the
+  Summary table of a decoded manifest (Section, Field, Value, Check,
+  Level; Level is "", "ok", "warn" or "missing"), and takes
+  DefaultProbeFile= too.
+
+  See also EphysDataset.writeManifest, EphysDataset.applyManifest,
+  EphysPipelineApp.onViewManifest.
+```
+
+</details>
+
+##### ManifestViewerApp.delete
+
+```matlab
+delete(obj)
+```
+
+##### ManifestViewerApp.load
+
+```matlab
+load(obj, src)
+```
+
+Show the manifest of an EphysDataset, a .json file or a folder.
+
+##### ManifestViewerApp.reload
+
+```matlab
+reload(obj)
+```
+
+Re-read the manifest from disk.
+
+##### ManifestViewerApp.resolveFile
+
+```matlab
+[file, note] = resolveFile(src)
+```
+
+The manifest file for a .json path or a folder.
+
+##### ManifestViewerApp.rewrite
+
+```matlab
+tf = rewrite(obj)
+```
+
+Write the manifest again from obj.Dataset (writeManifest) and reload.
+
+<details><summary>Help text</summary>
+
+```text
+  TF is false when there is no dataset or nothing was written:
+  writeManifest keeps a manifest it cannot read (not JSON, an
+  unknown schema) and writes none without the dataset's folder.
+  The status line then says why.
+```
+
+</details>
+
+##### ManifestViewerApp.summaryRows
+
+```matlab
+T = summaryRows(m, opts)
+```
+
+The Summary table of a decoded manifest struct.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `m` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `DefaultProbeFile` | `(1,1) string` | `""` |  |

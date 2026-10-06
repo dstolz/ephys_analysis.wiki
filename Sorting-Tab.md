@@ -1,223 +1,269 @@
-The **Sorting** tab configures spike sorting with **Kilosort4**, run either through **SpikeInterface** or natively, associates each dataset with its sorted output, and opens sorted output in **phy**. Sorting runs in a separate Python environment ([Installation](Installation), steps 3–6). Everything else in the pipeline works without it.
+<!-- Generated from documentation/EphysPipelineApp.md ("## Sorting") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
-![Sorting tab](images/app-sorting-tab.png)
+# Sorting
+
+Kilosort4, optional (`Sorting.Enabled`). The step writes `<Name>.bin` with the
+artifact periods erased (noise by default, see the Artifacts tab) and runs
+`run_ks4.py` on it. See [Running Kilosort4](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#running-kilosort4).
+The tab also associates each dataset with its sorted output and opens it in
+phy. Sorting runs in a Python environment of its own
+([installation](Installation)); everything else in the pipeline
+works without it.
+
+![The Sorting tab](images/app-sorting-tab.png)
 
 ## What a sorting run does
 
-**Engine** (`Sorting.Engine`) picks one of two ways to run Kilosort4:
-
-| Engine | How the recording reaches Kilosort4 | Use it when |
-| --- | --- | --- |
-| **SpikeInterface + Kilosort4** (default) | SpikeInterface reads the raw recording directly (no copy of the data), applies the optional preprocessing below and silences the artifact periods | you want SpikeInterface's bad-channel detection, common reference or band-pass, or no extra copy of the data on disk |
-| **Kilosort4 only (native, via a .bin)** | MATLAB writes the recording to `<output folder>/<Name>.bin` with the artifact periods zeroed, and Kilosort4 sorts that file, without SpikeInterface | you want Kilosort4 to sort a plain `.bin` file with nothing in between, or a recording SpikeInterface cannot read in your environment (e.g. an Open Ephys NWB session without `h5py`). The SpikeInterface preprocessing controls are greyed out: this engine ignores them |
-
 For each ticked dataset, the Sorting step:
 
-1. works out the artifact periods to silence: manual periods always, automatic ones when enabled on the [Artifacts tab](Artifacts-Tab). If they cover more than half the recording, the dataset is refused, because Kilosort4 would find no spikes and fail;
-2. with the native engine, writes `<Name>.bin` (and its `<Name>.json` sidecar) with those periods zeroed;
-3. writes the run's settings and a copy of the driver script into `<output folder>/kilosort4/`: `si_config.json` + `run_si_ks4.py` (SpikeInterface engine), or `settings.json` + `run_ks4.py` (native engine);
-4. starts Python with `"<Python exe>" <driver> <settings>`, or through `conda run -n <env>` when **Conda env** is set.
+1. works out the artifact periods to erase: the manual periods always, the
+   automatic ones when they are on (Artifacts tab). Periods that cover more
+   than half of the recording refuse the dataset, because Kilosort4 would
+   find no spikes in it and fail;
+2. writes the recording to `<output folder>/<Name>.bin` (with its `.json`
+   sidecar) with those periods erased and, when the Artifacts tab sets one,
+   the common reference subtracted (Kilosort4's own `do_CAR` is then off);
+3. writes `settings.json` and a copy of `run_ks4.py` into
+   `<output folder>/kilosort4/`, with the probe map Kilosort4 sorts with: a
+   copy without the excluded channels' sites (`<probe>_excluded.json`) or with
+   the shanks moved apart (`<probe>_spaced.json`, see `shank_spacing` below)
+   when needed;
+4. starts Python, `"<Python exe>" run_ks4.py settings.json`, or through
+   `conda run -n <env>` when **Conda env** is set, in the background or
+   blocking (**Execution**).
 
-The SpikeInterface driver then:
-
-- reads the raw recording with SpikeInterface and attaches the probe map;
-- removes or interpolates the excluded and automatically detected bad channels;
-- applies the optional SpikeInterface preprocessing and zeroes the artifact periods;
-- runs Kilosort4.
-
-Its results go to `kilosort4/si/`, with the phy-format output in `kilosort4/si/sorter_output/`. Each run wipes `kilosort4/si/` first. The native driver runs Kilosort4 on the `.bin`, and the phy-format output lands directly in `kilosort4/` (a native run first deletes an older SpikeInterface run's `si/` folder there). Every run writes `ks4_run.log` and, when it finishes, `ks4_status.json` (`done` or `error`).
-
-A dataset needs a probe map ([Probe tab](Probe-Tab)) and a Python executable before it can be sorted.
+Kilosort4 writes its phy-format output into `kilosort4/`. Every run writes
+`ks4_run.log` and, when it finishes, `ks4_status.json` (`done` or `error`).
+A dataset needs a probe (its own, a rule's or the default) and a Python
+executable to be sorted.
 
 ## Settings
 
-| Control | Meaning | Config field |
-| --- | --- | --- |
-| **Enable the Sorting step (Kilosort4)** | include sorting in pipeline runs | `Sorting.Enabled` |
-| **Skip datasets already sorted** | leave datasets that already have sorted output alone | `Sorting.SkipExisting` |
-| **Engine** | **SpikeInterface + Kilosort4** or **Kilosort4 only (native, via a .bin)** ([above](#what-a-sorting-run-does)) | `Sorting.Engine` (`spikeinterface` / `kilosort`) |
-| **Python exe** + **...** | `python.exe` of the environment with Kilosort4 (and SpikeInterface) | `Sorting.PythonExe` |
-| **Conda env** | optional; when set, commands run as `conda run -n <env> "<Python exe>" ...` | `Sorting.CondaEnv` |
-| **Execution** | **Non-blocking (background)**: launch and return, then watch progress in the log. How many go at once, the GPUs they share and whether waiting runs are queued are set on the [Run tab](Run-and-Flow-Tabs#steps-and-selection). **Blocking (wait)**: MATLAB waits for each dataset to finish | `Sorting.Execution` |
-| **Phy command** | how to start phy. Blank = the `phy` executable of the `phy` conda environment, found next to the Python exe's conda install (or `CONDA_EXE`, or the usual per-user installs), else `conda run -n phy phy`. An app preference, not part of the config | |
-| **Dry run (write the run files only)** | write the settings and the driver (and, for the native engine, not the `.bin`) without starting Python | `Sorting.DryRun` |
-
-### SpikeInterface preprocessing
-
-These controls apply to the SpikeInterface engine only; the native engine greys them out. Kilosort4 still high-passes and whitens the data itself, so this preprocessing is optional.
-
-| Control | Meaning | Default |
-| --- | --- | --- |
-| **Detect bad channels (auto)** | run SpikeInterface `detect_bad_channels` | on |
-| **Detector method** | `coherence+psd`, `std`, `mad` or `neighborhood_r2` | `coherence+psd` |
-| **Action** | `remove` or `interpolate` the bad channels | `remove` |
-| **Common reference (CMR/CAR)** + **Operator** | global common reference, `median` or `average`. When on, Kilosort4's own CAR is switched off (`do_CAR = false`) | off, median |
-| **Bandpass filter in SpikeInterface (off = let KS4 filter)** + **Filter min / max (Hz)** | band-pass before sorting | off, 300–6000 Hz |
-
-**Excluded channels** from the [Probe tab](Probe-Tab#excluding-channels) are added to the automatically detected bad channels. Both then follow **Action**: with `interpolate`, your excluded channels are interpolated rather than removed. If the list covers every channel, nothing is removed and the log says so. Bad channels are detected on the band-passed recording when the SpikeInterface filter is on, otherwise on a 300 Hz high-passed copy.
-
-With the native engine, excluded channels stay in the `.bin`; their sites are taken out of a copy of the probe map, `<probe>_excluded.json`, written into the results folder. The original map is never changed.
+| Control | Maps to |
+| --- | --- |
+| Enable the Sorting step, Skip datasets already sorted | `Sorting.Enabled`, `SkipExisting` |
+| Python exe (+ Browse), Conda env | `Sorting.PythonExe`, `CondaEnv` (optional: when set, commands run as `conda run -n <env> "<Python exe>" ...`). A new config starts with the Python exe last set in the app (the `PythonExe` preference), else the `kilosort` conda env's `python.exe` found under `CONDA_EXE` or a `miniconda3`, `anaconda3`, `miniforge3` or `mambaforge` folder in `%LOCALAPPDATA%`, `%USERPROFILE%`, `%ProgramData%` or `C:\` |
+| Phy command | preference `PhyCmd`, not part of the config. Blank = the `phy` executable of the `phy` conda env, found in the conda install that holds the Python exe, the one `CONDA_EXE` names, or `%LOCALAPPDATA%\miniconda3`, `%USERPROFILE%\miniconda3` or `%USERPROFILE%\anaconda3`; else `conda run -n phy phy`. phy is started in the sorted-output folder with `pushd` and delayed expansion, so a folder whose path holds `&` or spaces, or a UNC folder, works |
+| Execution (background / blocking), Dry run | `Sorting.Execution`, `DryRun`. How many background runs go at once is set on the [Run](Run-and-Flow-Tabs#run) tab |
+| note about artifact periods | read-only: the periods set on the Artifacts tab are erased in the `.bin` Kilosort4 sorts |
+| Kilosort4 parameters (five groups, from `EphysPipelineConfig.kilosortParamSpec`), Extra settings (JSON), Kilosort4 parameter docs link | `Sorting.KS4`, `KS4ExtraJSON` ([Kilosort4 parameters](#kilosort4-parameters)) |
+| **Optimize for probe** | loads the Kilosort4 parameters saved for the active dataset's probe (else the default probe) from `<probe>.ks4.json` next to the probe map; without that file, offers to generate it from the current parameters or from the probe layout ([details](#optimize-for-probe)) |
+| **Reset to defaults** | every `Sorting.KS4` parameter back to its `kilosortParamSpec` default and `KS4ExtraJSON` cleared; the Python and execution settings stay |
+| **Sorted output** panel: Dataset, label, **Use folder...**, **Use auto**, **Open in phy** | the active dataset's sorted-output association ([Sorted output](#sorted-output)) |
+| **Run this step** | `EphysPipeline.runSorting` over the selected datasets |
+| progress label + **Kilosort4 log** | background runs (`ks4_run.log` tail, `ks4_status.json`), see [Watching background runs](#watching-background-runs) |
 
 ## Kilosort4 parameters
 
-The parameters are grouped as in Kilosort4's documentation: **Data**, **Preprocessing**, **Drift correction**, **Spike detection** and **Clustering & postproc**. Field types:
+The parameters are grouped as in Kilosort4's documentation: **Data**,
+**Preprocessing**, **Drift correction**, **Spike detection** and
+**Clustering & postproc**. Their defaults are a new config's
+([All Kilosort4 parameters](#all-kilosort4-parameters)). The control kinds:
+int / float / bool fields are sent as typed; a `nullable` field left blank is
+left out, so Kilosort4 uses its own default; a `floatinf` field left blank or
+`inf` is left out too (Kilosort4's "off"); a `vector` field takes comma- or
+space-separated numbers. A field that does not parse keeps the last good
+values in the working config, and the status bar says why
+([The config model](App-Overview#the-config-model)).
 
-- **number and checkbox fields** are sent as typed;
-- a **blank** field (*blank = auto/none*) is left out, so Kilosort4 uses its own default;
-- **Infinity** (*Infinity = off*) is left out too, which is Kilosort4's "off";
-- **vector** fields (`drift_smoothing`) take comma- or space-separated numbers.
+**Extra settings (JSON)** takes any other Kilosort4 setting as a JSON
+object, e.g. `{"save_preprocessed_copy": false}`. It is merged last and
+overrides the fields. `run_ks4.py` drops, and logs, any setting Kilosort4 does
+not accept. One entry is not a Kilosort4 setting: `shank_spacing` (µm, 0 =
+off) moves the shanks apart in the probe Kilosort4 sorts with, and only there.
+For choosing `whitening_range` and `shank_spacing`, see the
+[Kilosort4 notes](Kilosort4-Notes#shank_spacing).
 
-**Extra settings (JSON)** takes any other Kilosort4 setting as a JSON object, e.g. `{"save_preprocessed_copy": false}`. It is merged last and overrides the fields above. Settings that the engine does not accept (SpikeInterface's Kilosort4 wrapper, or Kilosort4 itself for the native engine) are dropped and logged by the driver. `tmin` / `tmax` crop the recording before sorting.
+## Optimize for probe
 
-> A text field that cannot be parsed, such as a letter in a number field, silently falls back to its default. Check the values after typing. **Optimize for probe** reports parse errors.
+Each probe map keeps its Kilosort4 parameters in a parameter file next to it:
+`<probe>.ks4.json` for `<probe>.json`
+([format](File-Formats#kilosort4-probe-parameters-probeks4json)).
+**Optimize for probe** loads that file with `EphysPipelineConfig.ks4ForProbe`.
+The probe is the active dataset's. When that dataset has no probe, or no
+project is scanned, it is the config's default probe. The parameters the file
+lists are set; every other parameter and the extra settings JSON are left
+alone. The dialog lists what changed, with the file's reasons, and warns when
+the extra settings JSON sets a loaded parameter (the JSON overrides it). The
+log lists every value.
 
-| Button | Effect |
-| --- | --- |
-| **Optimize for probe** | load the parameters saved for the probe (below) |
-| **Reset to defaults** | every Kilosort4 parameter back to its default, and **Extra settings (JSON)** cleared. Python, execution and SpikeInterface settings stay |
-
-The defaults are listed at the end of this page, in [All Kilosort4 parameters](#all-kilosort4-parameters). For choosing `whitening_range` (and `shank_spacing` on multi-shank probes), see [Kilosort4 notes](Kilosort4-Notes).
-
-### Optimize for probe
-
-Good Kilosort4 values depend on the probe layout: drift blocks, contact spacing, how many neighbouring channels to use. Each probe map can keep its parameters next to it, as `<probe>.ks4.json` beside `<probe>.json`. **Optimize for probe** loads that file for the active dataset's probe (or the config's default probe when the dataset has none). It sets the parameters the file lists and leaves the others alone. A dialog lists what changed with the file's reason for each value, and warns when **Extra settings (JSON)** overrides one of them.
-
-When the probe has no parameter file, the app offers to create one:
+When the probe has no parameter file, an alert says so and offers to generate
+`<probe>.ks4.json` with the probe-dependent parameters
+(`EphysPipelineConfig.KS4ProbeParams`: `nblocks`, `dmin`, `dminx`,
+`nearest_chans`, `nearest_templates`, `min_template_size`, `x_centers`). The
+alert lists both sets of values:
 
 | Button | Writes | Then |
 | --- | --- | --- |
-| **From current parameters** | the tab's current values of the probe-dependent parameters | nothing else changes |
-| **From probe layout** | values derived from the layout, each with a reason (not offered when the map has no usable positions) | the file is loaded |
-| **Cancel** | nothing | |
+| **From current parameters** (default) | the Sorting tab's current values | nothing else changes |
+| **From probe layout** | the defaults `EphysPipelineConfig.ks4ProbeDefaults` derives from the layout, with their reasons (the button is missing when the probe map has no usable `xc` / `yc`) | the file is loaded, as above |
+| **Cancel** | nothing | nothing |
 
-The probe-dependent parameters are `nblocks`, `dmin`, `dminx`, `nearest_chans`, `nearest_templates`, `min_template_size` and `x_centers`. The layout rules follow Kilosort4's [parameter guide](https://kilosort.readthedocs.io/en/latest/parameters.html):
+From then on the button loads that file. To change the values, edit the file;
+it can also list any other Kilosort4 parameter. The Probe tab's **Probe info**
+says whether the selected probe has a parameter file.
 
-| Parameter | Derived from the layout |
+The probes in [`pipeline/probes`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/probes/README.md) come with parameter
+files holding good defaults, derived from each layout by
+`EphysPipelineConfig.ks4ProbeDefaults`. The rules follow Kilosort4's
+[parameter guide](https://kilosort.readthedocs.io/en/latest/parameters.html),
+and each file's `reasons` says why a value was chosen. To derive defaults for
+another probe map `pf`:
+
+```matlab
+[v, r] = EphysPipelineConfig.ks4ProbeDefaults(pf);
+EphysPipelineConfig.writeKS4Params(pf, v, Description=r.Summary, Reasons=r.Reasons);
+```
+
+Shanks are the probe's `kcoords` groups, because Kilosort4 places templates
+per `kcoords` value. Every rule starts from the `kilosortParamSpec` default, so
+the values depend only on the probe.
+
+| Parameter | Rule |
 | --- | --- |
-| `nblocks` | `0` (no drift correction) with 64 sites or fewer, or rows 50 µm or more apart; `5` for a single shank spanning 2 mm or more; otherwise `1` (rigid) |
-| `dmin` | median spacing of contact rows within a shank; blank (Kilosort4 estimates it) when no shank has two rows |
-| `dminx` | median lateral distance to the nearest contact in the same row, when at least half the contacts have one; otherwise to the nearest contact in another column |
+| `nblocks` | `0` (no drift correction) with 64 sites or fewer, or rows 50 µm or more apart; `5` for a single shank spanning 2 mm or more (Neuropixels-like); otherwise `1` (rigid) |
+| `dmin` | median spacing of the contact rows within a shank; blank (Kilosort's own estimate) when no shank has two rows |
+| `dminx` | median lateral distance to the nearest contact in the same row, when at least half the contacts have one nearby; otherwise to the nearest contact in another column. Single-column shanks keep the default, which has no effect there |
 | `nearest_chans` | the default, at most the number of sites |
 | `nearest_templates` | the default, at most the number of sites when there are 64 or fewer |
 | `min_template_size` | half the median distance to the nearest contact, never below the default |
-| `x_centers` | one per shank, or one per 200 µm of a wider shank |
+| `x_centers` | one per shank, or one per 200 µm of a wider shank (2-D arrays) |
 
-The probe maps in `pipeline/probes` already have parameter files. Edit a `.ks4.json` to tune a probe; it may list any other Kilosort4 parameter too. The **Probe info** panel on the Probe tab says whether a probe has one.
+`ks4ProbeDefaults` also notes when groups of columns 100 µm or more apart share
+one `kcoords` value, which suggests a multi-shank map without per-shank
+`kcoords`.
 
 ## Sorted output
 
-The **Sorted output** panel shows and changes which sorted-output folder belongs to the active dataset. That association is saved in its manifest and used by the Spikes and Export steps and the Review tab.
+The **Sorted output** panel shows and changes which sorted-output folder
+belongs to the active dataset (`SortingDir`, manifest `sorting`). The Export
+step, the Review tab, phy and the analysis read the units from there.
 
 | Control | Effect |
 | --- | --- |
-| **Dataset** + status text | the active dataset, its association (`auto` or `manual`), the folder, the cluster count and whether it is curated (phy's `cluster_group.tsv` exists) |
-| **Use folder...** | pick any folder that holds Kilosort4 / phy output (`params.py`). Saved as `manual` and restored on the next scan while `params.py` is still there |
-| **Use auto** | go back to automatic discovery: the first of `kilosort4/si/sorter_output` (SpikeInterface engine), `kilosort4/sorter_output`, `kilosort4` (native engine) that has `params.py` |
-| **Open in phy** | open the associated output in phy with the **Phy command** |
-| **Run this step** | run the Sorting step on the ticked datasets (switches to the Run tab) |
+| Dataset + label | the active dataset, its association (`auto` or `manual`) and folder, its cluster count, and whether it is phy-curated (`cluster_group.tsv`) or not (`cluster_KSLabel.tsv`) |
+| **Use folder...** | pick any folder holding Kilosort4 / phy output (`params.py`), or a folder whose `kilosort4` subfolder holds it. Saved as `manual`, and kept while that folder is not there (a disk not connected): the steps then report it missing, and no other sort stands in for it |
+| **Use auto** | back to automatic: `kilosort4/` in the dataset's output folder, where the step writes |
+| **Open in phy** | opens the associated output in phy with the **Phy command** |
 
 ## Watching background runs
 
-With **Non-blocking (background)**, each launched run is watched by a timer that checks every 3 seconds:
+Each background run is handed to a MATLAB `timer` (every 3 s) as soon as it
+starts: it appends new lines of `ks4_run.log` to the **Kilosort4 log**, logs
+`[done]` / `[error]` when `ks4_status.json` appears (a run whose
+process exits without a status file is an error: it leaves `ks4_exit.txt`,
+so a missing Python or conda env never looks like a run still going),
+rewrites the dataset's manifest, refreshes the Project table rows of the
+datasets whose run started or ended (only those) and restates the run's row
+on the Run tab. An error in the monitor is logged as
+`[error]`, and the monitor restarts itself. The progress label reads *Background
+Kilosort4: F of T finished (R running, W waiting to start)*, where *waiting*
+counts the datasets the run has not started yet for want of a free slot. How
+many runs go at once, the GPUs they share and whether waiting runs are queued
+are set on the [Run](Run-and-Flow-Tabs#run) tab. The
+timer stops when every tracked run has finished and none is waiting. A re-sort
+moves the earlier sort's curation aside first
+(`previous_<yyyyMMdd_HHmmss>` in the results folder, see
+[launchSorting](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#result--launchsortingresult-wait-device)), and
+its result row and log line say where it went. A dataset with a Kilosort4 run
+queued or still going is skipped (`skip: Kilosort4 queued` /
+`skip: Kilosort4 running` in the plan) and never queued twice.
 
-- new lines of `ks4_run.log` appear in **Kilosort4 log (background runs stream here)**;
-- the progress text reads `Background Kilosort4: F of T finished (R running, W waiting to start).`, where the ones waiting are still in the Run's sorting step or [queued](Run-and-Flow-Tabs#queued-kilosort4-runs);
-- when `ks4_status.json` appears, the run is logged as `[done]` or `[error]`, the dataset's manifest is rewritten, the Project table is refreshed and the run's row on the Run tab turns `done` or `error`. A process that exits without writing `ks4_status.json` (a missing Python or conda env, a crash) leaves `ks4_exit.txt` and counts as an error, so it never looks "running" for ever;
-- queued runs are started as slots free, each on the GPU the fewest running runs use when **GPUs** lists several.
+Closing the app stops the timer but not the Python processes already
+running: the next launch follows those runs again, and their
+`ks4_status.json` and `ks4_run.log` say how they ended. Queued runs that have
+not started can be kept for the next launch or dropped (the app asks first;
+see [Run](Run-and-Flow-Tabs#run)). The Run tab's **Stop runs...** ends runs that are going.
 
-Closing the app stops the watching but **not** the Python processes. Their `ks4_status.json` and `ks4_run.log` tell you how they ended. Queued runs that have not started are dropped; the app asks first. To end a run that is going, use the Run tab's [**Stop runs...**](Run-and-Flow-Tabs#stopping-a-run).
-
-A background run cannot feed the Spikes step (sorted units) or the Export step (units) **in the same run**: the units don't exist yet when those steps start. **Validate config** reports this as an error. Use **Blocking (wait)** for an all-in-one run, or sort first and run Spikes and Export later.
+A background run cannot feed the Export step's units in the same run: the
+units do not exist yet when the step starts, and **Validate config** reports
+it as an error. Use **Blocking (wait)** for an all-in-one run, or sort first
+and export later.
 
 ## Dry runs and checking the environment
 
-With **Dry run** ticked, the step writes the settings and the driver (`si_config.json` + `run_si_ks4.py`, or `settings.json` + `run_ks4.py` for the native engine, without the `.bin`) and stops. For the SpikeInterface engine, run the driver in check mode in a terminal. It loads the recording, attaches the probe and builds the preprocessing chain without sorting, then prints `CHECK OK: ...`:
-
-```bat
-"<Python exe>" "<output folder>\kilosort4\run_si_ks4.py" "<output folder>\kilosort4\si_config.json" --check
-```
-
-The native driver has no check mode.
+With **Dry run** ticked, the step writes `settings.json` and `run_ks4.py`
+into `kilosort4/dryrun/` and stops: no `.bin` is written and Python is not
+started. Check the settings, the probe and the paths there. The files of a
+run already in `kilosort4/`, the record of how its results were made, are not
+touched.
 
 ## Curating in phy
 
-1. **Open in phy** (here, on the Project tab, or on the Review tab).
-2. Label clusters `good`, `mua` or `noise` in phy and save. phy writes `cluster_group.tsv`, whose labels take precedence over Kilosort4's `cluster_KSLabel.tsv` everywhere units are read. To keep a note per unit, add a cluster label named `notes`; the [Review tab](Review-Tab) edits the same `cluster_notes.tsv`.
-3. Rerun **Spikes** and **Export** with **Overwrite** on to pick up the curated labels.
+1. **Open in phy** (here, in the Project tab's **Tools** panel, or on the
+   Review tab).
+2. Label clusters `good`, `mua` or `noise` in phy and save. phy writes
+   `cluster_group.tsv`, whose labels win over Kilosort4's `cluster_KSLabel.tsv`
+   wherever units are read. A note per unit is a cluster label named `notes`
+   (`cluster_notes.tsv`), which the [Review](Review-Tab#review) tab edits too.
+3. Run **Export** again with **Overwrite** so its files carry the curated
+   labels. The Review tab and the analysis read them from the sort folder.
 
 ## Things to know
 
-- **Channel mapping.** The SpikeInterface engine matches each probe `chanMap` entry to the recording channel with **that number** (Intan `A-016` → 16, Open Ephys `CH17` → 16). The native engine uses `chanMap` as the row of the `.bin`, a position. The two agree when channel numbers have no gaps. They differ when channels were disabled at acquisition: then the probe map must already allow for the gap with the native engine. A recording spanning two Intan ports (`A-000` and `B-000`) has its channels numbered by position. See [Python drivers](Python-Drivers).
-- **Artifact scan before launch.** With automatic artifact detection on and no cached intervals, the recording is scanned in MATLAB before Python starts, even for a background run. Running the `artifacts` step first fills the cache.
-- **Disk space.** The native engine's `<Name>.bin` is as large as the raw recording, and Kilosort4 may leave its own filtered copy (`recording.dat`, `temp_wh.dat`). Neither is needed by the sorted units; the [Clean up tab](Clean-Up-Tab) removes them.
-- **From a script.** Both engines are `EphysDataset` methods (`runSpikeInterface`, and `toBin` + `runKilosort`); `Launch=false` writes a run's files and `launchSorting` starts it later, on a chosen GPU. See [Working with datasets](Working-with-Datasets#spike-sorting-from-a-script).
+- **Channel mapping.** The probe's `chanMap` values are `.bin` rows
+  (positions), not hardware channel numbers. They agree when the channel
+  numbers have no gaps; when channels were disabled at acquisition, the probe
+  map must allow for the gap
+  ([Python drivers](Python-Drivers#channel-numbering-caveat)).
+- **Artifact scan before launch.** With automatic artifact detection on, each
+  dataset's scan runs **in MATLAB, synchronously**, before Python is launched,
+  even for a background run (and is cached afterwards). Running the
+  `artifacts` step first fills the cache.
+- **Disk space.** `<Name>.bin` is as large as the recording, and Kilosort4
+  leaves its own filtered copy (`temp_wh.dat`). The sorted units need neither;
+  the [Clean up](Clean-Up-Tab#clean-up) tab removes them.
+- **From a script.** `ds.runKilosort()` writes the `.bin` and runs
+  Kilosort4; `Launch=false` writes a run's files and `ds.launchSorting(result)`
+  starts it later, on a chosen GPU ([Running Kilosort4](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#running-kilosort4)).
 
 ## All Kilosort4 parameters
 
-The defaults below are what a new config holds. `kind` shows how the field is parsed: `nullable` blank = Kilosort4's default, `floatinf` Infinity = off.
+The parameters of `EphysPipelineConfig.kilosortParamSpec`, with a new
+config's defaults and the controls' tooltips. Kind says how the field is
+parsed ([Kilosort4 parameters](#kilosort4-parameters)).
 
-#### Data
-
-| Parameter | Kind | Default | Meaning |
-| --- | --- | --- | --- |
-| `n_chan_bin` | nullable | *(blank = Kilosort4 default)* | Channels in the .bin (blank = auto from data/probe). |
-| `fs` | nullable | *(blank = Kilosort4 default)* | Sample rate, Hz (blank = auto from recording). |
-| `tmin` | float | `0` | Start time, s, of data to analyze. |
-| `tmax` | floatinf | `Infinity` | End time, s (Infinity = end of recording). |
-
-#### Preprocessing
-
-| Parameter | Kind | Default | Meaning |
-| --- | --- | --- | --- |
-| `highpass_cutoff` | float | `300` | KS4 high-pass cutoff, Hz (KS4 filters internally). |
-| `whitening_range` | int | `32` | Number of nearby channels for whitening. |
-| `artifact_threshold` | floatinf | `Infinity` | Zero out any batch with an absolute value at or above this amplitude (Infinity = off). Units are raw ADC counts, not volts: KS4 applies it after its own high-pass filter and CAR, before whitening. For Intan and Open Ephys headstage data 1 count = 0.195 uV, so 5000 is about 1 mV. |
-| `nskip` | int | `25` | Batch stride for computing whitening/drift. |
-| `batch_size` | int | `120000` | Samples per processing batch. |
-| `batch_downsampling` | int | `1` | Downsampling factor across batches for drift. |
-| `nt` | int | `61` | Spike template width, samples. |
-| `nt0min` | nullable | *(blank = Kilosort4 default)* | Sample index of template peak (blank = auto). |
-| `shift` | nullable | *(blank = Kilosort4 default)* | Additive offset applied to data (blank = none). |
-| `scale` | nullable | *(blank = Kilosort4 default)* | Multiplicative scale applied to data (blank = none). |
-
-#### Drift correction
-
-| Parameter | Kind | Default | Meaning |
-| --- | --- | --- | --- |
-| `nblocks` | int | `0` | Drift-correction blocks (0 = no drift correction). |
-| `binning_depth` | float | `5` | Depth bin size, um, for drift estimation. |
-| `sig_interp` | float | `20` | Interpolation sigma, um, for drift correction. |
-| `drift_smoothing` | vector | `0.5, 0.5, 0.5` | Gaussian smoothing [t, x, depth] for drift. |
-| `dmin` | nullable | *(blank = Kilosort4 default)* | Vertical channel spacing, um (blank = auto). |
-| `dminx` | float | `32` | Horizontal channel spacing, um. |
-
-#### Spike detection
-
-| Parameter | Kind | Default | Meaning |
-| --- | --- | --- | --- |
-| `Th_universal` | float | `7` | Threshold for universal (detection) templates. |
-| `Th_learned` | float | `8` | Threshold for learned templates. |
-| `Th_single_ch` | float | `6` | Single-channel detection threshold. |
-| `nearest_chans` | int | `10` | Nearest channels used per template. |
-| `nearest_templates` | int | `58` | Nearest templates considered per spike. |
-| `max_channel_distance` | float | `32` | Max channel distance, um, for a template. |
-| `max_peels` | int | `100` | Max matching-pursuit iterations per batch. |
-| `templates_from_data` | bool | true | Learn templates from data (vs. fixed bank). |
-| `n_templates` | int | `6` | Number of universal templates. |
-| `n_pcs` | int | `6` | PCs per channel for template features. |
-| `template_sizes` | int | `5` | Number of template spatial scales. |
-| `min_template_size` | float | `15` | Smallest template spatial scale, um. |
-
-#### Clustering & postproc
-
-| Parameter | Kind | Default | Meaning |
-| --- | --- | --- | --- |
-| `acg_threshold` | float | `0.2` | Refractory ACG threshold for splits. |
-| `ccg_threshold` | float | `0.25` | CCG threshold for merges. |
-| `cluster_neighbors` | int | `10` | Neighbors used during clustering. |
-| `cluster_downsampling` | int | `20` | Spike downsampling for clustering. |
-| `max_cluster_subset` | int | `25000` | Max spikes used per clustering pass. |
-| `x_centers` | int | `4` | Number of horizontal cluster centers. |
-| `cluster_init_seed` | int | `5` | RNG seed for cluster initialization. |
-| `duplicate_spike_ms` | float | `0.25` | Window, ms, for removing duplicate spikes. |
-| `position_limit` | float | `100` | Max distance, um, for spike position estimate. |
+| Group | Parameter | Kind | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| Data | `n_chan_bin` | nullable | blank | Channels in the .bin (blank = auto from data/probe). |
+| | `fs` | nullable | blank | Sample rate, Hz (blank = auto from recording). |
+| | `tmin` | float | `0` | Start time, s, of data to analyze. |
+| | `tmax` | floatinf | `Infinity` | End time, s (Infinity = end of recording). |
+| Preprocessing | `highpass_cutoff` | float | `300` | Kilosort4 high-pass cutoff, Hz (Kilosort4 filters internally). |
+| | `whitening_range` | int | `32` | Number of nearby channels for whitening. |
+| | `shank_spacing` | float | `0` | Extra distance, µm, between neighbouring shanks, for sorting only (0 = the probe as it is). Not a Kilosort4 setting: Kilosort4 sorts with a copy of the probe whose shanks are that much further apart |
+| | `artifact_threshold` | floatinf | `Infinity` | Zero out any batch with an absolute value at or above this amplitude (Infinity = off). Units are raw ADC counts, not volts: Kilosort4 applies it after its own high-pass filter and CAR, before whitening. For Intan and Open Ephys headstage data 1 count = 0.195 µV, so 5000 is about 1 mV. |
+| | `nskip` | int | `25` | Batch stride for computing whitening/drift. |
+| | `batch_size` | int | `120000` | Samples per processing batch. |
+| | `batch_downsampling` | int | `1` | Downsampling factor across batches for drift. |
+| | `nt` | int | `61` | Spike template width, samples. Must be a positive odd integer. |
+| | `nt0min` | nullable | blank | Sample index of template peak (blank = auto). |
+| | `shift` | nullable | blank | Additive offset applied to data (blank = none). |
+| | `scale` | nullable | blank | Multiplicative scale applied to data (blank = none). |
+| Drift correction | `nblocks` | int | `0` | Drift-correction blocks (0 = no drift correction). |
+| | `binning_depth` | float | `5` | Depth bin size, µm, for drift estimation. |
+| | `sig_interp` | float | `20` | Interpolation sigma, µm, for drift correction. |
+| | `drift_smoothing` | vector | `0.5, 0.5, 0.5` | Gaussian smoothing [t, x, depth] for drift. |
+| | `dmin` | nullable | blank | Vertical channel spacing, µm (blank = auto). |
+| | `dminx` | float | `32` | Horizontal channel spacing, µm. |
+| Spike detection | `Th_universal` | float | `7` | Threshold for universal (detection) templates. |
+| | `Th_learned` | float | `8` | Threshold for learned templates. |
+| | `Th_single_ch` | float | `6` | Single-channel detection threshold. |
+| | `nearest_chans` | int | `10` | Nearest channels used per template. |
+| | `nearest_templates` | int | `58` | Nearest templates considered per spike. |
+| | `max_channel_distance` | float | `32` | Max channel distance, µm, for a template. |
+| | `max_peels` | int | `100` | Max matching-pursuit iterations per batch. |
+| | `templates_from_data` | bool | on | Learn templates from data (vs. fixed bank). |
+| | `n_templates` | int | `6` | Number of universal templates. |
+| | `n_pcs` | int | `6` | PCs per channel for template features. |
+| | `template_sizes` | int | `5` | Number of template spatial scales. |
+| | `min_template_size` | float | `15` | Smallest template spatial scale, µm. |
+| Clustering & postproc | `acg_threshold` | float | `0.2` | Refractory ACG threshold for splits. |
+| | `ccg_threshold` | float | `0.25` | CCG threshold for merges. |
+| | `cluster_neighbors` | int | `10` | Neighbors used during clustering. |
+| | `cluster_downsampling` | int | `20` | Spike downsampling for clustering. |
+| | `max_cluster_subset` | int | `25000` | Max spikes used per clustering pass. |
+| | `x_centers` | int | `4` | Number of horizontal cluster centers. |
+| | `cluster_init_seed` | int | `5` | RNG seed for cluster initialization. |
+| | `duplicate_spike_ms` | float | `0.25` | Window, ms, for removing duplicate spikes. |
+| | `position_limit` | float | `100` | Max distance, µm, for spike position estimate. |

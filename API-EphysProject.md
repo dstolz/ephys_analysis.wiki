@@ -14,38 +14,39 @@ P = EphysProject(root, AutoDiscover=false);   % set config, call P.discover() la
 
 The constructor errors `EphysProject:NoRoot` when `root` does not exist. `EphysProject()` with no arguments returns an empty object, which is what dataset arrays and preallocation need. All constructor options are shared defaults; see the [Reference](#reference) for their types and values.
 
-`OutputRoot` is the only one that is not copied verbatim: when it is set, each dataset's `OutputDir` becomes `OutputRoot/<Name>`.
+`OutputRoot` is the only one that is not copied verbatim: when it is set, each dataset's `OutputDir` becomes `OutputRoot/<Name>`; without it, `OutputDir` is `""` (outputs next to the recording). `Scale` defaults to `NaN`, which leaves each dataset its own recording's resolution for the `.bin` (`EphysDataset.binScale`).
 
 ## Properties
 
-`Root` is the folder that was scanned and `Datasets` is a `1 x N` handle array of `EphysDataset`. Because they are handles, `P.dataset(i).ProbeFile = ...` edits the dataset in place; there is no copy to write back. `NumDatasets` is `numel(Datasets)`.
+`Root` is the folder that was scanned and `Datasets` is a `1 x N` handle array of `EphysDataset`. Because they are handles, `P.Datasets(i).ProbeFile = ...` edits the dataset in place; there is no copy to write back. `NumDatasets` is `numel(Datasets)`.
 
 The shared defaults — `ProbeFile`, `PythonExe`, `CondaEnv`, `OutputRoot`, `Scale`, `Dtype`, `NamePattern`, `Recursive`, `ReaderOptions`, `Manifest` — are plain public properties. They are read only by `discover` and `pushConfig`, so assigning one later changes nothing already discovered.
 
 ### Order of Datasets
 
-`Datasets` follows `EphysReader.findAllRecordingFolders`, which asks each reader class in turn and takes a stable union. With mixed formats under one root, every folder `IntanReader` claims comes before every folder `BinaryReader` claims, and those before every `OpenEphysReader` folder (then any registered readers), regardless of where they sit in the tree. Index-based references are therefore fragile across scans of a changing tree; save dataset **keys** instead, which is what the pipeline config does.
+`Datasets` follows `EphysReader.findAllRecordingFolders`, which asks each reader class in turn and takes a stable union. With mixed formats under one root, every folder `IntanReader` claims comes before every folder `BinaryReader` claims, those before every `OpenEphysReader` folder, and those before every `TDTReader` block (then any registered readers), regardless of where they sit in the tree. Index-based references are therefore fragile across scans of a changing tree; save dataset **keys** instead, which is what the pipeline config does.
 
 ## Discovery
 
-`discover()` asks the [reader registry](API-Readers#the-registry) (Intan, universal binary and Open Ephys, plus registered readers) for every recording folder under `Root` (`EphysReader.findAllRecordingFolders(Root, true, Options=ReaderOptions)`), so a folder is a recording for the project exactly when it is one for [`DatasetTracker`](API-DatasetTracker) and the GUI. With `Recursive=false` only `Root` and the folders directly in it are asked (each non-recursively); deeper folders are not searched. `ReaderOptions` (the config's `Acquisition` section) decide what a recording folder is where a format allows several: an Open Ephys session is one dataset or one per recording depending on `OpenEphys.Recordings`. One `EphysDataset` is built per folder with `AutoMetadata=false` and the project's `ReaderOptions` — headers are not parsed yet, which keeps a scan of a large tree cheap — and `pushConfig` is applied to each. The count is printed. When nothing is found, `Datasets` is emptied and `EphysProject:NoData` warns.
+`discover()` asks the [reader registry](API-Readers#the-registry) (Intan, universal binary, Open Ephys and TDT, plus registered readers) for every recording folder under `Root` (`EphysReader.findAllRecordingFolders(Root, true, Options=ReaderOptions)`), so a folder is a recording for the project exactly when it is one for [`DatasetTracker`](API-DatasetTracker) and the GUI. With `Recursive=false` only `Root` and the folders directly in it are asked (each non-recursively); deeper folders are not searched. `ReaderOptions` (the config's `Acquisition` section) decide what a recording folder is where a format allows several: an Open Ephys session is one dataset or one per recording depending on `OpenEphys.Recordings`. One `EphysDataset` is built per folder with `AutoMetadata=false` and the project's `ReaderOptions` — headers are not parsed yet, which keeps a scan of a large tree cheap — and `pushConfig` is applied to each. The count is printed. When nothing is found, `Datasets` is emptied and `EphysProject:NoData` warns.
 
-`pushConfig(d)` copies `ProbeFile`, `PythonExe`, `CondaEnv`, `Scale`, `Dtype`, `NamePattern`, `ReaderOptions`, `Manifest` (when set), `DatasetKey` and, when `OutputRoot` is set, `OutputDir`. It **overwrites** the dataset's `ProbeFile`, which is why neither the GUI nor the pipeline calls it after a scan: per-dataset probe assignments restored from manifests would be lost.
+`pushConfig(d)` copies `ProbeFile`, `PythonExe`, `CondaEnv`, `Scale`, `Dtype`, `NamePattern`, `ReaderOptions`, `Manifest` (when set), `DatasetKey` and `OutputDir` (`OutputRoot/<Name>`, or `""` without an `OutputRoot`). It **overwrites** the dataset's `ProbeFile`, which is why neither the GUI nor the pipeline calls it after a scan: per-dataset probe assignments restored from manifests would be lost.
 
 ## Refreshing: headers plus manifests
 
-`report = refresh(Name=Value)` is the operation behind the GUI's **Scan** and the one scripts and `EphysPipeline` call, so a headless run and the app agree on the state of every dataset. Per dataset it does three things:
+`report = refresh(Name=Value)` is the operation behind the GUI's **Scan** and the one scripts and `EphysPipeline` call (`EphysPipeline` refreshes only the selected datasets), so a headless run and the app agree on the state of every dataset. Per dataset it does three things:
 
 1. `refreshMetadata()` — header-only metadata (Fs, channels, duration, `PerFile`);
-2. `applyManifest()` — restore the probe file, channel exclusions, manual artifact periods, an explicit sorting folder, the behavior file and the approved trial pairing from `<Folder>/<Name>_manifest.json`; then `associateFolderBehavior()` — a dataset still without a behavior file takes the one Epsych2 session file in its own folder (where the [Copy tab](Copy-Tab) puts it);
+2. `applyManifest()` — restore the probe file, channel exclusions, manual artifact periods and moved artifact bounds, the common reference's left-out channels, an explicit sorting folder, the behavior file and the approved trial pairing from `<Folder>/<Name>_manifest.json`, as recorded, also while their files are not there; then, when no behavior file is recorded, `associateFolderBehavior()` — the dataset takes the one Epsych2 session file in its own folder (where the [Copy tab](Copy-Tab) puts it);
 3. `writeManifest()` — rewrite the manifest with the fresh metadata.
 
-Headers are re-read only when `Force=true`, or when the dataset has no metadata yet (`Fs` is `NaN` or `PerFile` is empty). Step 1 is therefore nearly free on a second scan, while steps 2 and 3 always run unless switched off.
+Headers are re-read only when `Force=true`, or when the dataset has no metadata yet (`Fs` is `NaN` or `PerFile` is empty). Step 1 is therefore nearly free on a second scan, while steps 2 and 3 always run unless switched off. A manifest that is there but cannot be read (not JSON, or an unknown schema) is neither applied nor rewritten: it is left as it is, and the report says so.
 
-Step 3 writes `<Folder>/<Name>_manifest.json` — the only file the pipeline ever writes into a raw recording folder. Pass `WriteManifest=false` to scan a read-only or archived tree.
+Step 3 writes `<Folder>/<Name>_manifest.json`, the one pipeline file that always goes into the raw recording folder, whatever the output root (the Open Ephys `"separate"` mode's part folders, which `discover` creates, aside). Pass `WriteManifest=false` to scan a read-only or archived tree.
 
 | Option | Default | Effect |
 | --- | --- | --- |
+| `Datasets` | all | the indices of the datasets to refresh |
 | `ApplyManifest` | `true` | restore per-dataset state from the manifest |
 | `WriteManifest` | `true` | rewrite the manifest afterwards |
 | `Force` | `false` | re-parse headers even when metadata is cached |
@@ -60,7 +61,7 @@ The report table has one row per dataset:
 | `Key` | the dataset key (below) |
 | `Metadata` | logical: step 1 succeeded |
 | `Manifest` | logical: steps 2-3 succeeded |
-| `Message` | `""`, `"cancelled"`, or `metadata: <msg>` and `manifest: <msg>` joined by `"; "` |
+| `Message` | `""`, `"cancelled"`, or `metadata: <msg>`, `manifest: <msg>` and `manifest not read (<why>), left as it is` joined by `"; "` |
 
 Failures never interrupt the loop: they warn (`EphysProject:refresh:Metadata`, `EphysProject:refresh:Manifest`) and land in `Message`. `CancelFcn` is checked before the dataset is touched, so every row from the current one onward gets `Message = "cancelled"` and both flags false; rows after the current one also have an empty `Dataset` and `Key`, because the loop stopped before filling them.
 
@@ -108,11 +109,11 @@ Note the difference from `refresh`: `gatherMetadata` looks only at `Fs`, so a da
 
 `infos = toBinAll(Name=Value...)` loops over `Datasets`, forwarding every argument to `EphysDataset.toBin`. It prints `[k/n] <name>` per dataset, catches per-dataset errors as warnings (`EphysProject:toBinFailed`) and continues. Each element has `Name`, `info` (`[]` on failure) and `error` (`""` on success).
 
-For everything else — sorting with either engine, derived signals, spike detection, exports — use [`EphysPipeline`](API-EphysPipeline), which loops over the project's selected datasets with a config, or loop over `P.Datasets` yourself.
+For everything else — Kilosort4 sorting, derived signals, spike detection, exports — use [`EphysPipeline`](API-EphysPipeline), which loops over the project's selected datasets with a config, or loop over `P.Datasets` yourself.
 
 ## What the pipeline pushes, and what it leaves alone
 
-`EphysPipeline.applyConfigToDatasets(cfg, P)` is the other writer of project and dataset state. It sets the project's `PythonExe`, `CondaEnv`, `OutputRoot`, `NamePattern` and `ReaderOptions` (the `Acquisition` section), then for every dataset sets `PythonExe`, `CondaEnv`, `SIConfig`, `ArtifactConfig`, `TrialConfig`, `ReaderOptions`, `NamePattern` and `DatasetKey`, plus `OutputDir = <OutputRoot>/<Name>` but only when `Project.OutputRoot` is not empty.
+`EphysPipeline.applyConfigToDatasets(cfg, P)` is the other writer of project and dataset state. It sets the project's `PythonExe`, `CondaEnv`, `OutputRoot`, `NamePattern` and `ReaderOptions` (the `Acquisition` section), then for every dataset sets `PythonExe`, `CondaEnv`, `ArtifactConfig` (the `Artifacts` and `Reference` sections), `ArtifactHandling`, `TrialConfig`, `ReaderOptions`, `NamePattern`, `DatasetKey` and `OutputDir` (`<OutputRoot>/<Name>`, or `""` when `Project.OutputRoot` is empty).
 
 It never touches the state that lives in the manifest and belongs to the dataset: `ProbeFile`, `ExcludeChannels`, `ManualArtifacts`, `SortingDir`, `BehaviorFile`. It also leaves `Scale`, `Dtype` and `Manifest` alone. Changing a shared property on the project afterwards does not propagate by itself — call `pushConfig(d)` (accepting that it overwrites the probe) or re-`discover()`. A changed `ReaderOptions` or `Recursive` can change which folders are recordings, so re-`discover()` after changing either. `EphysPipeline(cfg)` without `Project=` builds the project with the config's `Project.Recursive` and `Acquisition` section.
 
@@ -146,7 +147,6 @@ pipe.run(Steps=["signals" "spikes"]);
 | `EphysProject:refresh:Metadata` | *warning*: `refreshMetadata` threw for one dataset |
 | `EphysProject:refresh:Manifest` | *warning*: `applyManifest` or `writeManifest` threw for one dataset |
 | `EphysProject:toBinFailed` | *warning*: `toBin` threw for one dataset |
-| `EphysProject:runKilosortFailed` | *warning*: `runKilosort` threw for one dataset |
 
 ## Reference
 
@@ -162,7 +162,7 @@ pipe.run(Steps=["signals" "spikes"]);
 | `PythonExe` | `(1,1) string` = `""` |  |  |
 | `CondaEnv` | `(1,1) string` = `""` |  |  |
 | `OutputRoot` | `(1,1) string` = `""` |  | per-dataset output goes under OutputRoot/&lt;Name&gt; |
-| `Scale` | `(1,1) double` = `1/0.195` |  |  |
+| `Scale` | `(1,1) double` = `NaN` |  | .bin units per uV; NaN = each dataset's own (EphysDataset.binScale) |
 | `Dtype` | `(1,1) string` = `"int16"` |  |  |
 | `Manifest` |  |  | optional shared Manifest |
 | `NamePattern` | `(1,1) string` = `EphysDataset.DefaultNamePattern` |  | parseNameTokens pattern splitting dataset names into the SubjectID, Date and Time that label sorted units (see unitIdentities). |
@@ -221,7 +221,7 @@ Source: [pipeline/@EphysProject/EphysProject.m](https://github.com/dstolz/ephys_
 | `PythonExe` | `(1,1) string` | `""` |  |
 | `CondaEnv` | `(1,1) string` | `""` |  |
 | `OutputRoot` | `(1,1) string` | `""` |  |
-| `Scale` | `(1,1) double` | `1/0.195` |  |
+| `Scale` | `(1,1) double` | `NaN` |  |
 | `Dtype` | `(1,1) string` | `"int16"` |  |
 | `NamePattern` | `(1,1) string` | `EphysDataset.DefaultNamePattern` |  |
 | `Recursive` | `(1,1) logical` | `true` |  |
@@ -392,7 +392,9 @@ Copy shared defaults into one EphysDataset.
 
 ```text
   Also sets its NamePattern and DatasetKey (folder relative to Root),
-  which label its sorted units.
+  which label its sorted units, and its OutputDir:
+  <OutputRoot>/<Name>, or "" (outputs next to the recording)
+  without an OutputRoot.
 ```
 
 </details>
@@ -409,6 +411,7 @@ Source: [pipeline/@EphysProject/refresh.m](https://github.com/dstolz/ephys_analy
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
+| `Datasets` | `(1,:) double` | `1:obj.NumDatasets` |  |
 | `ApplyManifest` | `(1,1) logical` | `true` |  |
 | `WriteManifest` | `(1,1) logical` | `true` |  |
 | `Force` | `(1,1) logical` | `false` |  |
@@ -418,28 +421,33 @@ Source: [pipeline/@EphysProject/refresh.m](https://github.com/dstolz/ephys_analy
 <details><summary>Help text</summary>
 
 ```text
-  P.refresh() runs, for every dataset in the project:
+  P.refresh() runs, for every dataset in the project (or Datasets=):
     1. refreshMetadata()  - header-only metadata (Fs, channels, duration)
     2. applyManifest()    - restore probe, exclusions, manual artifacts,
-                            sorting and behavior associations from disk;
-                            then associateFolderBehavior() - a dataset with
-                            no behavior file takes the one Epsych2 session
-                            file in its own folder (where the Copy tab
-                            puts it)
+                            sorting and behavior associations from disk
+                            (as recorded, also while their files are not
+                            there); then associateFolderBehavior() - a
+                            dataset with no behavior file takes the one
+                            Epsych2 session file in its own folder (where
+                            the Copy tab puts it)
     3. writeManifest()    - rewrite the manifest with the fresh metadata
-  This is what the GUI's Scan does and what scripts / EphysPipeline call,
-  so headless runs and the app agree on the state of each dataset.
+  A manifest that is there but cannot be read (not JSON, or an unknown
+  schema) is neither applied nor rewritten: applyManifest warns, and the
+  report says so. This is what the GUI's Scan does and what scripts /
+  EphysPipeline call, so headless runs and the app agree on the state of
+  each dataset.
 
   Options
+    Datasets       indices into Datasets to refresh (default: all)
     ApplyManifest  logical (default true)
     WriteManifest  logical (default true)
     Force          logical (default false)  re-parse headers even if cached
     ProgressFcn    ProgressFcn(i, n, name) called before each dataset
     CancelFcn      returns true to stop early (remaining datasets untouched)
 
-  Returns a table (Dataset, Key, Metadata, Manifest, Message): Metadata /
-  Manifest are logical success flags; failures warn and are recorded here
-  instead of interrupting the loop.
+  Returns a table (Dataset, Key, Metadata, Manifest, Message), one row per
+  dataset refreshed: Metadata / Manifest are logical success flags;
+  failures warn and are recorded here instead of interrupting the loop.
 
   See also EphysDataset.refreshMetadata, EphysDataset.applyManifest,
   EphysDataset.associateFolderBehavior, EphysDataset.writeManifest.

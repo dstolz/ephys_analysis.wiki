@@ -53,16 +53,16 @@ Public helpers used by the methods and available to callers: `params(...)`, `dat
 
 ## Conventions
 
-**Time base.** Continuous data is microvolts with sample *k* at `t = (k−1)/Fs`, recording-relative. Digital-input event times keep `t = row/Fs`, one sample later for the same row. Spike times are seconds on the same clock.
+**Time base.** Continuous data is microvolts with sample *k* at `t = (k−1)/Fs`, recording-relative. Digital-input event times keep `t = row/origFs` on the recording's clock (`origFs` = `Info.origFs`, the recording rate), one recording sample later than the continuous `t` of the same row. Spike times are seconds on the same clock.
 
 **Trial alignment.** With `s0 = round(tPre·Fs)` and `s1 = round(tPost·Fs)`, trial *i* is rows `base(i)+s0 … base(i)+s1`, so `nTime = s1−s0+1` and `T = (s0:s1)/Fs`:
 
 | `OnsetRule` | `base` | Use for |
 | --- | --- | --- |
-| `"event"` (default) | `round(t·Fs)` | digital-input onsets, which map back to the sample that produced them |
-| `"sample"` | `round(t·Fs)+1` | times on a continuous time base (`readData`'s `t`, `info.LFP.time`, spike times) |
+| `"event"` (default) | `round((t − 1/EventFs)·Fs) + 1` | digital-input onsets (`t = row/EventFs`; `EventFs` defaults to `Info.origFs`, or `Fs` for a matrix source). Row *r* lies at `(r−1)/EventFs`, so this is the signal sample nearest the one that produced the onset: that very row at the recording rate, within half a sample at a derived rate. The same indexing as `extract_trials` |
+| `"sample"` | `round(t·Fs)+1` | times on a continuous time base (`readData`'s `t`, a derived signal's row times, spike times) |
 
-The two differ by one sample; at a derived rate a trial onset is accurate to ±1 sample of that rate. Chronux's own `createdatamatc` uses `floor(E·Fs)+1` with a right-exclusive window, so it returns one sample fewer, starting one sample later, than `OnsetRule="sample"`; and its `win` is `[winl winr]` with both values positive, where `twin` here is `[tPre tPost]` with `tPre` usually negative.
+At the recording rate the two rules differ by exactly one sample; at a derived rate `"event"` lands on the nearest sample without bias. Chronux's own `createdatamatc` anchors each trial on row `floor(E·Fs)+1` (the row `"sample"` picks, or one earlier when `E·Fs` has a fractional part of 0.5 or more) with a right-exclusive window, so it returns one sample fewer; handed digital-input times as they are, it anchors each onset `1/origFs` late (pass `E = t − 1/origFs`). Its `win` is `[winl winr]` with both values positive, where `twin` here is `[tPre tPost]` with `tPre` usually negative.
 
 **Spike trial windows.** `spikeTrials` follows `createdatamatpt` exactly: trial *i* keeps spikes with `t > E(i)+tPre` **and** `t <= E(i)+tPost`, and stamps them relative to the **start of the window** by default. `TimeBase="onset"` stamps relative to the event; `TimeBase="absolute"` leaves recording times alone (there is then no common grid, so `T` comes back empty).
 
@@ -93,9 +93,9 @@ With `params.py` missing a sample rate, the recording's rate is used with a warn
 | `:DataTypeOut`, `:RawOptions` | `SignalOptions` conflicts with `Signal` |
 | `:BadChannel`, `:UnknownChannel` | channel selection |
 | `:BadTimeRange`, `:EmptyTimeRange` | time range reversed or empty |
-| `:BadWindow`, `:NoOnsets`, `:NoTrials`, `:IncompleteTrials`, `:NonFiniteTrials` | trial selection and policies |
+| `:BadWindow`, `:BadEventFs`, `:NoOnsets`, `:NoTrials`, `:IncompleteTrials`, `:NonFiniteTrials` | trial selection and policies (`IncompleteTrials` / `NonFiniteTrials` are warnings unless their policy is `"error"`) |
 | `:Tapers`, `:Fpass`, `:Err`, `:TrialAve`, `:TapersFor` | parameter validation |
-| `:NoSpikeSource`, `:NoResultsDir`, `:NoUnits`, `:UnknownUnit`, `:UnitRequired`, `:NoGroupMatch`, `:PointProcess`, `:DetectFs` | spike sources and unit selection |
+| `:NoSpikeSource`, `:NoResultsDir`, `:NoUnits`, `:UnknownUnit`, `:UnitRequired`, `:PointProcess`, `:DetectFs` | spike sources and unit selection; errors from reading the sort keep their own identifiers (`EphysDataset:readPhyUnits:NoGroupMatch` when `Groups` matches no cluster, `EphysDataset:readPhyUnits:NoSampleRate`) |
 | `:BadEvents`, `:NoEvents`, `:EventLine` | digital-input lines |
 | `:BadBinFs`, `:NoBins` | binned spikes |
 | `:NoChronux` | `requireChronux` with Chronux off the path |
@@ -262,11 +262,14 @@ Source: [pipeline/@ChronuxDataset/ChronuxDataset.m](https://github.com/dstolz/ep
   --------------------------------
   - Continuous data is in microvolts, sample k is at t = (k-1)/Fs seconds,
     recording-relative (the first sample of the first file is t = 0). This
-    is the convention of EphysDataset.readData's t vector.
+    is the convention of EphysDataset.readData's t vector, and a derived
+    signal (LFP, MUA) starts on the same t = 0 at its own rate.
   - Digital-input event times (eventOnsets) keep the convention they are
-    produced with, t = row/Fs, one sample later than the t above. trials
-    maps an onset back to sample round(t*Fs), so a trial triggered by a
-    dig-in onset starts on exactly the sample that produced it.
+    produced with, t = row/origFs on the recording's own sample clock
+    (origFs, Info.origFs), one recording sample later than the t above.
+    trials (OnsetRule "event") puts an onset on signal row
+    round((t - 1/origFs)*Fs) + 1: exactly the sample that produced it at
+    the recording rate, the nearest sample of a derived signal.
   - Spike times are in seconds on the same recording-relative clock.
   - No method resamples, rescales, detrends (unless asked), or fills
     values. Trials whose window leaves the recording, or that contain
@@ -337,9 +340,10 @@ Source: [pipeline/@ChronuxDataset/binnedSpikes.m](https://github.com/dstolz/ephy
 
   Binning rule: bin k covers [t0+(k-1)/BinFs, t0+k/BinFs), half-open, so
   every spike falls in exactly one bin. nBins = floor((t1-t0)*BinFs), i.e. a
-  trailing partial bin is dropped rather than being short of time; T(k) is
-  the bin's left edge, the same convention as the continuous time base
-  (sample k at t = (k-1)/Fs). Counts are counts, never rates or smoothed.
+  trailing partial bin of a given TimeRange is dropped rather than being
+  short of time; T(k) is the bin's left edge, the same convention as the
+  continuous time base (sample k at t = (k-1)/Fs). Counts are counts, never
+  rates or smoothed.
 
   Options
   -------
@@ -351,8 +355,11 @@ Source: [pipeline/@ChronuxDataset/binnedSpikes.m](https://github.com/dstolz/ephy
                 typical; bins coarse enough to hold several spikes blur the
                 process, and info.maxCount reports the worst case
     TimeRange   [t0 t1] seconds covered by the bins. Default: the analysis
-                window cx.spikes would use (the recording), or [0 max(t)]
-                when times are supplied directly
+                window cx.spikes would use (the recording). With times
+                supplied directly, unset ends cover every spike: whole bins
+                from t0 = 0 (or the start of the earliest spike's bin on the
+                grid k/BinFs, when a spike is negative) through the bin
+                holding the last spike
     Source, ResultsDir, Units, Groups, DetectOptions   forwarded to
                 ChronuxDataset.spikes when Times is not given
     Tapers, Pad, Fpass, Err, TrialAve   per-call params overrides
@@ -489,10 +496,11 @@ Source: [pipeline/@ChronuxDataset/eventOnsets.m](https://github.com/dstolz/ephys
   durations, the line name and what was filtered out.
 
   The events are the ones EphysDataset.readData / deriveSignals extracted
-  (contiguous high segments of each line, times on the original amplifier
-  grid with t = row/Fs). Feed them straight to trials / spikeTrials: trials'
-  default OnsetRule "event" maps such a time back to exactly the sample that
-  produced it.
+  (the contiguous on segments of each line, times on the recording's own
+  sample grid with t = row/origFs). Feed them straight to trials /
+  spikeTrials: trials' default OnsetRule "event" puts such a time on the
+  signal sample nearest the one that produced it (that very sample at the
+  recording rate).
 
   Options
   -------
@@ -556,8 +564,11 @@ Source: [pipeline/@ChronuxDataset/loadSignal.m](https://github.com/dstolz/ephys_
         EphysDataset.readData, i.e. the broadband amplifier data at the
         recording rate, unfiltered. Only keepAmpChannels, labelField,
         lineNames and invertedLines are honoured from SignalOptions (mapped
-        to KeepChannels / LabelField / LineNames); any other field is an
-        error, because the derived-signal options have no meaning here.
+        to KeepChannels / LabelField / LineNames, and the line polarity);
+        any other field is an error, because the derived-signal options
+        have no meaning here. labelField, lineNames and invertedLines that
+        are not set (or are "" / []) come from the dataset's TrialConfig,
+        as for pairTrials; a string list, even an empty one, is used as is.
     EphysDataset, Signal "AUX"
         The same, with the aux (accelerometer) inputs: volts at the aux
         rate, ChannelLabels info.AUX.labels; an error when none were recorded.
@@ -569,7 +580,9 @@ Source: [pipeline/@ChronuxDataset/loadSignal.m](https://github.com/dstolz/ephys_
         Nothing to read; Data was set at construction.
 
   No values are modified: the samples are the ones deriveSignals / readData
-  produced, in microvolts, sample k at t = (k-1)/Fs seconds.
+  produced, in microvolts, sample k at t = (k-1)/Fs seconds. Info.origFs is
+  the recording rate, the clock the digital-input event times count rows
+  of (t = row/origFs); a matrix source has none.
 
   See also EphysDataset.deriveSignals, EphysDataset.readData,
   EphysDataset.toMat.
@@ -971,6 +984,7 @@ Source: [pipeline/@ChronuxDataset/trials.m](https://github.com/dstolz/ephys_anal
 | --- | --- | --- | --- |
 | `Channels` |  | `[]` |  |
 | `OnsetRule` | `(1,1) string` | `"event"` | `mustBeMember(opts.OnsetRule,           ["event","sample"])` |
+| `EventFs` | `(1,1) double` | `NaN` | NaN = Info.origFs, else Fs |
 | `Incomplete` | `(1,1) string` | `"drop"` | `mustBeMember(opts.Incomplete,           ["drop","nan","error"])` |
 | `NonFinite` | `(1,1) string` | `"drop"` | `mustBeMember(opts.NonFinite,           ["drop","keep","error"])` |
 | `Detrend` | `(1,1) string` | `"none"` | `mustBeMember(opts.Detrend,           ["none","constant","linear"])` |
@@ -1003,23 +1017,33 @@ Source: [pipeline/@ChronuxDataset/trials.m](https://github.com/dstolz/ephys_anal
   With sample offsets s0 = round(tPre*Fs) and s1 = round(tPost*Fs), trial i
   is rows base(i)+s0 ... base(i)+s1 of the signal, so nTime = s1-s0+1 and
   T = (s0:s1)/Fs. The onset row base(i) follows OnsetRule:
-    "event"  (default) base = round(t*Fs). Digital-input event times are
-             reported as t = row/Fs (readData, deriveSignals, eventOnsets),
-             so this maps an onset back to exactly the sample that produced
-             it. It is the same indexing EXTRACT_TRIALS uses.
+    "event"  (default) base = round((t - 1/EventFs)*Fs) + 1. Digital-input
+             event times are t = row/EventFs on the recording's own sample
+             clock (readData, deriveSignals, eventOnsets; EventFs is the
+             recording rate), and that row lies at continuous time
+             t - 1/EventFs, so base is the signal row nearest the sample
+             that produced the event: that very sample at the recording
+             rate (base = round(t*Fs)), the nearest sample of a derived
+             signal at its own rate (within half a sample). It is the same
+             indexing EXTRACT_TRIALS uses.
     "sample" base = round(t*Fs)+1, the sample whose own time (k-1)/Fs is
              nearest the onset. Use it for times taken from a continuous
-             time base (readData's t, info.LFP.time, spike times).
-  The two differ by one sample; at a derived rate (LFP_Fs) the digital-input
-  convention and the resampled grid cannot agree better than that anyway, so
-  treat the onset as accurate to +/-1 sample of the signal's own rate.
-  Chronux's createdatamatc uses floor(t*Fs)+1 and a right-exclusive window,
-  so it returns one sample fewer, starting one sample later, than "sample".
+             time base (readData's t, a derived signal's row times
+             (k-1)/Fs, spike times).
+  Chronux's createdatamatc anchors a trial on row floor(t*Fs)+1 -- the row
+  "sample" picks, or one earlier when t*Fs has a fractional part of 0.5 or
+  more -- and its window is right-exclusive, so it returns one sample fewer
+  (rows anchor+s0 ... anchor+s1-1). Handed digital-input times as they are,
+  it anchors each onset 1/EventFs late: t - 1/EventFs is the event's time
+  on the continuous clock.
 
   Options
   -------
     Channels    [] (all, default), column indices, or channel labels
     OnsetRule   "event" (default) | "sample", above
+    EventFs     rate of the clock "event" onsets count rows of (default: the
+                recording rate the signal was read or derived from,
+                Info.origFs; Fs for a matrix source, which has none)
     Incomplete  what to do when a window runs past the start or end of the
                 recording: "drop" (default, with a warning), "nan" (keep the
                 trial, pad the missing samples with NaN - Chronux will then
@@ -1034,9 +1058,10 @@ Source: [pipeline/@ChronuxDataset/trials.m](https://github.com/dstolz/ephys_anal
     Tapers, Pad, Fpass, Err, TrialAve   per-call params overrides
 
   INFO reports the selection: channels, labels, twin, sampleOffsets [s0 s1],
-  onsetRule, nTime, nTrials, nChan, keptTrials (indices into ONSETS),
-  onsets/onsetSamples of the kept trials, droppedIncomplete,
-  droppedNonFinite, detrend, class, fs, signal, units.
+  onsetRule, eventFs (the EventFs "event" used), nTime, nTrials, nChan,
+  keptTrials (indices into ONSETS), onsets/onsetSamples (base) of the kept
+  trials, droppedIncomplete, droppedNonFinite, detrend, class, fs, signal,
+  units.
 
   Example
   -------

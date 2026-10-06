@@ -1,4 +1,4 @@
-`DatasetTracker` is a `handle` class that takes a read-only filesystem inventory of one directory: the recordings, probe maps, `.bin` files and Kilosort4 run folders the pipeline produces or consumes. Discovery only lists files and decodes JSON — no amplifier data is read and no recording header is parsed — so it is cheap enough to run on every GUI refresh. The directory can be a single recording folder or a parent holding many.
+`DatasetTracker` is a `handle` class that takes a read-only filesystem inventory of one directory: the recordings, probe maps, `.bin` files and Kilosort4 run folders the pipeline produces or consumes. Discovery lists files and decodes JSON; the only recording files it reads are what each reader's `discoverFiles` reads to find a recording's start (at most a header), and no amplifier data is read, so it is cheap enough to run on every GUI refresh. The directory can be a single recording folder or a parent holding many.
 
 Source: [pipeline/@DatasetTracker/DatasetTracker.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@DatasetTracker/DatasetTracker.m).
 
@@ -35,7 +35,7 @@ The inventory is a snapshot. Call `dt.refresh()` after new outputs are written. 
 
 ### Recordings
 
-A recording is any folder a registered [acquisition reader](API-Readers) claims (Intan, the universal binary format, Open Ephys sessions, plus registered readers): `EphysReader.findAllRecordingFolders` finds the candidates and `EphysReader.forFolder` builds the reader for each, both with `ReaderOptions`. With the Open Ephys `"separate"` mode a session with several recordings is listed as one folder per recording. Folders whose reader reports `NumFiles == 0` are dropped. This is the single definition of "a recording" shared with `EphysProject.discover`, so the project, the tracker and the GUI always agree.
+A recording is any folder a registered [acquisition reader](API-Readers) claims (Intan, the universal binary format, Open Ephys sessions, TDT blocks, plus registered readers): `EphysReader.findAllRecordingFolders` finds the candidates and `EphysReader.forFolder` builds the reader for each, both with `ReaderOptions`. With the Open Ephys `"separate"` mode a session with several recordings is listed as one folder per recording. Folders whose reader reports `NumFiles == 0` are dropped. This is the single definition of "a recording" shared with `EphysProject.discover`, so the project, the tracker and the GUI always agree.
 
 | Field | Meaning |
 | --- | --- |
@@ -43,17 +43,18 @@ A recording is any folder a registered [acquisition reader](API-Readers) claims 
 | `Folder` | full path |
 | `Files` | the reader's `Files` |
 | `NumFiles` | the reader's `NumFiles` |
-| `Format` | the reader's `RecordingFormat`: `traditional` \| `one-file-per-signal` \| `one-file-per-channel` \| `binary` \| `openephys-binary` \| `openephys-legacy` \| `openephys-nwb` |
-| `Reader` | the reader's `Kind`: `"intan"`, `"binary"` or `"openephys"` |
+| `Format` | the reader's `RecordingFormat`: `traditional` \| `one-file-per-signal` \| `one-file-per-channel` \| `binary` \| `openephys-binary` \| `openephys-legacy` \| `openephys-nwb` \| `tdt` |
+| `Reader` | the reader's `Kind`: `"intan"`, `"binary"`, `"openephys"` or `"tdt"` |
 | `AcqDate` | the reader's `AcqDate` |
 | `Bytes` | total bytes of the names in `Files` |
 | `IsRoot` | the folder is the tracker root |
 
-Two per-format details matter when reading `Bytes` and `NumFiles`:
+Per-format details matter when reading `Bytes` and `NumFiles`:
 
-- Intan split layouts list only `info.rhd`, with `NumFiles = 1`, so `Bytes` does **not** include the `.dat` files that hold the data.
-- A binary recording lists both `recording.json` and its data file, but still has `NumFiles = 1`; `Bytes` covers both, and `AcqDate` comes from the descriptor's `acq_date` (falling back to the data file's timestamp).
+- Intan split layouts list only `info.rhd`, with `NumFiles = 1`, so `Bytes` does **not** include the `.dat` files that hold the data. `AcqDate` is the start RHX puts in the file or folder name, else one worked back from a modification time.
+- A binary recording lists `recording.json`, its data file and the `dig_in_file` when the descriptor names one, but still has `NumFiles = 1`; `Bytes` covers them all, and `AcqDate` comes from the descriptor's `acq_date` (falling back to the data file's timestamp).
 - An Open Ephys recording lists the data files of its recordings (relative to the folder), but `NumFiles` is the number of recordings it joins, not the number of files; `AcqDate` is the first recording's start.
+- A TDT block lists its `.tsq`, `.tev`, `.Tbk` and `.sev` files with `NumFiles = 1`; `AcqDate` is the block start from the TSQ.
 
 ### Probe files
 
@@ -66,7 +67,8 @@ Every `*.json` under the root is decoded once and classified; only those classif
 | `NumShanks` | `numel(unique(kcoords))`, `NaN` without `kcoords` |
 | `DepthUm` | `max(yc) − min(yc)` |
 | `Notes` | the optional `notes` field |
-| `IsDerived` | the file name ends in `_excluded` — a probe derived for channel exclusion next to a sort |
+| `Problems` | why Kilosort4 could not read the probe (`probeMapProblems`, joined with `"; "`), `""` when it can |
+| `IsDerived` | the file name ends in `_excluded` — a probe `runKilosort` derived for channel exclusion next to a sort |
 
 ### Bin files
 
@@ -80,7 +82,7 @@ Every `*.bin` is listed, whether or not its sidecar exists.
 
 ### Kilosort4 runs
 
-A run folder is any folder holding one of `spike_clusters.npy`, `params.py`, `run_ks4.py`, `settings.json` or `ks4_status.json`. `si_config.json` is not a marker.
+A run folder is any folder holding one of `spike_clusters.npy`, `params.py`, `run_ks4.py`, `settings.json` or `ks4_status.json` (the constant `DatasetTracker.KilosortMarkers`).
 
 | Field | Meaning |
 | --- | --- |
@@ -89,10 +91,10 @@ A run folder is any folder holding one of `spike_clusters.npy`, `params.py`, `ru
 | `State`, `Message` | from `ks4_status.json`; with no status file but results present, `State` falls back to `"done"` |
 | `NumUnits` | data rows of `cluster_KSLabel.tsv`, else `cluster_group.tsv`, blank lines dropped and the header subtracted; `NaN` when neither file exists |
 | `SettingsPath`, `ScriptPath`, `LogPath`, `StatusPath` | paths, or `""` |
-| `BinFile`, `ProbeFile`, `Fs`, `NChanBin` | from `settings.json`, so only for the `.bin` engine |
+| `BinFile`, `ProbeFile`, `Fs`, `NChanBin` | from `settings.json` (`filename`, `probe`, `fs`, `n_chan_bin`) |
 | `Modified` | newest modification time among the folder's **direct** files (a folder's own timestamp is unreliable on Windows) |
 
-A SpikeInterface run shows up as two entries: the bookkeeping folder (`kilosort4/`, holding `ks4_status.json`) carries the real `State` and `Message`, and the phy output folder (`kilosort4/si/sorter_output/`, holding `params.py` and `spike_clusters.npy`) has `HasResults = true` and the fallback `State = "done"`. `latestKilosortRun()` prefers entries with results, so it returns the output folder — which is what phy and the unit readers want.
+A sort is one entry: the dataset's `kilosort4/` folder holds both the run's files (`settings.json`, `run_ks4.py`, `ks4_status.json`, `ks4_run.log`, ...) and Kilosort4's phy output (`params.py`, `spike_clusters.npy`, ...), so that entry carries the run's `State` and `HasResults` together. A dry run's `kilosort4/dryrun/` (`settings.json` and `run_ks4.py` only) is an entry of its own, without results; the `previous_<yyyyMMdd_HHmmss>/` folders a new sort moves an earlier sort's curation into hold none of the markers. `latestKilosortRun()` prefers entries with results, so it returns the sort rather than a later dry run. `DatasetTracker.kilosortRunAt(folder)` reads one known run folder without scanning (what the dataset manifest uses for `kilosortDir()`).
 
 ## Methods
 
@@ -122,7 +124,8 @@ These are public so the other classes reuse one implementation of the scans they
 | `findRecordingFolders(root, recursive, options)` | the folder paths only, stable order |
 | `readJson(path)` | `jsondecode(fileread(path))`, or `[]` on any failure |
 | `classifyJson(s)` | the artifact kind of a decoded JSON struct |
-| `probeMeta(s)` | `nChan`, `nShank`, `depth`, `notes` from a decoded probe |
+| `probeMeta(s)` | `nChan`, `nShank`, `depth`, `notes` and `problems` (`probeMapProblems(s)`: one line per reason Kilosort4 could not read it) from a decoded probe |
+| `kilosortRunAt(folder)` | the `KilosortRuns` element of one known run folder, `[]` when it holds none of the `KilosortMarkers`; nothing else is scanned |
 | `emptyRecordings()`, `emptyProbes()`, `emptyBins()`, `emptyKSRuns()` | the 0×0 schema templates |
 
 `classifyJson(s)` tests most-specific first and returns on the first match, so a probe map — which also has `n_chan` — is never mistaken for a sidecar or a settings file:
@@ -144,10 +147,11 @@ A recording descriptor is therefore recognised before the sidecar test, which is
 | --- | --- |
 | `EphysProject.discover`, `DatasetTracker.findRecordings` | the reader registry, so both agree on what a recording is |
 | `EphysDataset.tracker()` | builds a tracker over `outputFolder()`; it does **not** itself call `latestKilosortRun` |
-| `EphysDataset.manifestStruct()` | `latestKilosortRun` for the manifest's sorting block |
+| `EphysDataset.manifestStruct()` | `kilosortRunAt(kilosortDir())` for the manifest's sorting block, and `probeMeta` for its probe block |
 | `EphysProject.gatherMetadata` | `hasKilosort()` for the `HasKilosort` column |
+| `EphysPipeline.probeStatus` (the probe step and `plan`) | `probeMeta` for the probe's channel count |
 | The GUI's Probe tab | `probeMeta` / `readJson` |
-| The GUI's Review tab | `latestKilosortRun` |
+| The GUI's Review tab | `latestKilosortRun`, when the dataset has no sorted output in its own sorting folder |
 
 ## Example
 
@@ -194,6 +198,7 @@ Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blo
 | `NumBinFiles` |  | Dependent | number of \*.bin files found |
 | `NumKilosortRuns` |  | Dependent | number of kilosort4 output folders found |
 | `NumRecordingFiles` |  | Dependent | total recording files across all recordings |
+| `KilosortMarkers` | = `["spike_clusters.npy", "params.py", "run_ks4.py", "settings.json", "ks4_status.json"]` | Constant | Files whose presence makes a folder a Kilosort4 run folder. |
 
 #### Constructor
 
@@ -230,8 +235,9 @@ Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blo
 | [`folders = findRecordingFolders(root, recursive, options)`](#datasettrackerfindrecordingfolders) | Folders holding a recording (any reader). |
 | [`rec = findRecordings(root, recursive, options)`](#datasettrackerfindrecordings) | One row per recording folder under ROOT. |
 | [`dt = fromDataset(ds)`](#datasettrackerfromdataset) | Build a tracker for an existing EphysDataset's folder. |
+| [`r = kilosortRunAt(folder)`](#datasettrackerkilosortrunat) | The Kilosort4 run in one known folder, [] when there is none. |
 | [`D = listFiles(root, pattern, recursive)`](#datasettrackerlistfiles) | Files matching PATTERN under ROOT (recursive or top-level). |
-| [`m = probeMeta(s)`](#datasettrackerprobemeta) | Channel/shank/depth/notes from a parsed probe struct. |
+| [`m = probeMeta(s)`](#datasettrackerprobemeta) | Channel/shank/depth/notes/problems from a parsed probe struct. |
 | [`s = readJson(pth)`](#datasettrackerreadjson) | jsondecode a file, returning [] on any read/parse failure. |
 
 #### Non-public methods
@@ -313,7 +319,7 @@ Source: [pipeline/@DatasetTracker/DatasetTracker.m](https://github.com/dstolz/ep
   callers); refresh re-scans the tree and refreshes them all. The struct
   field schemas are documented on each emptyX template below.
 
-  See also EPHYSDATASET, EPHYSPROJECT, EPHYSPREPROCESSINGAPP.
+  See also EPHYSDATASET, EPHYSPROJECT, EPHYSPIPELINEAPP.
 
 Constructor:
   Construct a tracker for one dataset directory.
@@ -486,6 +492,31 @@ The idx-th Kilosort4 run struct (see emptyKSRuns).
 | --- | --- | --- | --- |
 | `idx` | `(1,1) double` | `1` |  |
 
+##### DatasetTracker.kilosortRunAt
+
+```matlab
+r = kilosortRunAt(folder)
+```
+
+The Kilosort4 run in one known folder, [] when there is none.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `folder` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  R = DatasetTracker.kilosortRunAt(FOLDER) is the KilosortRuns
+  element (see emptyKSRuns) of FOLDER when it holds one of the
+  KilosortMarkers: state and the input bin / probe come from the
+  files runKilosort writes (ks4_status.json / settings.json). No
+  other folder is scanned, so it is cheap where the run folder is
+  known (EphysDataset.kilosortDir, for the dataset manifest).
+```
+
+</details>
+
 ##### DatasetTracker.kilosortTable
 
 ```matlab
@@ -551,13 +582,15 @@ Full path to the idx-th discovered probe .json.
 m = probeMeta(s)
 ```
 
-Channel/shank/depth/notes from a parsed probe struct.
+Channel/shank/depth/notes/problems from a parsed probe struct.
 
 <details><summary>Help text</summary>
 
 ```text
   Single source of truth for probe-map metadata, reused by the
-  app's Probe tab (see EphysPreprocessingApp.refreshProbeList).
+  app's Probe tab (see EphysPipelineApp.refreshProbeList).
+  problems is probeMapProblems(s): one line per reason Kilosort4
+  could not read the probe, empty when it can.
 ```
 
 </details>

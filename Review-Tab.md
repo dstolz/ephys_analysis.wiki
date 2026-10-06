@@ -1,62 +1,124 @@
-The **Review** tab summarizes a Kilosort4 / phy sorted-output folder: how many units per shank and label, their spike counts, rates, positions and waveforms. You can also add a note to each unit. It reads the output as saved and changes nothing but the notes.
+<!-- Generated from documentation/EphysPipelineApp.md ("## Review") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
-![Review tab with a unit selected](images/app-review-tab.png)
+# Review
 
-## Choosing what to review
+Summarizes a sorted-output folder (the folder holding `params.py`): its units
+per shank and label, their spike counts, rates, quality metrics, positions and
+waveforms. It reads the output as saved and changes nothing but the unit
+notes. Every cluster is shown, `noise` included. A folder
+that belongs to the active dataset (under its folder or output folder, or its
+pinned sorting folder) is read with `EphysDataset.readSortedUnits`, so units
+carry their full labels (`su042_1255_260908T1039`, see
+[Unit labels](#unit-labels)); any other folder, or a
+dataset whose name does not match `Project.NamePattern`, is read with
+`readPhyUnits` and its labels are only `<class><id>`.
 
-| Control | Effect |
-| --- | --- |
-| **Dataset** | the active dataset. Its associated sorted output ([Sorting tab](Sorting-Tab#sorted-output)) loads when the tab opens and whenever the active dataset changes while the tab is open. A dataset without sorted output clears the tab |
-| **Kilosort4 results folder** + **Browse...** | review any folder instead. A results folder (with `params.py`), a dataset folder or a `kilosort4` folder all work: the tab looks in `kilosort4/si/sorter_output`, `si/sorter_output`, `sorter_output` and `kilosort4` |
-| **Load** | reload the folder in the field |
-| **Open folder in explorer**, **Open in phy** | open the folder, or open it in phy for curation |
+![The Review tab with a unit selected](images/app-review-tab.png)
 
-The tab shows **every** cluster, `noise` included. Labels come from phy's `cluster_group.tsv` when it exists (curated), otherwise from Kilosort4's `cluster_KSLabel.tsv`.
+- **Dataset**: the active dataset. Its associated sorted output (else the
+  latest Kilosort4 run the `DatasetTracker` finds) loads when the tab opens
+  and whenever the active dataset changes while it is open. A dataset without
+  sorted output clears the tab, and so does one whose hand-picked
+  sorted-output folder is not there now: the tab says so, and no other sort
+  stands in for it. **Browse...** / **Load** accept any results
+  folder, a dataset folder or a `kilosort4` folder (the folder itself, else
+  its `kilosort4` subfolder). **Open folder in explorer**, **Open in phy**.
+- **Summary**: the dataset key and label form (or the folder and why labels
+  are short), Fs, the sorted time (**Sorted:** its length and span), channels,
+  shanks, unit counts by label, total spikes, mean rate over the sorted time,
+  units per shank.
+- **Units table**: Unit, Group (phy's `cluster_group.tsv` when present, else
+  `cluster_KSLabel.tsv`), Shank, Ch (the peak channel's native name, else its
+  recording channel number), X / Y (µm, the template centre on the probe),
+  #Spk, FR (Hz), Amp, Cont%, **QC** (meets the criteria: yes / no), the
+  metrics it judges (ISIv: ISI violations ratio, Pres: presence ratio,
+  Cutoff: amplitude cutoff, SNR), **Notes**. The quality metrics are
+  computed when the sort loads ([`EphysDataset.unitQuality`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#unit-quality-metrics):
+  the active dataset's sort with SNR from the recording's noise; any other
+  folder without SNR, from the length of the `.bin` its `settings.json`
+  names) and cached in the sort folder's `quality_metrics.json`; the
+  Summary says how many units meet the criteria, or why the metrics could
+  not be computed. Clicking a row focuses the plots, whose titles show the
+  unit label; **Show all units** clears the focus. The table scrolls
+  sideways. Click a header to sort: the sort is kept for every sort loaded
+  and the next session, and right-click → **Clear sort** returns to cluster
+  order ([Sorted tables](App-Overview#sorted-tables)). Rows are matched to units by the
+  cluster id, so a click, a note and the selected row reach the right unit
+  in any order.
+- **Good-unit criteria** (above the table): ISI ratio <, Presence >, Cutoff <,
+  SNR >, Drift <, Rate > (blank = not applied), the config's
+  `Sorting.Quality` (default 0.5, 0.9 and 0.1 for the first three, the
+  Allen Institute's thresholds). Editing one judges the loaded units again at
+  once, without computing their metrics again.
+- **QC report**: writes the loaded sort's unit-quality page,
+  `quality_report.html` in the results folder ([`writeUnitQualityReport`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#unit-quality-metrics):
+  the criteria, a histogram per metric, a row per unit with its failed
+  metrics marked), and opens it in the browser.
+- **Notes**: the one editable column. Typing a note saves it at once to
+  `cluster_notes.tsv` next to the sort (`EphysDataset.writeUnitNotes`), the
+  file phy uses for a `notes` label, so the Chronux export's `units`, the
+  FieldTrip export's `spike.hdr.orig` and `unitTable` carry it. A note that
+  cannot be saved is put back, with an alert.
+- **Plots**: the selected unit's inter-spike interval histogram (intervals up
+  to 50 ms in 0.5 ms bins; those under the 1.5 ms refractory period in red,
+  and the subtitle gives their share of all intervals) and autocorrelogram
+  (±50 ms in 0.5 ms bins, as the rate in Hz of the unit's other spikes at each
+  lag from one of its spikes; the refractory period is shaded and a dashed
+  line marks the unit's mean firing rate, the level of no correlation); both
+  ask for a unit when none is selected. Below them, amplitude vs time (at
+  most 30,000 spikes, over the sorted time). Under the unit on its shank,
+  smaller: units per shank and firing rate per unit.
+- **Waveform on plots** (the row above the interval and autocorrelogram
+  plots): lays the selected unit's waveform on its peak channel over the
+  interval, autocorrelogram and amplitude plots, in a box over a pale ground.
+  It is **Off** by default.
+  - **Mean** draws the mean (red), **Subsample** the spikes (thin blue lines;
+    as many as the count beside Spikes under the shank plot, the same ones),
+    **Mean + subsample** both. The box is captioned with the channel and the
+    mean's peak-to-peak amplitude.
+  - **at** puts the box at a compass point of each plot: North is the top edge,
+    East the right, and so on round to North-west, with **Centre**.
+  - **scale** sizes the box: 1x is a third of the plot's width and height,
+    0.25x to 3x.
+  - It draws from the spikes the shank plot read, so changing it never reads
+    again. Without the sorted `.bin` the template is drawn instead, whatever
+    the mode.
+- **Unit on its shank** (the large plot on the right): the selected
+  unit's spikes at every site of the shank it was detected on (its peak
+  channel's). Each site is drawn where it sits on the probe
+  (`channel_positions.npy`) and labelled with its channel. The peak channel
+  is drawn in red, and a scale bar gives amplitude and time.
+  - **Spikes** draws the spikes as thin lines. The number beside it is how
+    many to read, picked at random (the same ones each time).
+  - **Mean ±** adds their mean with an error band: **SD**, **SEM** or
+    **none**.
+  - The spikes are cut from the sorted `.bin` (`params.py`'s `dat_path`) by
+    [`EphysDataset.readPhyWaveforms`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#reading-sorted-units).
+    They are prepared as Kilosort4 saw them, referenced and high-passed but
+    not whitened, in the templates' units (µV when `settings.json` has
+    `bin_scale`).
+  - A unit's spikes are read once. Changing Spikes, Mean or the band redraws
+    without reading again; changing the count reads again.
+  - When the `.bin` is not there (a Clean up removed it, or its disk is not
+    connected), the unit's template is drawn in its place. The subtitle says
+    so, and the status bar names the file.
 
-## Summary
+![The units table scrolled to Notes](images/app-review-notes.png)
 
-The **Summary** box lists:
-
-- the dataset key and the label form its units get (e.g. `<class><id>_SUBJ-ID-1255_260908T1039`);
-- the sample rate, duration, channel and shank counts;
-- unit counts by label, the total spike count and the mean rate;
-- units per shank.
-
-## Units table
-
-| Column | Meaning |
-| --- | --- |
-| **Unit** | cluster id |
-| **Group** | the label: `good`, `mua`, `noise`, `unsorted` or a custom phy label |
-| **Shank** | shank of the unit's peak channel |
-| **Ch** | the peak channel's name, e.g. `A-012` (or its recording channel number) |
-| **X(um)**, **Y(um)** | template centre on the probe: site positions weighted by the template's peak-to-peak amplitude, over the channels near the peak |
-| **#Spk**, **FR(Hz)** | spike count, and firing rate = count ÷ time of the unit's **last spike** (not the recording duration) |
-| **Amp** | Kilosort4 amplitude |
-| **Cont%** | Kilosort4 contamination estimate |
-| **Notes** | your note for the unit (editable) |
-
-- **Click a row** to focus the plots on that unit. The plot titles then show its label. **Show all units** returns to all units.
-- **Click a header** to sort. The table scrolls sideways for **Notes**.
-
-![The Notes column](images/app-review-notes.png)
-
-**Notes.** Type in a **Notes** cell to save the note at once to `cluster_notes.tsv` next to the sorted output. That is the file phy uses for a custom cluster label named `notes`, so notes typed in phy show here and vice versa. The Spikes and Export steps carry notes with the units. A note that cannot be saved is put back, with an alert.
-
-## Plots
-
-| Plot | Shows |
-| --- | --- |
-| **Units per shank** | stacked bars by label |
-| **Waveforms** | all units' peak-channel templates. For a selected unit: the template on its top 8 channels, peak channel in red |
-| **Amplitudes over time** | spike amplitudes (at most 30,000 points) |
-| **Firing rate per unit** | bars coloured by shank; the selected unit outlined |
-
-Waveforms are Kilosort4 **templates**, unwhitened when possible and scaled by the median amplitude. They are not averages of raw spikes.
+Firing rates are spike counts over the **sorted time**: from Kilosort4's
+`tmin` to `min(tmax, the recording's end)` (the run's `settings.json`; 0 and
+the end by default). The recording's length is the active dataset's when the
+folder is its sort, else that of the `.bin` the settings name; only when
+neither is known does the last spike end the span, and the summary says so.
+The units struct also carries `ksChannel` (the peak
+channel among the sorted channels), `channel` (the 1-based recording channel),
+the peak site (`peakX`, `peakY`) and the class and identity fields.
 
 ## Unit labels
 
-Every sorted unit read through a dataset carries a label that names the recording as well as the cluster, so a unit taken out of its file still leads back to its recording:
+Every sorted unit read through a dataset carries a label that names its
+recording as well as its cluster, so a unit taken out of its file still leads
+back to the recording ([details](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#unit-labels)):
 
 ```text
 su042_1255_260908T1039
@@ -66,10 +128,18 @@ su042_1255_260908T1039
 `------------------- class: su (phy "good") | mua | noise | uns (unsorted) | other
 ```
 
-The subject and start come from the dataset name through the **Name pattern** ([Project tab](Project-Tab#name-pattern-and-token-columns)). With the default pattern, `SUBJ-ID-1255_260908_103949` gives subject `SUBJ-ID-1255`. With `SUBJ-ID-{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}` it gives `1255`, and the label above.
+The subject and the start come from the dataset name through the
+[name pattern](Project-Tab#name-pattern-and-token-columns): with the default pattern,
+`SUBJ-ID-1255_260908_103949` gives the subject `SUBJ-ID-1255`; with
+`SUBJ-ID-{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}` it gives `1255`, and the
+label above.
 
-- A dataset whose name does not match the pattern cannot label its units. The Spikes and Export steps refuse to write its units (plan status `error: unit identity`).
-- Two recordings of one subject that start in the same minute would share labels. The plan marks them `error: unit label collision`.
-- A folder you browse to that does not belong to the active dataset, or a dataset whose name does not match the pattern, gets short labels (`su042`) on this tab.
+- A dataset whose name does not match the pattern cannot label its units:
+  the Export step refuses to write them (plan status `error: unit identity`).
+- Two recordings of one subject that start in the same minute would share
+  labels: the plan marks them `error: unit label collision`.
+- A folder browsed to here that does not belong to the active dataset, or a
+  dataset whose name does not match the pattern, gets short labels (`su042`)
+  on this tab.
 
 To gather units across recordings into one table, see [Loading outputs](Loading-Outputs#all-units-in-one-table).

@@ -4,7 +4,7 @@ A 15-minute tour of the app on a synthetic project. You need MATLAB and this rep
 
 ```matlab
 addpath_nogit('C:\src\ephys_analysis')   % once per MATLAB session
-EphysPreprocessingApp
+EphysPipelineApp
 ```
 
 The window opens on the **Project** tab with a new, *Untitled* config. The strip of buttons across the top holds the tabs, in workflow order. Their colours show each step's state; see [App overview](App-Overview#the-tab-strip).
@@ -16,7 +16,7 @@ The window opens on the **Project** tab with a new, *Untitled* config. The strip
 3. Choose a size:
    - **Standard**: 30 kHz, 16 channels, 12 trials per session, about 250 MB;
    - **Small**: 20 kHz, 8 channels, 6 trials per session, about 40 MB.
-4. Choose a recording format: **Intan RHX** (used below), or an Open Ephys GUI session in the **Open Ephys Binary**, **Open Ephys format** or **Open Ephys NWB** format. An Open Ephys project comes with the Open Ephys name pattern and its TTL lines already named (`TTL4=InTrial`, …), so the rest of this tour works the same.
+4. Choose a recording format: **Intan RHX** (used below) or **Open Ephys**, a GUI session; for Open Ephys a second question picks its record format, **Binary**, **Open Ephys format** or **NWB**. An Open Ephys project comes with the Open Ephys name pattern and its TTL lines already named (`TTL4=InTrial`, …), so the rest of this tour works the same. (`makeSyntheticProject` also writes TDT Synapse blocks and the universal binary format from a script; the [Synthetic tab](Synthetic-Tab) designs datasets of your own.)
 
 The app writes four recordings, opens the config it wrote (`synthetic_pipeline.json`) and scans the project. Each recording has the pieces a real session would have:
 
@@ -95,19 +95,19 @@ A failure on one dataset is recorded and the run goes on with the next. In each 
 | `<Name>_behavior.mat` | behavior | the Epsych2 trials, with the paired onsets and offsets |
 | `<Name>_artifacts.json` | artifacts | cached artifact periods |
 | `<Name>_extract_LFP.mat`, `_MUA.mat`, `_AUX.mat` | signals | derived signals |
-| `<Name>_spikes.mat` | spikes | threshold detections and the sorted units |
-| `<Name>_chronux.mat`, `<Name>_fieldtrip.mat` | export | toolbox-shaped files |
+| `<Name>_spikes.mat` | spikes | threshold detections (the sorted units stay in the sort's `kilosort4` folder) |
+| `<Name>_chronux.mat`, `<Name>_fieldtrip.mat` | export | toolbox-shaped files, with the sorted units and the detections |
 
-See [Output files](Output-Files) for what is inside each file.
+The project folder gains two files too: `pipeline_runs/<runId>_Synthetic_test_project.json`, the run's record (its steps, datasets, config, code version and results), and `pipeline_Synthetic_test_project.m`, the config as a standalone script, which each run saves (**Save the pipeline script on each run** on the Project tab). See [Output files](Output-Files) for what is inside each file.
 
 ## 5. Look at the sorted units
 
 Open the **Review** tab. It loads the active dataset's sorted output:
-- a summary;
-- a units table (group, shank, peak channel, position, spike count, firing rate, amplitude, contamination, notes);
-- units per shank, waveforms, amplitudes over time and firing rates.
+- a summary, with how many units meet the good-unit criteria;
+- a units table (group, shank, peak channel, position, spike count, firing rate, amplitude, contamination, the quality metrics with a **QC** column, notes);
+- the selected unit's inter-spike intervals, autocorrelogram and amplitudes over time, its spikes at every site of its shank, and units per shank and firing rates.
 
-Click a unit row to focus the plots on it. Type in its **Notes** cell to save a note next to the sort (phy reads the same file).
+Click a unit row to focus the plots on it. Type in its **Notes** cell to save a note next to the sort (phy reads the same file). **QC report** writes the sort's unit-quality page. See [Review tab](Review-Tab).
 
 ![Review tab with a unit selected](images/app-review-tab.png)
 
@@ -136,10 +136,10 @@ T = unitTable(units);    % one table row per unit
 
 ## Next: your own recordings
 
-1. Recordings still on the NAS? Copy them with the [Copy tab](Copy-Tab), by hand or with a scheduled copy that brings new sessions over on its own. Otherwise set **Project root** on the [Project tab](Project-Tab) and press **Scan**. Intan RHX and Open Ephys recordings are both read; for Open Ephys, see [Open Ephys sessions](Project-Tab#open-ephys-sessions).
+1. Recordings still on the NAS? Copy them with the [Copy tab](Copy-Tab), by hand or with a scheduled copy that brings new sessions over on its own. Otherwise set **Project root** on the [Project tab](Project-Tab) and press **Scan**. Intan RHX, Open Ephys and TDT Synapse recordings are all read; for Open Ephys, see [Open Ephys sessions](Project-Tab#open-ephys-sessions).
 2. Set the **Name pattern** so each dataset name splits into subject, date and time. Sorted units are labelled from it.
-3. Assign a probe map and exclude bad channels on the [Probe tab](Probe-Tab).
+3. Assign a probe map (by hand, or by rules that match subjects) and exclude bad channels on the [Probe tab](Probe-Tab).
 4. Sessions copied by the Copy tab come with their Epsych2 file associated. Otherwise match them (Project tab, **Behavior** panel). Then review the pairings on the [Trials tab](Trials-Tab).
-5. Turn on the steps you want on their tabs, check them on the [Run tab](Run-and-Flow-Tabs#run-tab), and save the config.
+5. Turn on the steps you want on their tabs, check them on the [Run tab](Run-and-Flow-Tabs#run), and save the config.
 6. For spike sorting, set up Python ([Installation](Installation), steps 3–6) and use the [Sorting tab](Sorting-Tab).
 7. Once the outputs are written, free the disk space the local raw recordings take on the [Clean up tab](Clean-Up-Tab).

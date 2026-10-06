@@ -18,16 +18,17 @@ FieldTrip and [Chronux](API-ChronuxDataset) are separate toolboxes with separate
 
 | Call | Returns |
 | --- | --- |
-| `data = FieldTripExport.raw(S, "LFP", Class="double")` | a raw structure with **one trial spanning the signal**: `label` (`nChan x 1` cellstr), `time{1}` = `(k−1)/Fs`, `trial{1}` = `[nChan x N]` (the transpose of the pipeline's `[N x nChan]`), `fsample`, `sampleinfo = [1 N]`, `hdr` and `cfg`. `"AUX"` is accepted, with `chanunit` `'V'` instead of `'uV'` |
-| `spike = FieldTripExport.spike(units)` | a spike structure: `label` (`1 x nUnits`, the unit labels), `timestamp{u}` = 0-based recording samples, `hdr` (`Fs = units.fs`, `FirstTimeStamp = 0`, `TimeStampPerSample = 1`), `cfg`. No `time` / `trial` fields: cut trials in FieldTrip |
+| `data = FieldTripExport.raw(S, "LFP", Class="double")` | a raw structure with **one trial spanning the signal**: `label` (`nChan x 1` cellstr), `time{1}` = `(k−1)/Fs`, `trial{1}` = `[nChan x N]` (the transpose of the pipeline's `[N x nChan]`), `fsample`, `sampleinfo = [1 N]`, `hdr` and `cfg`. `"AUX"` is accepted, with `chanunit` `'V'` instead of `'uV'`. A signal the extract lacks errors `FieldTripExport:SignalMissing` |
+| `spike = FieldTripExport.spike(units)` | a spike structure: `label` (`1 x nUnits`, the unit labels), `timestamp{u}` = 0-based recording samples (Kilosort's `spike_times`), `hdr` (`Fs = units.fs`, `FirstTimeStamp = 0`, `TimeStampPerSample = 1`, and the units struct without its spike times in `hdr.orig`, quality metrics included), `cfg`. No `time` / `trial` fields: cut trials in FieldTrip |
 | `spike = FieldTripExport.spikeFromDetected(detected)` | the same, one "unit" per detected channel |
-| `event = FieldTripExport.event(events, Fs)` | one element per digital pulse: `type` (line name), `sample` = `round(t_on·Fs)` (1-based), `value = 1`, `offset = 0`, `duration` (inclusive pulse length in samples), sorted by sample |
+| `event = FieldTripExport.event(events, Fs, EventFs=)` | one element per digital pulse at a signal's rate `Fs`: `type` (line name), `sample` = `round((t_on − 1/EventFs)·Fs) + 1` (1-based), `value = 1`, `offset = 0`, `duration` = `round((t_off − t_on)·Fs) + 1` (inclusive, in samples), sorted by sample. The pulse times count rows of the `EventFs` clock (`t = row/EventFs`), so at `Fs = EventFs` (the default) `sample` is the row that produced the onset, and at another rate the signal's nearest sample |
+| `art = FieldTripExport.artifact(intervals, data)` | artifact periods (`[k x 2]` `[tStart tEnd)` seconds on the continuous clock, as the extract's `info.artifacts.intervals`) as `[begsample endsample]` rows of the raw structure `data`, on its `sampleinfo`: every sample a period touches, so a period shorter than one sample of a derived signal still marks one. It is the matrix `ft_rejectartifact` reads from `cfg.artfctdef.<type>.artifact`; `[]` with no periods |
 | `[ok, msg] = FieldTripExport.validate(s, kind)` | runs `ft_datatype_raw` or `ft_datatype_spike` (`kind` is `"raw"` or `"spike"`) when FieldTrip is on the path; a no-op otherwise |
 | `FieldTripExport.hasFieldTrip()` | is FieldTrip on the path? |
 
-`hdr` of a raw structure carries `Fs`, `nChans`, `nSamples`, `nSamplesPre = 0`, `nTrials = 1`, `label`, `chantype`, `chanunit`, `FirstTimeStamp = 0`, `TimeStampPerSample = origFs/Fs`, and `orig` (the pipeline's own `info`). `raw` itself does not fill `cfg.event`; `exportFieldTrip` adds the events at each signal's rate when it writes the file.
+`hdr` of a raw structure carries `Fs`, `nChans`, `nSamples`, `nSamplesPre = 0`, `nTrials = 1`, `label`, `chantype`, `chanunit`, `FirstTimeStamp = 0`, `TimeStampPerSample = origFs/Fs`, and `orig` (`signal`, `origFs` and the extract's `info` of that signal). `raw` itself does not fill `cfg.event` or `cfg.artfctdef`; `exportFieldTrip` adds both when it writes the file.
 
-Raw and spike structures share the recording clock through `hdr.TimeStampPerSample`: a spike at sample *k* of a 30 kHz sort lines up with sample *k*/30 of a 1 kHz LFP trial. Kilosort's index *k* ↔ `t = k/fs` matches this repository's `t = (row−1)/Fs`, so there is no off-by-one.
+Raw and spike structures share the recording clock through `hdr.TimeStampPerSample`: FieldTrip reads timestamp *k* as sample *k*/`TimeStampPerSample` + 1, so a spike at (0-based) sample *k* of a 30 kHz sort lines up with sample *k*/30 + 1 of a 1 kHz LFP, the LFP row at `t = k/30000` s. Kilosort's index *k* ↔ `t = k/fs` matches this repository's `t = (row−1)/Fs`, so there is no off-by-one.
 
 ## `EphysDataset.exportFieldTrip`
 
@@ -37,17 +38,17 @@ out = ds.exportFieldTrip(Signals="LFP", Units=false, Detected=false);
 out = ds.exportFieldTrip(Extract=S, Units=units, File="D:\ft\subj1.mat", Overwrite=true);
 ```
 
-Options (shared with `exportChronux`, plus `Validate`): `File`, `Extract` (the extract files, or a `toMat`-shaped struct), `Signals` (a subset of `LFP`, `MUA`, `SPIKE`, `AUX`), `Units` (a units struct, or `false`), `Groups`, `Detected` (a spikes file, a `detected` struct, or `false`), `Events`, `Validate`, `Overwrite`, `MatVersion`.
+Options (shared with `exportChronux`, plus `Validate`): `File`, `Extract` (the extract files, or a `toMat`-shaped struct), `Signals` (a subset of `LFP`, `MUA`, `SPIKE`, `AUX`), `Units` (a units struct, or `false`), `Groups`, `UnitQuality` (default `true`: the units are read with their quality metrics, `EphysDataset.unitQuality`), `Detected` (a spikes file, a `detected` struct, or `false`), `Sources` (provenance for inputs passed as structs), `Events`, `Validate`, `Overwrite`, `MatVersion`, `Provenance` (the run's `ephysProvenance`; made here when not given).
 
-The file holds `data_LFP` / `data_MUA` / `data_SPIKE` / `data_AUX` (only for the signals exported), `spike`, `spikeDetected`, `event` and `export`. Absent spike sources are `[]`; absent signals are simply not there. `out` reports `file`, `bytes`, `seconds`, `signals`, `nUnits`, `nEvents`, `validation` and `sources`.
+The file holds `data_LFP` / `data_MUA` / `data_SPIKE` / `data_AUX` (only for the signals exported), `spike`, `spikeDetected`, `event` and `export`. Each `data_<SIG>` carries its own events at its own rate in `cfg.event` (`FieldTripExport.event` with `EventFs` = the recording rate), and the artifact periods erased before the signals were derived in `cfg.artfctdef.preprocessing.artifact` (`FieldTripExport.artifact`). `event` is at the recording rate. `export` records `tool`, `created`, `dataset`, `sourceFolder`, `signals`, `eventFs`, `artifacts` (the extract's `info.artifacts`), `nUnits`, `sources`, `validation`, `fieldtripOnPath` and `provenance`. Absent spike sources are `[]`; absent signals are simply not there. `out` reports `file`, `bytes`, `seconds`, `signals`, `nUnits`, `nEvents`, `validation` and `sources`.
 
-Errors: `EphysDataset:exportFieldTrip:Exists` (the file exists and `Overwrite` is off) and, from the shared input resolution, `:NoExtract`, `:Extract`, `:SignalMissing`, `:Units`, `:NoSpikes`. The file is written atomically.
+Errors: `EphysDataset:exportFieldTrip:Exists` (the file exists and `Overwrite` is off) and, from the shared input resolution, `:NoExtract`, `:Extract`, `:SignalMissing`, `:Units`, `:NoSpikes`; warnings `:Validate` (FieldTrip rejected a structure) and `:NoUnitQuality` (no quality metrics; the units are exported without them). The file is written atomically.
 
 ## Using the file in FieldTrip
 
-Build `trl` yourself from the behavior file's sample columns, keeping the two clocks straight: LFP trials in samples of `data_LFP`, spike trials in recording samples. A worked example is on [Analysis toolbox exports](Analysis-Toolbox-Exports#cutting-trials).
+Build `trl` with `ft_definetrial` from a signal's own `cfg.event` (or yourself from the behavior file's sample columns), keeping the two clocks straight: LFP trials in samples of `data_LFP`, spike trials in recording samples (`ft_spike_maketrials` with `trlunit = 'samples'` and the LFP `hdr` maps them through `TimeStampPerSample`). `ft_rejectartifact` with a signal's `cfg.artfctdef` drops the trials that touch an erased artifact period. A worked example is on [Analysis toolbox exports](Analysis-Toolbox-Exports#cutting-trials).
 
-Tested by [`test_FieldTripExport.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_FieldTripExport.m) (structure shapes, and `validate` as a no-op without FieldTrip); the exported variables are checked in `test_EphysDataset`.
+Tested by [`test_FieldTripExport.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_FieldTripExport.m) (structure shapes, event samples at the recording and a derived rate, artifact rows, each signal's `cfg.event` and `cfg.artfctdef`, and `validate` as a no-op without FieldTrip); the exported variables are checked in `test_EphysDataset`.
 
 ## Reference
 
@@ -63,7 +64,8 @@ Tested by [`test_FieldTripExport.m`](https://github.com/dstolz/ephys_analysis/bl
 
 | Method | Description |
 | --- | --- |
-| [`ev = event(events, Fs)`](#fieldtripexportevent) | FieldTrip event struct array from dig-in [t_on t_off] intervals. |
+| [`art = artifact(intervals, data)`](#fieldtripexportartifact) | FieldTrip artifact matrix of [k x 2] second periods. |
+| [`ev = event(events, Fs, opts)`](#fieldtripexportevent) | FieldTrip event struct array from dig-in [t_on t_off] intervals. |
 | [`tf = hasFieldTrip()`](#fieldtripexporthasfieldtrip) | True when FieldTrip's datatype checkers are on the path. |
 | [`data = raw(S, sig, opts)`](#fieldtripexportraw) | FieldTrip raw structure for one signal of a toMat extract. |
 | [`spike = spike(units)`](#fieldtripexportspike) | FieldTrip spike structure from a readSortedUnits struct. |
@@ -113,11 +115,45 @@ Source: [pipeline/@FieldTripExport/FieldTripExport.m](https://github.com/dstolz/
     spike_times), hdr.Fs the sorter's rate, FirstTimeStamp = 0,
     TimeStampPerSample = 1. No trial fields: cut trials in FieldTrip
     with ft_spike_maketrials.
-  - event: one element per digital-input pulse, sample = round(t_on*Fs)
-    (1-based, the sample that produced the onset with t = row/Fs),
-    duration = pulse length in samples (inclusive), value = 1.
+  - event: one element per digital-input pulse, value = 1. Pulse times
+    are t = row/origFs on the recording's clock, so row r is at
+    continuous time (r-1)/origFs, and at a signal's rate Fs sample =
+    round((t_on - 1/origFs)*Fs) + 1 (1-based): the sample that produced
+    the onset at the recording rate, the nearest sample of a derived
+    signal. duration = pulse length in samples at Fs (inclusive).
+  - artifact: the periods erased before the signals were derived, as
+    [begsample endsample] rows on a raw structure's sampleinfo (every
+    sample a period touches), for cfg.artfctdef.<type>.artifact.
 
   See also EphysDataset.exportFieldTrip, EphysDataset.exportChronux.
+```
+
+</details>
+
+##### FieldTripExport.artifact
+
+```matlab
+art = artifact(intervals, data)
+```
+
+FieldTrip artifact matrix of [k x 2] second periods.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `intervals` | `(:,2) double` | *(required)* |  |
+| `data` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  art = FieldTripExport.artifact(IV, DATA) gives the periods IV
+  ([tStart tEnd) seconds on the continuous clock, as the
+  extract's info.artifacts.intervals) as [begsample endsample]
+  rows of the raw structure DATA, on its sampleinfo: every
+  sample of the signal a period touches (EphysDataset.intervalRows),
+  so a period shorter than one sample of a derived signal still
+  marks one. It is the matrix ft_rejectartifact reads from
+  cfg.artfctdef.<type>.artifact; [] with no periods.
 ```
 
 </details>
@@ -125,7 +161,7 @@ Source: [pipeline/@FieldTripExport/FieldTripExport.m](https://github.com/dstolz/
 ##### FieldTripExport.event
 
 ```matlab
-ev = event(events, Fs)
+ev = event(events, Fs, opts)
 ```
 
 FieldTrip event struct array from dig-in [t_on t_off] intervals.
@@ -135,12 +171,21 @@ FieldTrip event struct array from dig-in [t_on t_off] intervals.
 | `events` | `struct` | *(required)* |  |
 | `Fs` | `(1,1) double` | *(required)* | `mustBePositive` |
 
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `EventFs` | `(1,1) double` | `Fs` | `mustBePositive` |
+
 <details><summary>Help text</summary>
 
 ```text
-  ev = FieldTripExport.event(events, Fs): one element per pulse,
-  type = line name, sample = round(t_on*Fs) (1-based), value = 1,
-  offset = 0, duration = pulse length in samples (inclusive).
+  ev = FieldTripExport.event(events, Fs, EventFs=origFs): one
+  element per pulse at a signal's rate Fs, type = line name,
+  value = 1, offset = 0, sample = round((t_on - 1/EventFs)*Fs) + 1
+  (1-based), duration = round((t_off - t_on)*Fs) + 1 (samples,
+  inclusive). The times count rows of the EventFs clock (t =
+  row/EventFs, the recording rate), so sample is the row that
+  produced the onset when Fs = EventFs (the default) and the
+  nearest sample of a signal derived at another rate.
 ```
 
 </details>

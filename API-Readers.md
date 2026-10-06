@@ -1,4 +1,4 @@
-`EphysReader` is the abstract contract between an acquisition system and the pipeline. Everything above the raw-data layer — artifacts, spike detection, derived signals, sorting, manifests, exports, the GUI — talks to an `EphysDataset`, and the dataset talks to a reader. Three readers ship with the pipeline: [`IntanReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@IntanReader/IntanReader.m) for Intan RHD2000 recordings in all three layouts, [`BinaryReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@BinaryReader/BinaryReader.m) for the universal `recording.json` + flat binary format, and [`OpenEphysReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@OpenEphysReader/OpenEphysReader.m) for Open Ephys GUI sessions (Binary, Open Ephys and NWB formats).
+`EphysReader` is the abstract contract between an acquisition system and the pipeline. Everything above the raw-data layer — artifacts, spike detection, derived signals, sorting, manifests, exports, the GUI — talks to an `EphysDataset`, and the dataset talks to a reader. Four readers ship with the pipeline: [`IntanReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@IntanReader/IntanReader.m) for Intan RHD2000 recordings in all three layouts, [`BinaryReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@BinaryReader/BinaryReader.m) for the universal `recording.json` + flat binary format, [`OpenEphysReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@OpenEphysReader/OpenEphysReader.m) for Open Ephys GUI sessions (Binary, Open Ephys and NWB formats) and [`TDTReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@TDTReader/TDTReader.m) for TDT Synapse (and OpenEx) blocks.
 
 For converting a recording to the universal format see [Custom recording formats](Custom-Recording-Formats); for writing a reader class see [Extending the pipeline](Extending-the-Pipeline); for the reader options see [Pipeline configs](Pipeline-Configs#reader-options-acquisition).
 
@@ -22,14 +22,14 @@ Every property is `SetAccess = protected`: callers read them, only the reader wr
 | `Fs` | `refreshMetadata` | amplifier sample rate (Hz) |
 | `NumChannels` | `refreshMetadata` | amplifier channel count |
 | `ChannelNames`, `NativeNames` | `refreshMetadata` | `1 x nChan` custom / hardware names |
-| `ChannelNumbers` | `refreshMetadata` | `1 x nChan` 0-based hardware numbers: the values a probe `chanMap` refers to (see [Channel numbers](#channel-numbers)) |
+| `ChannelNumbers` | `refreshMetadata` | `1 x nChan` 0-based hardware numbers, reported with the sorted units; not what a probe `chanMap` refers to (see [Channel numbers](#channel-numbers)) |
 | `DigInNames`, `DigInNativeNames` | `refreshMetadata` | aligned custom / native digital-line names; the custom name equals the native one when the format has none |
 | `Duration` | `refreshMetadata` | seconds |
 | `PerFile` | `refreshMetadata` | per-file summary struct array |
 
-`PerFile` must carry at least `name` and `numAmplifierSamples`; `EphysDataset.NumSamples` is `sum([PerFile.numAmplifierSamples])`. All three built-in readers fill the fuller Intan-shaped summary (`name`, `bytesPerBlock`, `numDataBlocks`, `numAmplifierSamples`, `recordTime`, `numAmplifierChannels`, `numBoardDigIn`, `headerBytes`, `datenum`, `partialBlock`, `dataPresent`), which is what the GUI tables display; fields a format has no value for are `NaN`.
+`PerFile` must carry at least `name` and `numAmplifierSamples`; `EphysDataset.NumSamples` is `sum([PerFile.numAmplifierSamples])`. All four built-in readers fill the fuller Intan-shaped summary (`name`, `bytesPerBlock`, `numDataBlocks`, `numAmplifierSamples`, `recordTime`, `numAmplifierChannels`, `numBoardDigIn`, `headerBytes`, `datenum`, `partialBlock`, `dataPresent`), which is what the GUI tables display; fields a format has no value for are `NaN`.
 
-`Kind` is an abstract constant: a short reader id (`"intan"`, `"binary"`, `"openephys"`) written into the dataset manifest and keyed into the digital-events cache.
+`Kind` is an abstract constant: a short reader id (`"intan"`, `"binary"`, `"openephys"`, `"tdt"`) written into the dataset manifest and keyed into the digital-events cache.
 
 ### Abstract methods
 
@@ -66,8 +66,8 @@ For random access to work, `sampleOffset` must be a recording-global offset, not
 | --- | --- |
 | `tf = supportsRandomAccess(obj)` | `false` |
 | `X = readWindowUV(obj, sampleOffset, nSamp)` | errors `EphysReader:NotSupported`; override together with `supportsRandomAccess` |
-| `E = readDigitalEvents(obj, ProgressFcn=)` | reads the recording through `readData(KeepChannels=1, Precision="single", ProgressFcn=...)` and returns `events` (native-keyed, as in `readData`), `Fs`, `nSamples`, `digInNames`, `digInNativeNames`. Override when the digital lines can be decoded without the amplifier |
-| `spec = siRecordingSpec(obj)` | `reader` (the `Kind`), `folder`, `files`, `recording_format`, `channel_numbers`; runs `refreshMetadata` first when the metadata is missing |
+| `E = readDigitalEvents(obj, ProgressFcn=)` | reads the recording through `readData(KeepChannels=1, Precision="single", ProgressFcn=...)` and returns `events` (native-keyed, as in `readData`), `Fs`, `nSamples`, `digInNames`, `digInNativeNames`. Override when the digital lines can be decoded without the amplifier; all four built-in readers do |
+| `S = storageFormat(obj)` | how the amplifier samples are stored: `gainUV` (`1 x NumChannels` microvolts per stored unit), `class` (`"int16"`, `"uint16"`, `"single"`, ...) and `offset` (stored units subtracted before the gain), so µV = (stored − `offset`) .* `gainUV`. The default knows nothing (`gainUV` `NaN`, `class` `""`); see [Storage format and the `.bin`](#storage-format-and-the-bin) |
 | `m = metadataStruct(obj)` | generic: the header metadata (including `ChannelNumbers` and `DigInNativeNames`) as one struct |
 
 Static helpers every reader can use:
@@ -75,6 +75,9 @@ Static helpers every reader can use:
 | Helper | Does |
 | --- | --- |
 | `EphysReader.highSegments(x, Fs)` | a logical line to `[k x 2]` `[t_on t_off]` seconds using `t = row/Fs`, the convention every reader's digital events follow |
+| `EphysReader.highRuns(x, offset)`, `EphysReader.joinRuns(parts)` | a line's high runs as `[first last]` 1-based rows (plus `offset`); the runs of consecutive blocks joined across the block boundaries. Together they decode a long line block by block with only logical temporaries |
+| `EphysReader.wordBit(w, bit)` | line `bit` (0-based) of 16-bit digital words; a bit outside 0..15 is never high |
+| `EphysReader.planWindows(total, maxChunk, minLast)` | 0-based offsets and lengths of a stream plan's sample windows; a last window shorter than `minLast` (the readers pass one second) joins the one before it, so no chunk is too short to filter |
 | `EphysReader.eventKey(name)` | the `events` field name of a line name (`matlab.lang.makeValidName`) |
 | `EphysReader.trailingNumbers(names)` | the trailing digits of each name as a number, `NaN` when there are none |
 | `EphysReader.checkChannelNumbers(nums, where)` | `nums` when they are unique whole numbers ≥ 0, else `0..n-1` with an `EphysReader:ChannelNumbersNotUnique` warning naming `where` |
@@ -84,27 +87,28 @@ A reader's constructor must accept `(folder, options)` **and** `""` (returning a
 
 ### Reader options
 
-Readers are built as `Reader(folder, options)`, where `options` is the pipeline config's `Acquisition` section (pushed to every dataset as `EphysDataset.ReaderOptions`). Each reader reads its own sub-struct through `EphysReader.readerOptions(options, key)` and ignores the rest. Intan and universal-binary recordings take none; `OpenEphysReader` reads `options.OpenEphys` (see [OpenEphysReader](#openephysreader)).
+Readers are built as `Reader(folder, options)`, where `options` is the pipeline config's `Acquisition` section (pushed to every dataset as `EphysDataset.ReaderOptions`). Each reader reads its own sub-struct through `EphysReader.readerOptions(options, key)` and ignores the rest. Intan and universal-binary recordings take none; `OpenEphysReader` reads `options.OpenEphys` (see [OpenEphysReader](#openephysreader)) and `TDTReader` reads `options.TDT` (see [TDTReader](#tdtreader)).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `Acquisition.OpenEphys.Recordings` | `"concatenate"` | `"concatenate"` \| `"separate"` \| `"single"`: what a dataset is when a session holds several recordings |
 | `Acquisition.OpenEphys.RecordNode` | `""` | Record Node id (`""` = the only one; the lowest id, with a warning, when there are several) |
 | `Acquisition.OpenEphys.Stream` | `""` | continuous stream name (`""` = the one with the most headstage channels) |
+| `Acquisition.TDT.Stream` | `""` | the stream store read as the amplifier channels (`""` = the one with the most channels, the highest rate among those) |
+| `Acquisition.TDT.GainToMicrovolts` | `NaN` | microvolts per stored unit (`NaN` = 1e6 for float streams, which TDT stores in volts; required for a stream stored as integers) |
 
-`EphysPipelineConfig.validate` rejects an unknown `Recordings` value and a `RecordNode` that is not blank or all digits.
+`EphysPipelineConfig.validate` rejects an unknown `Recordings` value, a `RecordNode` that is not blank or all digits, and a `GainToMicrovolts` that is neither `NaN` nor positive (the `TDTReader` constructor refuses that too, `TDTReader:BadGain`).
 
 ### Channel numbers
 
-`ChannelNumbers` holds the 0-based hardware number of each amplifier channel. They must be unique; a reader that cannot make them unique numbers the channels by position (`0..n-1`) through `checkChannelNumbers`, which warns `EphysReader:ChannelNumbersNotUnique`.
+`ChannelNumbers` holds the 0-based hardware number of each amplifier channel. They are reported with the sorted units: `readSortedUnits` passes them to `readPhyUnits`, which fills each unit's `channelNumber`. A probe's `chanMap` does **not** refer to them: its values are `.bin` rows (recording order, 0-based), for sorting and every probe display alike, so a recording with a channel disabled at acquisition needs a probe that accounts for the gap. They must be unique; a reader that cannot make them unique numbers the channels by position (`0..n-1`) through `checkChannelNumbers`, which warns `EphysReader:ChannelNumbersNotUnique`.
 
 | Reader | Numbers from |
 | --- | --- |
 | `IntanReader` | the trailing digits of the native name (`A-012` → 12). A multi-port recording repeats numbers (`A-000`, `B-000`), so it falls back to positions |
 | `BinaryReader` | the descriptor's `channel_numbers`, else `0..n_chan-1` |
 | `OpenEphysReader` | `CH13` → 12, else the name's trailing digits, else the position |
-
-`siRecordingSpec` passes them as `channel_numbers`, and `run_si_ks4.py` renames the SpikeInterface channels to them, so a probe maps by number and a site whose channel is not in the recording (disabled at acquisition) is dropped. `readPhyUnits` uses them to map sorted units back to channels.
+| `TDTReader` | the stream's channel `k` (`Ch13`) → `k − 1` (12) |
 
 ## The universal data struct
 
@@ -123,11 +127,11 @@ Readers are built as `Reader(folder, options)`, where `options` is the pipeline 
 | `aux`, `auxFs` | `[nAuxSamples x nAux]` accelerometer volts and its rate, or `[]` / `NaN` |
 | `auxNames`, `auxNativeNames` | aux channel names (empty without aux) |
 | `files` | files read, chronological |
-| `fileSampleCounts` | per-file (per-recording for Open Ephys) amplifier sample counts |
+| `fileSampleCounts` | per-file (per-recording for Open Ephys, one count for a TDT block) amplifier sample counts |
 | `units` | `"microvolts"` |
 | `source` | `struct('Folder', ..., 'Name', ...)` |
 
-A reader always keys `events` by the native names (`DIGITAL_IN_04`, `TTL4`, or the line names of `recording.json`). `EphysDataset.readData` and `EphysDataset.digitalEvents` then rename the lines through `EphysDataset.relabelEvents`: `LabelField` (`"custom"` | `"native"`) picks each line's default name and `LineNames` (`"native=name"` entries, e.g. `"TTL4=InTrial"`) overrides it; both default to the dataset's `TrialConfig`, which the pipeline fills from `Signals.LabelField` / `Signals.LineNames`. See [Pipeline configs](Pipeline-Configs#naming-digital-lines).
+A reader always keys `events` by the native names (`DIGITAL_IN_04`, `TTL4`, a TDT epoc store such as `PC0_`, or the line names of `recording.json`). `EphysDataset.readData` and `EphysDataset.digitalEvents` then rename the lines through `EphysDataset.relabelEvents`: `LabelField` (`"custom"` | `"native"`) picks each line's default name and `LineNames` (`"native=name"` entries, e.g. `"TTL4=InTrial"`) overrides it; both default to the dataset's `TrialConfig`, which the pipeline fills from `Signals.LabelField` / `Signals.LineNames`. See [Pipeline configs](Pipeline-Configs#naming-digital-lines).
 
 Event times are one sample later than amplifier times: `t = row/Fs` for events, `t = (row-1)/Fs` for `t` and for spike times. This is deliberate and shared by every reader.
 
@@ -135,14 +139,14 @@ Event times are one sample later than amplifier times: `t = row/Fs` for events, 
 
 | Call | Does |
 | --- | --- |
-| `EphysReader.readerClasses()` | `["IntanReader", "BinaryReader", "OpenEphysReader", <registered>]` — built-ins first |
+| `EphysReader.readerClasses()` | `["IntanReader", "BinaryReader", "OpenEphysReader", "TDTReader", <registered>]` — built-ins first |
 | `EphysReader.register("MyReader")` | append a class to the registry; errors `EphysReader:NoSuchClass` when no such class is on the path |
 | `EphysReader.forFolder(folder, Options=)` | the first class whose `claims` returns true, constructed as `Reader(folder, Options)` and with `discoverFiles` already called; `[]` when none claims it |
 | `EphysReader.findAllRecordingFolders(root, recursive, Options=)` | stable union of every reader's `findRecordingFolders(root, recursive, Options)` |
 
 `register` stores the class name in a **private persistent variable**, so the registry lives only as long as the MATLAB session and is not saved anywhere. Register a custom reader again in every session (and in any batch run) before scanning.
 
-Built-ins are asked first, so a registered reader cannot take over a folder that `IntanReader`, `BinaryReader` or `OpenEphysReader` already claims. `forFolder` and `findAllRecordingFolders` catch any exception a reader throws, turn it into an `EphysReader:ReaderFailed` warning, and carry on with the next class — a broken reader degrades discovery rather than stopping it.
+Built-ins are asked first, so a registered reader cannot take over a folder that `IntanReader`, `BinaryReader`, `OpenEphysReader` or `TDTReader` already claims. `forFolder` and `findAllRecordingFolders` catch any exception a reader throws, turn it into an `EphysReader:ReaderFailed` warning, and carry on with the next class — a broken reader degrades discovery rather than stopping it.
 
 ```matlab
 EphysReader.register("MyReader");
@@ -160,18 +164,21 @@ r.Kind, r.RecordingFormat, r.Files
 | `refreshMetadata` | `Reader.refreshMetadata`, then copies `Fs`, `NumChannels`, `ChannelNames`, `NativeNames`, `ChannelNumbers`, `DigInNames`, `DigInNativeNames`, `Duration`, `PerFile`, `Files`, `NumFiles`, `AcqDate` |
 | `streamPlan`, `readChunkUV`, `readWindowUV`, `supportsRandomAccess` | the same reader methods |
 | `readData` | `Reader.readData`, then `relabelEvents(LabelField, LineNames)` and overwrites `data.source` with the dataset's `Folder` / `Name` |
-| `digitalEvents` | `Reader.readDigitalEvents(ProgressFcn=...)`, cached native-keyed as `<outputFolder>/<Name>_events.mat` (fingerprint: reader `Kind`, `Files`, `NumSamples`), then `relabelEvents` — renaming a line never re-reads the recording |
+| `digitalEvents` | `Reader.readDigitalEvents(ProgressFcn=...)`, cached native-keyed as `<outputFolder>/<Name>_events.mat` (fingerprint: reader `Kind`, `Files`, `NumSamples` and the files' modification times, so a file written again is read again), then `relabelEvents` — renaming a line never re-reads the recording |
+| `binScale` | `Reader.storageFormat`, for the `.bin`'s units per microvolt (see [Storage format and the `.bin`](#storage-format-and-the-bin)) |
 | `EphysDataset.detectFormat(folder, ReaderOptions=)` | `EphysReader.forFolder(folder, Options=...).RecordingFormat`, or `"unknown"` |
 
 `ds.Reader` is `SetAccess = protected` and is `[]` when no registered reader claims the folder; the dataset then reports `RecordingFormat = "unknown"` and no files. Methods that need raw data call `requireReader(what)` first, which re-runs discovery once and then errors `EphysDataset:NoReader`. Pipeline steps only ever test `RecordingFormat == "unknown"`. Setting `ds.ReaderOptions` to a different value drops the reader, so the next access rebuilds it with the new options (call `refreshMetadata` for fresh metadata).
 
 Several consumers use the registry directly, with the config's `Acquisition` section as `Options`: `EphysProject.discover` and `DatasetTracker.findRecordings` call `EphysReader.findAllRecordingFolders`, and `findCopySessions` calls `forFolder` for header durations (always in `"concatenate"` mode, because an Open Ephys session is copied whole). A folder counts as a recording for the project, the tracker and the GUI exactly when some reader claims it — so for Open Ephys the recording mode decides which folders are datasets, and changing it needs a rescan. The dataset manifest records `reader` as the reader's `Kind`; nothing reads it back.
 
-Because a dataset handle (including its reader) is serialized to parallel-pool workers, reader state that must not travel belongs in `Transient` properties. `IntanReader` keeps its cached split layout that way.
+Because a dataset handle (including its reader) is serialized to parallel-pool workers, reader state that must not travel belongs in `Transient` properties. `IntanReader` keeps its cached split layout and parsed file headers that way.
 
 ## IntanReader
 
-Handles the three RHD2000 layouts. The header parser (`IntanReader.parseIntanHeader`, a public static), the split-layout resolver (`splitLayout`) and the window readers all live in the class folder; nothing above `EphysDataset` touches them. `Kind` is `"intan"`; the constructor accepts reader options and ignores them.
+Handles the three RHD2000 layouts. The header parser (`IntanReader.parseIntanHeader`, a public static), the split-layout resolver (`splitLayout`), the data-block slicer (`IntanReader.sliceDataBlocks`) and the window readers all live in the class folder; nothing above `EphysDataset` touches them. `Kind` is `"intan"`; the constructor accepts reader options and ignores them.
+
+`AcqDate` is the time RHX puts in its names: the first traditional file's `<prefix>_yyMMdd_HHmmss.rhd`, or a split recording's folder `<prefix>_yyMMdd_HHmmss` (`IntanReader.nameTime`). Without one it is worked back from a modification time, which RHX sets when it closes a file: the first file's less that file's duration (traditional), or the first amplifier file's less the recording's duration (split). `IntanReader:NoStartTime` warns when neither works.
 
 ### Layout detection
 
@@ -206,13 +213,21 @@ For traditional recordings the amplifier channel count is taken from the first f
 | traditional | µV = 0.195 × (uint16 − 32768) — offset binary |
 | split (`*.dat`) | µV = 0.195 × int16 — already centred, **no** 32768 offset |
 
+The values are the same whether a whole file is read or a chunk or window straight from the data blocks. `storageFormat` reports 0.195 µV per stored unit: `uint16` with offset 32768 (traditional) or `int16` (split).
+
+### Software notch (files before version 3.0)
+
+Traditional files saved before version 3.0 with the software notch on hold unfiltered data, and Intan's reader filters them with a 50 or 60 Hz notch, 10 Hz wide (`IntanReader.NotchBandwidth`). `IntanReader.notchFilter(X, Fs, fNotch, zi)` is that filter (Intan's per-sample loop, as one `filter` call), and every read applies it as one stream over each run of consecutive files with the same notch, not file by file. A read further in starts the filter `IntanReader.notchLeadIn(Fs)` samples (1.76 s) before its first row, by which point it has forgotten how it started, so a window equals the same rows of the whole run filtered in one go, to rounding.
+
 ### Auxiliary, board ADC and digital inputs
 
 | Signal | traditional | one-file-per-signal | one-file-per-channel |
 | --- | --- | --- | --- |
-| digital in | from the `*.rhd` blocks | `digitalin.dat` (uint16, bit `native_order` per line) | `board-DIN-<order, 2 digits>.dat`, and only when **all** of them exist; otherwise no events |
+| digital in | from the `*.rhd` blocks | `digitalin.dat` (uint16, bit `native_order` per line) | per line, `board-<native name>.dat` (RHX: `board-DIGITAL-IN-01.dat`), else `board-DIN-<native_order, 2 digits>.dat` (the older RHD2000 Interface) |
 | board ADC (`IncludeADC`) | from the blocks | `analogin.dat` (uint16) | `[]` |
 | aux input (`IncludeAux`) | from the blocks, at `aux_input_sample_rate` | `auxiliary.dat` (uint16) | `[]` |
+
+A one-file-per-channel line with neither file is left out with the warning `IntanReader:splitDigitalEvents:NoDigitalFile`, which a one-file-per-signal recording without `digitalin.dat` gives too (it then has no events).
 
 Volt conversions are the same for the embedded blocks and for `analogin.dat` / `auxiliary.dat`: board mode 1 gives `152.59e-6 × (raw − 32768)`, board mode 13 gives `312.5e-6 × (raw − 32768)`, any other mode gives `50.354e-6 × raw`; aux is `37.4e-6 × raw` volts.
 
@@ -222,16 +237,16 @@ Events are keyed by the native line names on every layout.
 
 ### Streaming and random access
 
-`streamPlan` emits one `"rhd"` chunk per file for traditional recordings — the long-standing one-file-in-memory invariant — and `"split"` sample windows otherwise. `MaxChunkSamples` caps the window; the default is about 250 MB of double (`floor(2.5e8 / (nChan * 8))` samples) but never less than one second. `opts.Files` selects and orders the files for traditional recordings only.
+`streamPlan` emits one `"rhd"` chunk per file for traditional recordings, with a recording-global `sampleOffset` (`NaN` for a file the header parse did not see), and `"split"` sample windows otherwise. `MaxChunkSamples` caps the window; the default is about 250 MB of double (`floor(2.5e8 / (nChan * 8))` samples) but never less than one second, and a last window shorter than one second joins the one before it (`planWindows`). `opts.Files` selects and orders the files for traditional recordings only.
 
-`supportsRandomAccess` is true for the two split layouts, where `readWindowUV` seeks into the flat `.dat` file(s). Traditional `*.rhd` folders have no random access: the whole file is the unit. A short final window returns only the rows actually present; for one-file-per-channel reads the result is trimmed to the shortest channel.
+`supportsRandomAccess` is true for every layout. `readWindowUV` reads a traditional recording from the data blocks the window covers, across file boundaries (`recordingRows`), so a window costs its own size (plus the notch lead-in), not whole files; the split layouts seek into the flat `.dat` file(s). A short final window returns only the rows actually present; for one-file-per-channel reads the result is trimmed to the shortest channel.
 
 `readData` forwards split recordings to `readSplitAll`, which returns the identical struct. Two differences are worth knowing:
 
-- `Precision="single"` halves peak memory only for traditional files, which are cast as each file is read. The split path reads double and casts afterwards.
+- `Precision="single"` halves peak memory on both paths: traditional files are cast as each file is read, and the split path reads its windows into one matrix of the requested class holding only `KeepChannels`.
 - `Concatenate=false` returns cell arrays and `t = []`. Only the traditional path also leaves `events` empty; the split path still fills them.
 
-`IntanReader` does not override `readDigitalEvents` or `siRecordingSpec`: digital events go through `readData(KeepChannels=1)`, and the spec is the base one (`reader = "intan"`).
+`readDigitalEvents` is overridden: it decodes only the digital inputs, in bounded pieces (a traditional file's data blocks in batches, keeping their digital words; a split recording's `digitalin.dat` or per-line files window by window), and returns the events `readData` gives. Traditional recordings follow `readData`: the lines are the first file's, and a line high across a file boundary is one interval.
 
 ## BinaryReader
 
@@ -257,11 +272,11 @@ One folder, one descriptor named `recording.json`, one flat channel-major binary
 | `offset` | no | subtracted in raw units before the gain. Default 0 |
 | `channel_names` | no | default `ch1`…`chN` |
 | `native_names` | no | default: the channel names |
-| `channel_numbers` | no | 0-based hardware numbers (probe `chanMap` values), one per channel; default `0..n_chan-1`. A wrong count errors `BinaryReader:BadDescriptor`; duplicates fall back to positions with `EphysReader:ChannelNumbersNotUnique` |
+| `channel_numbers` | no | 0-based hardware numbers, one per channel, reported with the sorted units; default `0..n_chan-1`. A wrong count errors `BinaryReader:BadDescriptor`; duplicates fall back to positions with `EphysReader:ChannelNumbersNotUnique` |
 | `dig_in_names` | no | digital-line names; empty by default |
 | `dig_in_file` | no | one `uint16` per sample, bit *k* is line *k* |
 | `events` | no | `{"InTrial": [[t_on, t_off], ...]}` in seconds |
-| `acq_date` | no | parsed as `yyyy-MM-dd HH:mm:ss`; falls back to the data file's timestamp |
+| `acq_date` | no | parsed as `yyyy-MM-dd HH:mm:ss`; a value in another form warns `BinaryReader:BadAcqDate`. Without a usable one, the data file's timestamp |
 | `source` | no | free-form provenance, not interpreted |
 
 | `dtype` | Aliases | Bytes per sample |
@@ -273,24 +288,24 @@ One folder, one descriptor named `recording.json`, one flat channel-major binary
 | `single` | `float32` | 4 |
 | `double` | `float64` | 8 |
 
-Anything else errors `BinaryReader:BadDtype`. `BinaryReader.precisionFor(dtype)` returns the `fread` precision and the byte width.
+Anything else errors `BinaryReader:BadDtype`. `BinaryReader.precisionFor(dtype)` returns the `fread` precision and the byte width. `storageFormat` is the descriptor's `dtype` (as that precision), `offset` and `gain_to_uV`.
 
-`Files` is `["recording.json", <data_file>]` but `NumFiles` is `1`: one recording, one data unit. Consumers that count files (the tracker's `Bytes`, the GUI tables) see both names.
+`Files` is `["recording.json", <data_file>]`, plus the `dig_in_file` when the descriptor names one, but `NumFiles` is `1`: one recording, one data unit. Consumers that count files (the tracker's `Bytes`, the GUI tables) see every name.
 
 ### Digital inputs
 
 `dig_in_file` takes precedence over `events`. When it is named but missing, the reader warns `BinaryReader:NoDigInFile` and falls through to `events`.
 
-- From `dig_in_file`: each sample's `uint16` is masked bit by bit, line *k* from bit *k − 1*, named in order by `dig_in_names`. Without `dig_in_names` the line count is derived from the largest value and the lines are named `din0`, `din1`, …. Intervals come from `EphysReader.highSegments`, so trial pairing and event exports behave exactly as for Intan.
+- From `dig_in_file`: the `uint16` words are decoded one window at a time, line *k* from bit *k − 1*, named in order by `dig_in_names`. Without `dig_in_names` the line count is derived from the highest bit ever set (at least one line) and the lines are named `din0`, `din1`, …. Intervals come from `EphysReader.highRuns` / `joinRuns`, so trial pairing and event exports behave exactly as for Intan.
 - From `events`: the intervals are taken as given, in seconds. A single `[t_on t_off]` pair that `jsondecode` collapsed to a vector is restored to a `1 x 2` row, and an empty value becomes `0 x 2`. When `dig_in_names` is empty the field names of `events` become the line names.
 
-The format has one name per line, so `DigInNativeNames` equals `DigInNames` and the events are keyed by those names; rename them with `LineNames` like any other reader's lines.
+The format has one name per line, so `DigInNativeNames` equals `DigInNames` and the events are keyed by those names; rename them with `LineNames` like any other reader's lines. `readDigitalEvents` is overridden: it gives the same events without reading the samples.
 
 ### Reading
 
 `streamPlan` emits `"window"` chunks with the same default size as `IntanReader`'s split path, each carrying the data file's path. `supportsRandomAccess` is always true; `readChunkUV` is `readWindowUV(chunk.sampleOffset, chunk.nSamples)`, which seeks and reads `[nChan, nSamp]`, then transposes and scales. A request past the end is clipped, and zero samples give a `0 x nChan` result.
 
-`readData` reads the whole file, applies `Precision`, then `KeepChannels` (out of range gives `BinaryReader:BadKeepChannels`), and fills the universal struct. `Files`, `IncludeADC`, `IncludeAux` and `Concatenate` are accepted and ignored — the format has amplifier and digital channels only, so `boardADC`, `aux`, `auxNames` and `auxNativeNames` are always empty and `auxFs` is `NaN`. `ProgressFcn` is called once, as `ProgressFcn(1, 1, data_file)`.
+`readData` reads the file one `streamPlan` window at a time into a matrix of the requested `Precision` holding only `KeepChannels` (out of range gives `BinaryReader:BadKeepChannels`), so the whole recording is never held in double, and fills the universal struct. `Files`, `IncludeADC`, `IncludeAux` and `Concatenate` are accepted and ignored — the format has amplifier and digital channels only, so `boardADC`, `aux`, `auxNames` and `auxNativeNames` are always empty and `auxFs` is `NaN`. `ProgressFcn` is called once, as `ProgressFcn(1, 1, data_file)`.
 
 ### Writing a descriptor
 
@@ -367,7 +382,7 @@ The stream's channel type decides the role (Binary `type` 0/1/2, NWB `channel_ty
 | AUX | accelerometer (`aux`, with `IncludeAux`) | volts = int16 × `bit_volts` |
 | ADC | board ADC (`boardADC`, with `IncludeADC`) | volts = int16 × `bit_volts` |
 
-NWB `bit_volts` are the file's float32 `channel_conversion` × 1e6, rounded to 7 significant digits. `ChannelNumbers` come from `OpenEphysReader.channelNumbersFor`: `CH13` → 12, else the name's trailing digits, else positions (`EphysReader:ChannelNumbersNotUnique`).
+NWB `bit_volts` are the file's float32 `channel_conversion` × 1e6, rounded to 7 significant digits. `ChannelNumbers` come from `OpenEphysReader.channelNumbersFor`: `CH13` → 12, else the name's trailing digits, else positions (`EphysReader:ChannelNumbersNotUnique`). `storageFormat` reports `int16` and each headstage channel's `bit_volts`.
 
 **AUX.** The Acquisition Board updates its AUX inputs every 4 samples. `OpenEphysReader.decimateHeldAux` tests the first 10 s for each phase 0..3; when every AUX channel holds each value for 4 samples, `readData` returns the held values at `auxFs = Fs/4` (lossless), otherwise at `Fs`. `auxNativeNames` equals `auxNames`.
 
@@ -398,17 +413,69 @@ Lines are named `TTL1..TTLn` natively; give them names with `Signals.LineNames` 
 
 NWB files are read with MATLAB's built-in HDF5 functions; a file the GUI still has open (or did not close cleanly) warns `OpenEphysReader:NwbUnreadable` and is skipped.
 
-## siRecordingSpec and the sorting driver
+## TDTReader
 
-`EphysDataset.runSpikeInterface` writes `cfg.recording = Reader.siRecordingSpec()` into `si_config.json`, and `run_si_ks4.py` dispatches on its `reader` field, then renames the channels to `channel_numbers`.
+Reads a block folder of a TDT tank as Synapse (or OpenEx) writes it, from the files themselves: no TDT SDK is needed. The parsing follows TDT's own readers (`TDTbin2mat` / `SEV2mat`, and `tdt.read_block` in Python), and the epocs come out as they return them. `Kind` and `RecordingFormat` are `"tdt"`. `DefaultNamePattern` is `"{SubjectID}-{Date:yyMMdd}-{Time:HHmmss}"`, the `Project.NamePattern` that matches Synapse's block names (`Subject-yymmdd-hhmmss`). Read-only properties: `TsqFile`, `TevFile`, `TbkFile` (`""` when absent), `StartTime` / `StopTime` (seconds since 1970, UTC; `StopTime` is `NaN` without a stop mark), `Streams` (every readable stream store: `name`, `fs`, `fmt`, `storage` `"tev"` or `"sev"`, `chans`, `nSamples`, `t0`, ...), `Stream` (the one read as the amplifier channels), `StreamStart`, `Gain` (µV per stored unit) and `Epocs`. The user-side summary is on [Custom recording formats](Custom-Recording-Formats#tdt-synapse-blocks).
 
-| Reader | Spec fields | What the driver does |
+Its test suite, [`test_TDTReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TDTReader.m), writes small blocks with the synthetic writer (`writeTDTBlock`: TSQ, TEV, Tbk and SEV files as Synapse lays them out).
+
+### Files and folders
+
+| File | Holds |
+| --- | --- |
+| `<name>.tsq` | 40-byte event headers in time order: the block start and stop marks, one header per stream chunk, snippet, epoc event and scalar |
+| `<name>.tev` | the samples of the stream chunks (and snippet waveforms) |
+| `<name>.Tbk` | store notes: whether a store is enabled, a secondary epoc's primary (`HeadName`), the sampling rate |
+| `*.sev` | one file per channel of a stream stored as discrete files (Synapse), with unique channel files (OpenEx) or by an RS4: a 40-byte header, then the samples; long recordings split by hour (`-1h`, `-2h`, ...) |
+
+The **block folder** is the dataset; the tank folder is not. `claims(folder)` is true for a folder with exactly one `*.tsq` file, or with `*.sev` files and no `*.tsq`; `findRecordingFolders` lists the folders holding a `.tsq` or `.sev` file that it claims. Files whose names start with `._` are skipped. `Files` are the block's `.tsq`, `.tev`, `.Tbk` and `.sev` files; `NumFiles` is 1. The TSQ scan is cached while the file is unchanged.
+
+### Reader options and the amplifier stream
+
+`options.TDT` (the config's `Acquisition.TDT`), read by `TDTReader.tdtOptions`, which fills defaults and errors `TDTReader:BadGain` on a gain that is neither `NaN` nor positive.
+
+| Option | Values | Effect |
 | --- | --- | --- |
-| base / `IntanReader` | `reader` (`"intan"`), `folder`, `files`, `recording_format`, `channel_numbers` | `read_intan` over `info.rhd` for the split layouts, otherwise over each `*.rhd` file, concatenating when there is more than one |
-| `BinaryReader` | the base fields plus `file`, `dtype`, `n_chan`, `fs`, `gain_to_uV`, `offset`, `byte_order`, `channel_names` | `read_binary` with `time_axis=0`; unsigned dtypes are passed through `unsigned_to_signed` with the gain and offset corrected so microvolts stay exact, because Kilosort4 refuses unsigned data |
-| `OpenEphysReader` | the base fields with `reader` = the `RecordingFormat` (`"openephys-binary"`, `"openephys-legacy"`, `"openephys-nwb"`), plus `fs`, `n_chan_stream`, `channel_indices` (0-based stream positions of the headstage channels), `gain_to_uV` (per channel) and `parts` (one per recording: Binary `file`, `n_samples`; Open Ephys format `channel_files`, `first_record`, `n_records`, `n_samples`; NWB `file`, `dataset`, `row_start`, `n_samples`) | one segment per recording on the same row grid as MATLAB, concatenated, then the headstage channels selected with their gains: `read_binary` per `continuous.dat`; the Open Ephys format and NWB through recording classes in the driver. NWB needs `h5py` in the sorting environment (or sort with the native `kilosort` engine, which reads the recording in MATLAB) |
+| `Stream` | `""` (default) or a store name (`"Wav1"`) | `""` reads the stream with the most channels, the highest rate among those; `TDTReader:SeveralStreams` warns when more than one stream has that many channels (e.g. a raw and an LFP stream of the same headstage). A name is matched without case; an unknown one errors `TDTReader:NoStream`, naming the streams |
+| `GainToMicrovolts` | `NaN` (default) or a positive number | µV = stored value × gain. `NaN` is 1e6 for `single` / `double` streams, which TDT stores in volts; a stream stored as integers carries no scale to volts in the block, so it needs a gain (`TDTReader:NeedGain`) |
 
-Any other `reader` value raises `ValueError` in the driver, so a new reader either adds a branch there or returns a binary-shaped spec pointing at a flat file. See [Python drivers](Python-Drivers).
+Channels are named `Ch<k>` from the store's channel number `k` (`NativeNames` equals `ChannelNames`), and `ChannelNumbers` are `k − 1`. `storageFormat` is the stream's stored class and `Gain`.
+
+**Samples.** Rows are the stored samples. The first row is at `StreamStart` seconds from the block start: the first chunk's time (TEV), or the RS4 log's start sample (SEV; 0 otherwise). A TEV stream is read chunk by chunk through the chunk index in the TSQ, a SEV stream file by file, hours in order. When the chunk times of a TEV stream jump (samples the device did not store), `TDTReader:Gaps` warns and the samples are not zero-filled; epocs are placed by the time of the chunk they fall in. A SEV stream whose RS4 log reports gaps is refused (`TDTReader:SevGaps`). Channels holding different amounts of data are read to the shortest (`TDTReader:UnequalChannels`).
+
+`AcqDate` is the block start from the TSQ start mark, converted to local time. `PerFile` has one entry, the block, with `store` and `storage` (`"tev"` / `"sev"`) added.
+
+### Epocs
+
+Every epoc store is one digital line, named by the store (native = custom, so `DigInNames` are the store names, `PC0_`, `Freq`, ...; name them with `Signals.LineNames`, `"PC0_=InTrial"`). The epocs are built as TDT's readers build them: times rounded to TDT's 195312.5 Hz tick; a store with a buddy offset store takes its offsets from it; an onset-only store runs to the next onset (`Inf` for the last); a secondary epoc (`HeadName` in the `.Tbk`) takes its primary's offsets; a store whose values are exactly 3 and 4 (iCon) has its value-3 events as onsets and its value-4 events as offsets. Each epoc then covers the stream rows from the first row at or after its onset to the last row before its offset (`t = row/Fs`, as every reader's events); an `Inf` offset runs to the last row, an epoc shorter than one sample keeps one row, and an epoc outside the stream is left out of the line. Stores that did not pair one to one warn `TDTReader:Epocs`. `readDigitalEvents` reads the TSQ only.
+
+| Method | Returns |
+| --- | --- |
+| `E = r.readEpocs()` | every epoc store as TDT's readers return it (`name`, `buddy`, `onset` / `offset` in seconds from the block start, `value`, `icon`), with each epoc's `interval` on the recording clock: the numbers in `events`, `NaN` rows for the epocs the line leaves out |
+| `T = r.epocTrials(store)` | one trial per epoc of `store` that lies on the stream: `store`, `index`, `onset`, `offset`, `value`, and `params`, one per other epoc store (not `Tick`, Synapse's 1 s clock) with the value it holds at each trial's onset (`NaN` when none). `TDTReader:NoEpocStore` when `store` is not an epoc store |
+| `row = r.rowAtOrAfter(t)` | the first stream row (1-based) at or after block time `t` seconds; a time inside a gap goes to the next stored row |
+
+A block without an Epsych2 session whose `Behavior.TrialLine` is one of its epoc stores gets its trials from `epocTrials` (`EphysDataset.behaviorSource` returns `"epocs"`); see [Behavior and trial pairing](Behavior-and-Trial-Pairing#tdt-epocs-as-trials).
+
+**Not read:** snippet stores (Synapse's online spike sorting), scalar stores, `Notes.txt`, and the RS4 `"rawpacked"` format (`TDTReader:Unsupported`). TSQ stores the `.Tbk` marks disabled are skipped, as TDT's readers skip them.
+
+### Streaming and random access
+
+`streamPlan` emits `"window"` chunks over the stream, with the same default size as `IntanReader`'s split path; `opts.Files` is ignored. `supportsRandomAccess` is always true and `readChunkUV` is `readWindowUV`. `readData` reads the whole stream: `Files` is ignored, `IncludeADC` / `IncludeAux` give `[]` (a TDT block has no board ADC or accelerometer channels of the amplifier stream), `KeepChannels` out of range errors `TDTReader:BadKeepChannels`, `Precision="single"` casts after the read, `ProgressFcn(1, 1, Name)` is called once, and `Concatenate=false` returns `{amplifier}`, `t = []` and empty `events`.
+
+## Storage format and the `.bin`
+
+Sorting reads a `.bin` that `EphysDataset.toBin` streams from the reader (`EphysDataset.runKilosort`: `toBin`, then `run_ks4.py`), so a new reader needs no change on the Python side ([Python drivers](Python-Drivers#run_ks4py)). `storageFormat()` tells `toBin` how the recording stores its samples, so the `.bin` can keep the recording's own resolution:
+
+| Reader | `class` | `offset` | `gainUV` |
+| --- | --- | --- | --- |
+| base `EphysReader` | `""` (unknown) | 0 | `NaN` |
+| `IntanReader` | `uint16` (traditional), `int16` (split) | 32768, 0 | 0.195 |
+| `BinaryReader` | the descriptor's `dtype` (`single` for `float32`, `double` for `float64`) | `offset` | `gain_to_uV` |
+| `OpenEphysReader` | `int16` | 0 | each headstage channel's `bit_volts` |
+| `TDTReader` | the stream's stored class | 0 | `Gain` |
+
+`[scale, source] = ds.binScale(dtype)` is the `.bin`'s units per microvolt that `toBin`, `matrixToBin` and `runKilosort` use when no `Scale` is passed: `ds.Scale` when it is a number; else, for an `int16` `.bin`, `1/gainUV` when every channel has the same resolution and the stored samples map one to one onto `int16` (`int16`, `uint16` less 32768, or `int8`), so the `.bin` holds the recording's own integers; else `EphysDataset.DefaultScale` (1/0.195). `source` says which, and the `.bin` sidecar records it as `scale_source`. Filtering, a common reference or an artifact fill change the values, so only an unprocessed `.bin` is lossless.
 
 ## Error identifiers
 
@@ -420,21 +487,24 @@ Any other `reader` value raises `ValueError` in the driver, so a new reader eith
 | `EphysReader:ChannelNumbersNotUnique` | *warning*: the channel names do not give distinct numbers; channels are numbered by position |
 | `EphysDataset:NoReader` | a dataset method needs raw data but no reader claims the folder |
 | `EphysDataset:LineNames`, `EphysDataset:relabelEvents:Duplicate` | a `LineNames` entry is not `native=name` (or names a line twice); two lines would end with the same name |
-| `IntanReader:readData:NoFiles` | the folder has no Intan files |
+| `IntanReader:readData:NoFiles`, `IntanReader:readDigitalEvents:NoFiles` | the folder has no Intan files |
 | `IntanReader:readData:NoData` | *warning*: an `*.rhd` file holds no amplifier data; it is skipped |
-| `IntanReader:readData:BadKeepChannels`, `IntanReader:readSplitAll:BadKeepChannels`, `BinaryReader:BadKeepChannels`, `OpenEphysReader:BadKeepChannels` | `KeepChannels` names a channel the recording does not have |
+| `IntanReader:readData:BadKeepChannels`, `IntanReader:readSplitAll:BadKeepChannels`, `BinaryReader:BadKeepChannels`, `OpenEphysReader:BadKeepChannels`, `TDTReader:BadKeepChannels` | `KeepChannels` names a channel the recording does not have |
 | `IntanReader:refreshMetadata:ChannelMismatch` | the amplifier channel count changed between `*.rhd` files |
 | `IntanReader:refreshMetadata:NoFiles`, `IntanReader:refreshMetadata:PartialBlock` | *warnings*: nothing to parse; a truncated trailing block |
+| `IntanReader:NoStartTime` | *warning*: the recording start cannot be told from its names or its files |
 | `IntanReader:splitLayout:NoHeader` / `:NoAmplifier` / `:NoChannels` / `:NotSplit` | `info.rhd`, the `.dat` file(s) or the channel count are missing, or the layout is not split |
-| `IntanReader:readSplitWindow:OpenFailed` / `:SeekFailed` / `:NotSplit` | a window read failed |
+| `IntanReader:splitDigitalEvents:NoDigitalFile` | *warning*: a split recording's digital-input file is missing; those lines are left out |
+| `IntanReader:readSplitWindow:OpenFailed` / `:SeekFailed` / `:NotSplit`, `IntanReader:rhdRows:OpenFailed` / `:SeekFailed` / `:ShortRead` / `:OutOfRange`, `IntanReader:readDigitalEvents:OpenFailed` / `:SeekFailed` / `:ShortRead` | a window or block read failed |
+| `IntanReader:sliceDataBlocks:BlockSize` / `:BadSignal` | the data blocks do not match the header, or an unknown signal was asked for |
 | `IntanReader:readChunkUV:BadKind` | a chunk with an unknown `kind` |
 | `IntanReader:parseIntanHeader:OpenFailed` / `:BadMagic` / `:BadChannelType` | header parsing failed |
 | `BinaryReader:BadDescriptor` | `recording.json` lacks a required field, has the wrong schema, has `n_chan < 1` / `fs <= 0`, or a `channel_numbers` list of the wrong length |
 | `BinaryReader:BadDtype` | unsupported `dtype` |
 | `BinaryReader:NoDataFile` | the data file is missing (also from `writeDescriptor`) |
-| `BinaryReader:NoFiles` | `readData` on a folder with no valid descriptor |
+| `BinaryReader:NoFiles` | `readData` or `readDigitalEvents` on a folder with no valid descriptor |
 | `BinaryReader:OpenFailed` / `:SeekFailed` | a window read failed |
-| `BinaryReader:NoDescriptor`, `BinaryReader:NoDigInFile` | *warnings*: no descriptor to refresh from; `dig_in_file` named but absent |
+| `BinaryReader:NoDescriptor`, `BinaryReader:NoDigInFile`, `BinaryReader:BadAcqDate` | *warnings*: no descriptor to refresh from; `dig_in_file` named but absent; `acq_date` not `yyyy-MM-dd HH:mm:ss` |
 | `OpenEphysReader:BadMode` | `OpenEphys.Recordings` is not a recording mode |
 | `OpenEphysReader:MultipleRecordings` | `"single"` mode on a session with several recordings |
 | `OpenEphysReader:NoNode` / `:NoStream` | the chosen (or a part folder's) Record Node, or the named stream, does not exist |
@@ -446,10 +516,18 @@ Any other `reader` value raises `ValueError` in the driver, so a new reader eith
 | `OpenEphysReader:Concatenated`, `OpenEphysReader:Gaps`, `OpenEphysReader:LineAcrossBoundary`, `OpenEphysReader:EventInGap` | *warnings*: recordings joined end to end; dropped samples not zero-filled; a TTL interval split at a recording boundary; a TTL edge inside a gap moved to the next stored row |
 | `OpenEphysReader:SeveralNodes`, `OpenEphysReader:SeveralStreams`, `OpenEphysReader:NoHeadstage`, `OpenEphysReader:TTLChannels` | *warnings*: automatic node / stream choice; no stream has headstage channels; only the first TTL event channel is read |
 | `OpenEphysReader:EmptyRecording`, `OpenEphysReader:SampleCount`, `OpenEphysReader:PartialSample`, `OpenEphysReader:ChannelFilesDiffer`, `OpenEphysReader:MixedRates` | *warnings*: a recording with no samples is skipped; `continuous.dat` and `sample_numbers.npy` disagree; a trailing partial sample; channel files of different lengths (the shared records are read); a stream mixing sample rates |
-| `OpenEphysReader:NwbUnreadable`, `OpenEphysReader:NwbRecordings` | *warnings*: an NWB file cannot be opened; an NWB experiment's recording starts cannot be found, so it is read as one recording |
+| `OpenEphysReader:NwbUnreadable`, `OpenEphysReader:NwbRecordings`, `OpenEphysReader:NoChannelType`, `OpenEphysReader:NoElectrodes`, `OpenEphysReader:UnreadableTTL` | *warnings*: an NWB file cannot be opened; an NWB experiment's recording starts cannot be found, so it is read as one recording; an NWB stream's `channel_type` cannot be read (every channel is taken as headstage) or its `electrodes` (channels numbered by position); an NWB TTL series cannot be read (no events from it) |
+| `OpenEphysReader:NoStartTime` | *warning*: a recording's start is unknown |
 | `OpenEphysReader:PartFolder`, `OpenEphysReader:ReaderFailed` | *warnings*: a part folder cannot be created (read-only session); a session failed while listing part folders |
+| `TDTReader:BadGain`, `TDTReader:NeedGain` | `TDT.GainToMicrovolts` is neither `NaN` nor positive; an integer stream without a gain |
+| `TDTReader:NoStream` | the block has no stream store, or not the named one |
+| `TDTReader:NoFiles`, `TDTReader:NoEpocStore` | `readData` on a folder with no block; `epocTrials` on a store that is not an epoc store |
+| `TDTReader:BadTsq`, `TDTReader:TsqChanged`, `TDTReader:TevTruncated`, `TDTReader:BadSev`, `TDTReader:SevTruncated`, `TDTReader:ChunkSize`, `TDTReader:BadFormat`, `TDTReader:BadWindow`, `TDTReader:Open` | a block file is malformed, short or changed since the scan; a stream's chunks differ in size; an unknown data format; a read past the stream; a file cannot be opened |
+| `TDTReader:SevGaps`, `TDTReader:Unsupported` | the RS4 log reports gaps; the RS4 `"rawpacked"` format |
+| `TDTReader:NoBlock`, `TDTReader:SeveralStreams`, `TDTReader:Gaps`, `TDTReader:UnequalChannels`, `TDTReader:Epocs` | *warnings*: no block found; automatic stream choice; chunk-time gaps (not zero-filled); channels of different lengths; epoc stores that did not pair one to one |
+| `TDTReader:NoSevFiles`, `TDTReader:SevRate`, `TDTReader:SevPartial`, `TDTReader:NoStopMark`, `TDTReader:TrailingBytes`, `TDTReader:BadHeaders` | *warnings*: a SEV stream without its files; a SEV rate that differs from the `.Tbk` (the `.Tbk` rate is used); a trailing partial sample; no stop mark; a partial TSQ header; TSQ headers with code 0 |
 
-Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysDataset.m) and [`test_OpenEphysReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_OpenEphysReader.m); see [Testing](Testing).
+Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysDataset.m), [`test_IntanReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_IntanReader.m), [`test_BinaryReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinaryReader.m), [`test_OpenEphysReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_OpenEphysReader.m), [`test_TDTReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TDTReader.m) and [`test_BinScale.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinScale.m); see [Testing](Testing).
 
 ## Reference
 
@@ -471,13 +549,13 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `NumChannels` | `(1,1) double` = `NaN` | SetAccess=protected |  |
 | `ChannelNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected |  |
 | `NativeNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected |  |
-| `ChannelNumbers` | `(1,:) double` = `double.empty(1,0)` | SetAccess=protected | 0-based hardware numbers (probe chanMap values) |
+| `ChannelNumbers` | `(1,:) double` = `double.empty(1,0)` | SetAccess=protected | 0-based hardware numbers (not probe chanMap values: those are .bin rows) |
 | `DigInNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected |  |
 | `DigInNativeNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected |  |
 | `Duration` | `(1,1) double` = `NaN` | SetAccess=protected |  |
 | `AcqDate` | `datetime` = `NaT` | SetAccess=protected |  |
 | `PerFile` | `struct` = `struct([])` | SetAccess=protected | per-file summary; name + numAmplifierSamples at least |
-| `Kind` |  | Abstract, Constant | short reader id, e.g. "intan", "binary", "openephys" |
+| `Kind` |  | Abstract, Constant | short reader id, e.g. "intan", "binary", "openephys", "tdt" |
 
 #### Constructor
 
@@ -496,7 +574,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`E = readDigitalEvents(obj, opts)`](#ephysreaderreaddigitalevents) | Digital-input events without keeping amplifier data. |
 | [`X = readWindowUV(obj, sampleOffset, nSamp)`](#ephysreaderreadwindowuv) | Bounded random-access read (override when supported). |
 | [`refreshMetadata(obj)`](#ephysreaderrefreshmetadata) | *(abstract)* |
-| [`spec = siRecordingSpec(obj)`](#ephysreadersirecordingspec) | How run_si_ks4.py should load this recording. |
+| [`S = storageFormat(obj)`](#ephysreaderstorageformat) | How the amplifier samples are stored in the recording's files. |
 | [`plan = streamPlan(obj, opts)`](#ephysreaderstreamplan) | *(abstract)* |
 | [`tf = supportsRandomAccess(obj)`](#ephysreadersupportsrandomaccess) | True when readWindowUV is implemented. |
 
@@ -510,11 +588,15 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`folders = findAllRecordingFolders(root, recursive, opts)`](#ephysreaderfindallrecordingfolders) | Union of every reader's recording folders. |
 | [`folders = findRecordingFolders(root, recursive, options)`](#ephysreaderfindrecordingfolders) | *(abstract)* |
 | [`r = forFolder(folder, opts)`](#ephysreaderforfolder) | The first registered reader that claims FOLDER, or []. |
+| [`R = highRuns(x, offset)`](#ephysreaderhighruns) | [k x 2] [first last] rows of the contiguous high runs of x. |
 | [`iv = highSegments(x, Fs)`](#ephysreaderhighsegments) | [k x 2] [t_on t_off] (s) for contiguous high runs of x. |
+| [`R = joinRuns(parts)`](#ephysreaderjoinruns) | The runs of a whole line from the runs of its blocks. |
+| [`[off, len] = planWindows(total, maxChunk, minLast)`](#ephysreaderplanwindows) | 0-based offsets and lengths of a streamPlan's sample windows. |
 | [`classes = readerClasses()`](#ephysreaderreaderclasses) | Reader class names, built-ins first, then registered. |
 | [`s = readerOptions(options, key)`](#ephysreaderreaderoptions) | A reader's sub-struct of the reader options ([] fields -&gt; struct()). |
 | [`register(className)`](#ephysreaderregister) | Add a reader class (a subclass of EphysReader) to the registry. |
 | [`nums = trailingNumbers(names)`](#ephysreadertrailingnumbers) | The trailing digits of each name as a number (NaN if none). |
+| [`x = wordBit(w, bit)`](#ephysreaderwordbit) | True where bit BIT (0-based) of the uint16 words W is set. |
 
 #### Non-public methods
 
@@ -552,17 +634,19 @@ Source: [pipeline/@EphysReader/EphysReader.m](https://github.com/dstolz/ephys_an
   Optional: readWindowUV(sampleOffset, nSamp) with supportsRandomAccess()
   true (bounded random access, used to carry context across chunks),
   readDigitalEvents() when the digital lines can be decoded without the
-  amplifier data, and siRecordingSpec() describing the recording for the
-  SpikeInterface driver (run_si_ks4.py).
+  amplifier data.
 
   Channel numbers
   ---------------
   ChannelNumbers holds the 0-based hardware number of each amplifier
-  channel: the value a probe chanMap refers to. They are unique; a reader
-  that cannot make them unique numbers the channels by position (0..n-1)
-  and warns EphysReader:ChannelNumbersNotUnique. Intan: the trailing
+  channel, reported with sorted units (units.channelNumber). A probe's
+  chanMap does not refer to them: its values are .bin rows (recording
+  order, 0-based), for sorting and every probe display alike. They are
+  unique; a reader that cannot make them unique numbers the channels by
+  position (0..n-1) and warns EphysReader:ChannelNumbersNotUnique. Intan: the trailing
   digits of the native name ("A-012" -> 12); Open Ephys: "CH13" -> 12;
-  recording.json: its channel_numbers, else 0..n-1.
+  TDT: the stream's channel k -> k-1; recording.json: its
+  channel_numbers, else 0..n-1.
 
   Universal data struct (what readData returns, for every reader)
   ---------------------------------------------------------------
@@ -592,8 +676,8 @@ Source: [pipeline/@EphysReader/EphysReader.m](https://github.com/dstolz/ephys_an
   --------------
   Readers are built as READER(folder, options), where OPTIONS is the
   pipeline config's Acquisition section (e.g. options.OpenEphys holds the
-  Open Ephys recording mode, record node and stream). A reader reads its
-  own sub-struct and ignores the rest.
+  Open Ephys recording mode, record node and stream; options.TDT the TDT
+  stream and gain). A reader reads its own sub-struct and ignores the rest.
 
   Registry
   --------
@@ -601,11 +685,12 @@ Source: [pipeline/@EphysReader/EphysReader.m](https://github.com/dstolz/ephys_an
   class in EphysReader.readerClasses() whether it claims the folder.
   Built-in: IntanReader (Intan RHD2000 *.rhd, info.rhd + .dat layouts),
   BinaryReader (the universal recording.json + flat binary format, see
-  BinaryReader) and OpenEphysReader (Open Ephys GUI sessions: Binary,
-  Open Ephys and NWB formats). Add your own with
+  BinaryReader), OpenEphysReader (Open Ephys GUI sessions: Binary,
+  Open Ephys and NWB formats) and TDTReader (TDT Synapse / OpenEx
+  blocks: TSQ / TEV / SEV). Add your own with
   EphysReader.register("MyReader").
 
-  See also EphysDataset, IntanReader, BinaryReader, OpenEphysReader.
+  See also EphysDataset, IntanReader, BinaryReader, OpenEphysReader, TDTReader.
 ```
 
 </details>
@@ -622,8 +707,8 @@ NUMS when they are unique whole numbers &gt;= 0, else 0..n-1.
 
 ```text
   The fallback warns EphysReader:ChannelNumbersNotUnique naming
-  WHERE (the recording), because probe chanMap values then refer
-  to channel positions.
+  WHERE (the recording), because the hardware numbers reported
+  with sorted units are then channel positions.
 ```
 
 </details>
@@ -713,6 +798,26 @@ The first registered reader that claims FOLDER, or [].
 
 </details>
 
+##### EphysReader.highRuns
+
+```matlab
+R = highRuns(x, offset)
+```
+
+[k x 2] [first last] rows of the contiguous high runs of x.
+
+<details><summary>Help text</summary>
+
+```text
+  R = EphysReader.highRuns(x) lists the runs of x > 0 as 1-based
+  row pairs; highRuns(x, OFFSET) adds OFFSET to both, so a long
+  line can be decoded one block at a time: take each block's
+  runs with its offset (the rows before it) and join them with
+  joinRuns. Only logical temporaries are made (1 byte a sample).
+```
+
+</details>
+
 ##### EphysReader.highSegments
 
 ```matlab
@@ -730,6 +835,25 @@ iv = highSegments(x, Fs)
 
 </details>
 
+##### EphysReader.joinRuns
+
+```matlab
+R = joinRuns(parts)
+```
+
+The runs of a whole line from the runs of its blocks.
+
+<details><summary>Help text</summary>
+
+```text
+  R = EphysReader.joinRuns(PARTS) stacks the cell PARTS of [k x 2]
+  row runs (highRuns of consecutive blocks, in order, each with
+  its offset) and joins a run that ends on a block's last row
+  with the run that starts on the next block's first row.
+```
+
+</details>
+
 ##### EphysReader.metadataStruct
 
 ```matlab
@@ -737,6 +861,29 @@ m = metadataStruct(obj)
 ```
 
 The header metadata as one struct.
+
+##### EphysReader.planWindows
+
+```matlab
+[off, len] = planWindows(total, maxChunk, minLast)
+```
+
+0-based offsets and lengths of a streamPlan's sample windows.
+
+<details><summary>Help text</summary>
+
+```text
+  [OFF, LEN] = EphysReader.planWindows(TOTAL, MAXCHUNK, MINLAST)
+  cuts TOTAL samples into windows of MAXCHUNK samples, the last
+  one holding what is left. A leftover (a last window shorter
+  than MAXCHUNK) shorter than MINLAST - the plans pass one
+  second of samples - joins the window before it, so no chunk
+  is too short for the streaming passes' filters (filtfilt needs
+  more samples than three times the filter order). TOTAL = 0
+  gives one empty window.
+```
+
+</details>
 
 ##### EphysReader.readChunkUV
 
@@ -823,21 +970,25 @@ Add a reader class (a subclass of EphysReader) to the registry.
 | --- | --- | --- | --- |
 | `className` | `(1,1) string` | *(required)* |  |
 
-##### EphysReader.siRecordingSpec
+##### EphysReader.storageFormat
 
 ```matlab
-spec = siRecordingSpec(obj)
+S = storageFormat(obj)
 ```
 
-How run_si_ks4.py should load this recording.
+How the amplifier samples are stored in the recording's files.
 
 <details><summary>Help text</summary>
 
 ```text
-  Default: the reader kind plus folder/files/format and the
-  channel numbers (the recording's channels are renamed to them,
-  so the probe chanMap matches by number). Readers override to
-  add what their SpikeInterface loader needs.
+  S = r.storageFormat() returns a struct with
+    gainUV  [1 x NumChannels] microvolts per stored unit (NaN = unknown)
+    class   the stored class ("int16", "uint16", "int32", "single", ...;
+            "" = unknown)
+    offset  stored units subtracted before the gain (0 for none)
+  so that microvolts = (stored - offset) .* gainUV. EphysDataset.binScale
+  uses it to write the Kilosort4 .bin at the recording's own
+  resolution. This default knows nothing; readers override it.
 ```
 
 </details>
@@ -866,6 +1017,23 @@ nums = trailingNumbers(names)
 
 The trailing digits of each name as a number (NaN if none).
 
+##### EphysReader.wordBit
+
+```matlab
+x = wordBit(w, bit)
+```
+
+True where bit BIT (0-based) of the uint16 words W is set.
+
+<details><summary>Help text</summary>
+
+```text
+  A 16-bit digital word has no bit outside 0..15; such a line
+  is never high.
+```
+
+</details>
+
 ### IntanReader
 
 **Kind:** handle class (inherits `EphysReader`) &nbsp;·&nbsp; **Source:** [pipeline/@IntanReader/IntanReader.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@IntanReader/IntanReader.m)
@@ -875,7 +1043,9 @@ The trailing digits of each name as a number (NaN if none).
 | Property | Type / default | Attributes | Description |
 | --- | --- | --- | --- |
 | `Kind` | = `"intan"` | Constant |  |
+| `NotchBandwidth` | = `10` | Constant | Hz: the 3-dB width of Intan's software notch (notchFilter) |
 | `pSplitLayout` | = `[]` | Access=private, Transient | Cached split-format layout (info.rhd header + .dat file map + sample count) so the per-window readers do not re-parse on every chunk. |
+| `pHeaders` | = `[]` | Access=private, Transient | Cached parseIntanHeader structs of the traditional files read so far (block layout for the window reads). |
 
 #### Constructor
 
@@ -890,13 +1060,15 @@ The trailing digits of each name as a number (NaN if none).
 | [`discoverFiles(obj)`](#intanreaderdiscoverfiles) | Inventory the recording folder for the detected layout. |
 | [`X = readChunkUV(obj, chunk)`](#intanreaderreadchunkuv) | Read one streaming chunk's amplifier data, in microvolts. |
 | [`data = readData(obj, opts)`](#intanreaderreaddata) | Read amplifier (and optional ADC/aux) data into one struct. |
+| [`E = readDigitalEvents(obj, opts)`](#intanreaderreaddigitalevents) | Digital-input events without reading the amplifier data. |
 | [`data = readSplitAll(obj, opts)`](#intanreaderreadsplitall) | readData implementation for the split Intan recording formats. |
 | [`X = readSplitWindow(obj, sampleOffset, nSamp)`](#intanreaderreadsplitwindow) | Read an amplifier sample window from a split-format recording. |
-| [`X = readWindowUV(obj, sampleOffset, nSamp)`](#intanreaderreadwindowuv) | Bounded window from a split-format recording (microvolts). |
+| [`X = readWindowUV(obj, sampleOffset, nSamp)`](#intanreaderreadwindowuv) | Samples [sampleOffset+1 .. sampleOffset+nSamp] in microvolts. |
 | [`refreshMetadata(obj)`](#intanreaderrefreshmetadata) | Fill header metadata for the recording (no data read). |
 | [`L = splitLayout(obj)`](#intanreadersplitlayout) | Resolve the on-disk layout of a split-format Intan recording. |
+| [`S = storageFormat(obj)`](#intanreaderstorageformat) | 0.195 uV per unit: uint16 less 32768 (traditional \*.rhd), int16 (.dat). |
 | [`plan = streamPlan(obj, opts)`](#intanreaderstreamplan) | Format-agnostic list of streaming chunks for this recording. |
-| [`tf = supportsRandomAccess(obj)`](#intanreadersupportsrandomaccess) | The split layouts allow bounded window reads. |
+| [`tf = supportsRandomAccess(obj)`](#intanreadersupportsrandomaccess) | Every Intan layout allows bounded window reads. |
 
 #### Static methods
 
@@ -906,7 +1078,24 @@ The trailing digits of each name as a number (NaN if none).
 | [`tf = claims(folder)`](#intanreaderclaims) | True when FOLDER holds an Intan recording in any layout. |
 | [`fmt = detectFormat(folder)`](#intanreaderdetectformat) | Classify a folder's Intan acquisition file layout. |
 | [`folders = findRecordingFolders(root, recursive, options)`](#intanreaderfindrecordingfolders) | Folders directly containing &gt;=1 \*.rhd file. |
+| [`t = nameTime(name)`](#intanreadernametime) | The start time RHX puts at the end of a name (NaT if none). |
+| [`[Y, zf] = notchFilter(X, Fs, fNotch, zi)`](#intanreadernotchfilter) | The software notch filter of Intan's RHD2000 files before version 3.0. |
+| [`n = notchLeadIn(Fs)`](#intanreadernotchleadin) | Samples after which notchFilter has forgotten how it started. |
 | [`hdr = parseIntanHeader(ffn)`](#intanreaderparseintanheader) | Read an Intan \*.rhd header only; stop before data blocks. |
+| [`S = sliceDataBlocks(raw, hdr, signals)`](#intanreaderslicedatablocks) | Split whole data blocks of a traditional \*.rhd file into signals. |
+
+#### Non-public methods
+
+| Method | Access | Description |
+| --- | --- | --- |
+| `[hz, first, runFirst] = fileNotch(obj)` | private | Each file's software notch, first row and the first row of its run. |
+| `[hz, zi] = notchEntry(obj, name, keep, prevName, prevState)` | private | The software notch of file NAME and its state where the file starts. |
+| `X = rawRows(obj, a, b)` | private | Rows A..B of a traditional recording as stored, in microvolts. |
+| `X = recordingRows(obj, a, b)` | private | Rows A..B of a traditional recording, in microvolts. |
+| `hdr = rhdHeader(obj, name)` | private | parseIntanHeader of the traditional file NAME (cached). |
+| `X = rhdRows(obj, name, lo, hi)` | private | Rows LO..HI of one traditional \*.rhd file's amplifier data, in microvolts. |
+| `[events, names, native] = splitDigitalEvents(obj, nSamp)` | private | Digital-input events of a split-format recording. |
+| `t = startTime(obj)` | private | When the recording started (NaT when it cannot be told). |
 
 #### Method details
 
@@ -936,7 +1125,19 @@ Source: [pipeline/@IntanReader/IntanReader.m](https://github.com/dstolz/ephys_an
                            (microvolts = 0.195 * int16, no offset)
   The header parser (parseIntanHeader), the split-format layout resolver
   (splitLayout) and the readers live in this class folder; nothing
-  above EphysDataset touches them.
+  above EphysDataset touches them. Every layout allows bounded window
+  reads (readWindowUV): traditional files are read block by block
+  (sliceDataBlocks), the split layouts straight from the .dat files.
+
+  Traditional files saved before version 3.0 with the software notch
+  on hold unfiltered data; the readers apply Intan's notch
+  (notchFilter) as one stream over the recording's files, not file by
+  file (recordingRows).
+
+  The recording start (AcqDate) is the time RHX puts in its names
+  (<prefix>_yyMMdd_HHmmss.rhd; a split recording's folder
+  <prefix>_yyMMdd_HHmmss), else a modification time less the data it
+  ends: RHX stamps a file when it closes it.
 
   See also EphysReader, EphysDataset, READ_INTAN_RHD2000_FILE_MODIFIED.
 ```
@@ -1007,6 +1208,7 @@ Inventory the recording folder for the detected layout.
   datenum. Split formats: the single info.rhd header stands in as
   the one "file"; the amplifier sample count comes from the .dat
   file(s) at metadata time (see refreshMetadata / splitLayout).
+  AcqDate is the recording start (see startTime).
 ```
 
 </details>
@@ -1029,6 +1231,95 @@ Folders directly containing &gt;=1 \*.rhd file.
 
 ```text
   info.rhd matches too, so the split layouts are found as well.
+```
+
+</details>
+
+##### IntanReader.nameTime
+
+```matlab
+t = nameTime(name)
+```
+
+The start time RHX puts at the end of a name (NaT if none).
+
+<details><summary>Help text</summary>
+
+```text
+  "rat01_260922_100000" -> 22-Sep-2026 10:00:00: the name's
+  trailing _yyMMdd_HHmmss (a file name without its extension, or
+  a folder name).
+```
+
+</details>
+
+##### IntanReader.notchFilter
+
+```matlab
+[Y, zf] = notchFilter(X, Fs, fNotch, zi)
+```
+
+The software notch filter of Intan's RHD2000 files before version 3.0.
+
+Source: [pipeline/@IntanReader/notchFilter.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@IntanReader/notchFilter.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `X` | `(:,:) double` | *(required)* |  |
+| `Fs` | `(1,1) double` | *(required)* | `mustBePositive` |
+| `fNotch` | `(1,1) double` | *(required)* | `mustBePositive` |
+| `zi` | `double` | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  Y = IntanReader.notchFilter(X, FS, FNOTCH) filters each column of X
+  ([nSamples x nChan] microvolts sampled at FS Hz) with the 50 or 60 Hz
+  (FNOTCH) notch, 10 Hz wide, that Intan's READ_INTAN_RHD2000_FILE
+  applies to amplifier data recorded with the software notch on. Intan's
+  per-sample loop is the second-order IIR
+
+    y(n) = k*(x(n) - 2*cos(w)*x(n-1) + x(n-2)) + (1+d^2)*cos(w)*y(n-1) - d^2*y(n-2)
+
+  with w = 2*pi*FNOTCH/FS, d = exp(-pi*10/FS) and k = (1+d^2)/2, from
+  y(1) = x(1) and y(2) = x(2). Here it is FILTER(B, A, X, ZI) with
+  B = k*[1 -2*cos(w) 1], A = [1 -(1+d^2)*cos(w) d^2] and the initial
+  state ZI that passes the first two samples unchanged: the loop's
+  values, to rounding, in a fraction of its time (every channel in one
+  call). FILTER rounds in another order than the loop, and the poles'
+  radius d (near 1) lets the difference build up to ~1e-12 of the
+  signal's size, far below the 0.195 uV step of the recording.
+
+  [Y, ZF] = IntanReader.notchFilter(X, FS, FNOTCH, ZI) goes on from ZI,
+  the final state ZF of the samples before ([2 x nChan]), so X joins them
+  as if both were filtered in one go. ZI = [] (the default) starts as
+  Intan's loop does; ZF is then [] when X has fewer than two samples,
+  which cannot start the loop.
+
+  The filter forgets its state as d^n: notchLeadIn(FS) samples on, any
+  start gives the output of the continuous filter, to rounding.
+
+  See also IntanReader.notchLeadIn, FILTER, READ_INTAN_RHD2000_FILE_MODIFIED.
+```
+
+</details>
+
+##### IntanReader.notchLeadIn
+
+```matlab
+n = notchLeadIn(Fs)
+```
+
+Samples after which notchFilter has forgotten how it started.
+
+<details><summary>Help text</summary>
+
+```text
+  The notch's poles lie at radius d = exp(-pi*10/FS), so two
+  starts' outputs differ by a ringing that falls as d^n: after
+  N samples (1.76 s at any FS) to 1e-24 of the states'
+  difference, below the filter's own rounding even with the
+  ringing's gain of 1/sin(2*pi*50/FS) (~200 at 30 kHz).
 ```
 
 </details>
@@ -1082,6 +1373,9 @@ Source: [pipeline/@IntanReader/parseIntanHeader.m](https://github.com/dstolz/eph
     numAmplifierSamples     numSamplesPerDataBlock * numDataBlocks
     recordTime              numAmplifierSamples / sampleRate (s)
     boardMode               board mode (ADC scaling)
+    notchFrequency          software notch set during the recording (0 |
+                            50 | 60 Hz); READ_INTAN_RHD2000_FILE_MODIFIED
+                            applies it to files before version 3.0
     mainVersion/secondaryVersion
     headerBytes             byte offset where data blocks begin
     dataPresent             true if any data blocks follow the header
@@ -1117,8 +1411,14 @@ Source: [pipeline/@IntanReader/readChunkUV.m](https://github.com/dstolz/ephys_an
   sees the raw count). An empty result ([] or 0x0) means the chunk held no
   amplifier data and should be skipped.
 
-  - "rhd"   chunks read a whole traditional *.rhd file via
-            READ_INTAN_RHD2000_FILE_MODIFIED (microvolts = 0.195*(uint16-32768)).
+  - "rhd"   chunks read the amplifier data of a whole traditional *.rhd
+            file (microvolts = 0.195*(uint16-32768)) straight from its data
+            blocks (recordingRows: the values READ_INTAN_RHD2000_FILE_MODIFIED
+            gives, without decoding the file's other signals). A file
+            saved before version 3.0 with the software notch on is
+            filtered as part of the recording's stream, from where the
+            file before it left off (to rounding), not from its own
+            first sample.
   - "split" chunks read a sample window from the flat int16 .dat file(s) via
             EphysDataset.readSplitWindow (microvolts = 0.195*int16).
   Both produce microvolts on the same scale, so downstream processing is
@@ -1194,11 +1494,59 @@ Source: [pipeline/@IntanReader/readData.m](https://github.com/dstolz/ephys_analy
     source         struct with Folder/Name
 
   Digital events follow intan2matlab: the dig-in channel count is fixed from
-  the FIRST file (later extra lines are ignored), contiguous high segments
-  are labeled with bwlabel (diff-based fallback if Image Processing Toolbox
-  is unavailable), and times are reported in seconds on the original Fs grid.
+  the FIRST file (later extra lines are ignored), contiguous high runs are
+  found file by file and joined across file boundaries (EphysReader.highRuns
+  / joinRuns), and times are reported in seconds on the original Fs grid.
+
+  Files saved before version 3.0 with the software notch on are filtered
+  here (notchFilter, the kept channels only) as one stream over the
+  recording, as the window reads filter them (recordingRows): each file
+  goes on from the filter state the file before it ended in, or, when
+  that file was not read just before it (Files), from the state the rows
+  before it leave (notchEntry).
 
   See also READ_INTAN_RHD2000_FILE_MODIFIED, MATRIX2KILOSORT, EXTRACT_TRIALS.
+```
+
+</details>
+
+##### IntanReader.readDigitalEvents
+
+```matlab
+E = readDigitalEvents(obj, opts)
+```
+
+Digital-input events without reading the amplifier data.
+
+Source: [pipeline/@IntanReader/readDigitalEvents.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@IntanReader/readDigitalEvents.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ProgressFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  E = r.readDigitalEvents() returns what EphysReader.readDigitalEvents
+  returns - events (keyed by the native line names, [k x 2] [t_on t_off]
+  seconds, t = row/Fs), Fs, nSamples, digInNames, digInNativeNames: the
+  events, rate, sample count and line names readData gives - but decodes
+  only the digital inputs, one bounded piece at a time, so memory does not
+  grow with the recording:
+    traditional   each file's data blocks are read in batches and only
+                  their digital-input words kept (sliceDataBlocks)
+    split         digitalin.dat, or each line's board-*.dat file, window
+                  by window (splitDigitalEvents)
+  ProgressFcn(i, nFiles, fileName) is called before each traditional file
+  (once, "info.rhd", for the split layouts).
+
+  Traditional recordings follow readData: the lines are the first file's
+  (later extra lines are ignored; a later file without a line has it low),
+  a file without amplifier data adds no samples, and a line high across a
+  file boundary gives one interval.
+
+  See also EphysReader.readDigitalEvents, EphysDataset.digitalEvents,
+  IntanReader.readData.
 ```
 
 </details>
@@ -1232,14 +1580,20 @@ Source: [pipeline/@IntanReader/readSplitAll.m](https://github.com/dstolz/ephys_a
   which layout a folder uses. readData delegates here whenever the recording is
   not traditional; see readData for the option and field documentation.
 
+  The amplifier data are read one streamPlan window at a time into a
+  matrix of the requested Precision that holds only KeepChannels, so the
+  whole recording is never held in double; the digital inputs are decoded
+  window by window too (splitDigitalEvents).
+
   Supported per layout
   --------------------
     amplifier (microvolts) and digital-input events are read for BOTH split
     layouts. Board ADC and aux input are read only for one-file-per-signal
     (the well-defined analogin.dat / auxiliary.dat); for one-file-per-channel
     they return [] (the per-channel ADC/aux files are not yet mapped). Digital
-    events for one-file-per-channel are read from board-DIN-<order>.dat when
-    those files are present, and are otherwise empty.
+    events for one-file-per-channel are read from each line's
+    board-<native name>.dat (RHX) or board-DIN-<nn>.dat file; a line without
+    either is left out with a warning (see splitLayout).
 
   See also EphysDataset.readData, EphysDataset.splitLayout,
   EphysDataset.readSplitWindow.
@@ -1294,7 +1648,26 @@ Source: [pipeline/@IntanReader/readSplitWindow.m](https://github.com/dstolz/ephy
 X = readWindowUV(obj, sampleOffset, nSamp)
 ```
 
-Bounded window from a split-format recording (microvolts).
+Samples [sampleOffset+1 .. sampleOffset+nSamp] in microvolts.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `sampleOffset` | `(1,1) double` | *(required)* | `mustBeInteger, mustBeNonnegative` |
+| `nSamp` | `(1,1) double` | *(required)* | `mustBeInteger, mustBeNonnegative` |
+
+<details><summary>Help text</summary>
+
+```text
+  Rows of the whole recording (every file, in order), all
+  amplifier channels in header order; a window running past
+  the end returns the rows there are. Traditional files are
+  read from the data blocks the window covers (recordingRows),
+  so a window costs its own size, not whole files (plus a
+  lead-in of under 2 s with the software notch); split
+  layouts read the .dat files (readSplitWindow).
+```
+
+</details>
 
 ##### IntanReader.refreshMetadata
 
@@ -1316,6 +1689,9 @@ Source: [pipeline/@IntanReader/refreshMetadata.m](https://github.com/dstolz/ephy
   IntanReader.parseIntanHeader (header-only; no amplifier matrix is
   allocated) and populates Fs, NumChannels, ChannelNames, NativeNames,
   DigInNames, Duration, AcqDate, NumFiles and the PerFile struct array.
+  The parsed headers are kept for the window reads. AcqDate is the
+  recording start: the time in the first file's RHX name, else that
+  file's modification time (when RHX closed it) less its duration.
 
   The amplifier channel count is taken from the FIRST file; a hard error is
   raised if any later file disagrees, because a flat int16 .bin cannot
@@ -1323,6 +1699,63 @@ Source: [pipeline/@IntanReader/refreshMetadata.m](https://github.com/dstolz/ephy
   the first-file policy used by intan2matlab (later extra lines ignored).
 
   See also IntanReader.parseIntanHeader, EphysDataset.readData.
+```
+
+</details>
+
+##### IntanReader.sliceDataBlocks
+
+```matlab
+S = sliceDataBlocks(raw, hdr, signals)
+```
+
+Split whole data blocks of a traditional \*.rhd file into signals.
+
+Source: [pipeline/@IntanReader/sliceDataBlocks.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@IntanReader/sliceDataBlocks.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `raw` | `uint16` | *(required)* |  |
+| `hdr` | `(1,1) struct` | *(required)* |  |
+| `signals` | `(1,:) string` | `["timestamps" "amplifier" "aux" "supply" "temp" "adc" "digIn" "digOut"]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  S = IntanReader.sliceDataBlocks(RAW, HDR) takes RAW, whole data blocks
+  read as uint16 words, one block per column ([bytesPerBlock/2 x nBlocks],
+  e.g. fread(fid, [HDR.bytesPerBlock/2, nBlocks], 'uint16=>uint16') from
+  the start of a block), and returns each signal's codes as stored, with
+  channels down the rows and samples along (Intan's orientation);
+  n = nBlocks * spb samples:
+    timestamps  [1 x n] double (int32; uint32 before file version 1.2)
+    amplifier   [nAmp x n] uint16       microvolts = 0.195 * (code - 32768)
+    aux         [nAux x n/4] uint16     volts = 37.4e-6 * code
+    supply      [nSupply x nBlocks] uint16
+    temp        [nTemp x nBlocks] int16
+    adc         [nADC x n] uint16
+    digIn       [1 x n] uint16 words    bit k = the line whose native_order is k
+    digOut      [1 x n] uint16 words
+  A signal the file does not hold comes back with no rows (digIn / digOut:
+  1 x 0). S = IntanReader.sliceDataBlocks(RAW, HDR, SIGNALS) slices only
+  the signals named in the string array SIGNALS.
+
+  HDR gives the block layout in parseIntanHeader's fields:
+  numSamplesPerDataBlock (spb), numAmplifierChannels, numAuxInputChannels,
+  numSupplyVoltageChannels, numTempSensorChannels, numBoardADCChannels,
+  numBoardDigInChannels, numBoardDigOutChannels, mainVersion and
+  secondaryVersion. A block holds, in this order: one 32-bit timestamp
+  per sample; the amplifier samples channel by channel (spb each); the aux
+  samples channel by channel (spb/4 each); one supply-voltage word and one
+  temperature word per channel; the ADC samples channel by channel; spb
+  digital-input words (when the file has input lines) and spb
+  digital-output words (when it has output lines).
+
+  READ_INTAN_RHD2000_FILE_MODIFIED reads whole files through this; the
+  window reads (readWindowUV, readChunkUV) and readDigitalEvents slice the
+  blocks they read with it too, so every path decodes the blocks alike.
+
+  See also IntanReader.parseIntanHeader, READ_INTAN_RHD2000_FILE_MODIFIED.
 ```
 
 </details>
@@ -1376,7 +1809,11 @@ Source: [pipeline/@IntanReader/splitLayout.m](https://github.com/dstolz/ephys_an
     ampFiles     1xnChan per-channel paths (one-file-per-channel) or empty
     timeFile     time.dat path
     digInFile    digitalin.dat path (one-file-per-signal) or ""
-    digInFiles   1xN board-DIN-*.dat paths (one-file-per-channel) or empty
+    digInFiles   one-file-per-channel: 1 x nDig per-line files, found as
+                 board-<native name>.dat (RHX: board-DIGITAL-IN-01.dat),
+                 else board-DIN-<native_order, 2 digits>.dat (the older
+                 RHD2000 Interface); "" for a line with neither. Empty for
+                 one-file-per-signal
     adcFile      analogin.dat path (one-file-per-signal) or ""
     auxFile      auxiliary.dat path (one-file-per-signal) or ""
 
@@ -1385,6 +1822,14 @@ Source: [pipeline/@IntanReader/splitLayout.m](https://github.com/dstolz/ephys_an
 ```
 
 </details>
+
+##### IntanReader.storageFormat
+
+```matlab
+S = storageFormat(obj)
+```
+
+0.195 uV per unit: uint16 less 32768 (traditional \*.rhd), int16 (.dat).
 
 ##### IntanReader.streamPlan
 
@@ -1414,7 +1859,9 @@ Source: [pipeline/@IntanReader/streamPlan.m](https://github.com/dstolz/ephys_ana
   long-standing one-file-in-memory invariant). For the split formats
   (one-file-per-signal / one-file-per-channel) the single big amplifier .dat is
   carved into fixed-size sample windows so peak memory stays bounded just as it
-  does for the per-file traditional path.
+  does for the per-file traditional path; a leftover last window shorter
+  than one second joins the one before it (EphysReader.planWindows), so no
+  chunk is too short to filter.
 
   Options
   -------
@@ -1428,7 +1875,10 @@ Source: [pipeline/@IntanReader/streamPlan.m](https://github.com/dstolz/ephys_ana
     kind          "rhd" | "split"
     name          display label (file name, or "samples a-b")
     file          full path to the *.rhd file ("" for split chunks)
-    sampleOffset  0-based recording-global sample offset (0 for rhd chunks)
+    sampleOffset  0-based recording-global offset of the chunk's first
+                  sample: for rhd chunks the samples of the files before it
+                  in the recording (all files, chronological), whatever
+                  Files lists; NaN for a file the header parse did not see
     nSamples      amplifier samples in this chunk (NaN if header not parsed)
 
   See also EphysDataset.readChunkUV, EphysDataset.toBin, EphysDataset.readSplitWindow.
@@ -1442,7 +1892,7 @@ Source: [pipeline/@IntanReader/streamPlan.m](https://github.com/dstolz/ephys_ana
 tf = supportsRandomAccess(obj)
 ```
 
-The split layouts allow bounded window reads.
+Every Intan layout allows bounded window reads.
 
 ### BinaryReader
 
@@ -1470,10 +1920,11 @@ The split layouts allow bounded window reads.
 | --- | --- |
 | [`discoverFiles(obj)`](#binaryreaderdiscoverfiles) |  |
 | [`X = readChunkUV(obj, chunk)`](#binaryreaderreadchunkuv) |  |
-| [`data = readData(obj, opts)`](#binaryreaderreaddata) |  |
+| [`data = readData(obj, opts)`](#binaryreaderreaddata) | The whole recording as the universal data struct (EphysReader). |
+| [`E = readDigitalEvents(obj, opts)`](#binaryreaderreaddigitalevents) | Digital-input events from the descriptor or dig_in_file alone. |
 | [`X = readWindowUV(obj, sampleOffset, nSamp)`](#binaryreaderreadwindowuv) | Samples [sampleOffset+1 .. sampleOffset+nSamp] in microvolts. |
 | [`refreshMetadata(obj)`](#binaryreaderrefreshmetadata) |  |
-| [`spec = siRecordingSpec(obj)`](#binaryreadersirecordingspec) | What run_si_ks4.py needs for spikeinterface.read_binary. |
+| [`S = storageFormat(obj)`](#binaryreaderstorageformat) | recording.json's dtype, offset and gain_to_uV. |
 | [`plan = streamPlan(obj, opts)`](#binaryreaderstreamplan) |  |
 | [`tf = supportsRandomAccess(obj)`](#binaryreadersupportsrandomaccess) |  |
 
@@ -1535,7 +1986,7 @@ Source: [pipeline/@BinaryReader/BinaryReader.m](https://github.com/dstolz/ephys_
       "channel_names": ["ch1", ...],              (optional; default "ch1".."chN")
       "native_names":  ["A-000", ...],            (optional; default = channel_names)
       "channel_numbers": [0, 1, ...],             (optional; default 0..n_chan-1) the
-                                                  hardware number a probe chanMap refers to
+                                                  hardware numbers, reported with sorted units
       "dig_in_names":  ["din0", ...],             (optional)
       "dig_in_file":   "digitalin.dat",           (optional) uint16 per sample, bit k = line k
       "events":        {"din0": [[t_on, t_off], ...]},   (optional) seconds, t = row/Fs
@@ -1544,15 +1995,20 @@ Source: [pipeline/@BinaryReader/BinaryReader.m](https://github.com/dstolz/ephys_
     }
 
   The data file is channel-major per sample (all channels of sample 1,
-  then sample 2, ...), i.e. the Kilosort4 / SpikeInterface read_binary
-  layout, which is also what EphysDataset.toBin writes. Any acquisition
+  then sample 2, ...), i.e. the Kilosort4 .bin layout, which is also
+  what EphysDataset.toBin writes. Any acquisition
   system can therefore be brought into the pipeline by converting its
   recording to this layout and writing the descriptor (see
   BinaryReader.writeDescriptor); the whole pipeline (artifacts, spike
-  detection, derived signals, SpikeInterface sorting, exports) then runs
+  detection, derived signals, Kilosort4 sorting, exports) then runs
   unchanged. Only recording.json is used to recognise a folder, so the
   .bin + <name>.json sidecar pairs that toBin writes into output folders
   are never mistaken for recordings.
+
+  Files lists what makes up the recording: recording.json, data_file and
+  dig_in_file (when the descriptor names one); NumFiles is 1. The
+  digital inputs are decoded from dig_in_file one window at a time
+  (readDigitalEvents never reads the samples).
 
   See also EphysReader, IntanReader, EphysDataset.toBin.
 ```
@@ -1611,6 +2067,8 @@ X = readChunkUV(obj, chunk)
 data = readData(obj, opts)
 ```
 
+The whole recording as the universal data struct (EphysReader).
+
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Files` | `(1,:) string` | `string.empty(1,0)` | #ok&lt;INUSA&gt; |
@@ -1621,6 +2079,16 @@ data = readData(obj, opts)
 | `ProgressFcn` |  | `[]` |  |
 | `Precision` | `(1,1) string` | `"double"` | `mustBeMember(opts.Precision, ["double", "single"])` |
 
+<details><summary>Help text</summary>
+
+```text
+  The samples are read one streamPlan window at a time into a
+  matrix of the requested Precision holding only KeepChannels,
+  so the whole recording is never held in double.
+```
+
+</details>
+
 ##### BinaryReader.readDescriptor
 
 ```matlab
@@ -1628,6 +2096,31 @@ d = readDescriptor(file)
 ```
 
 Parse and validate a recording.json.
+
+##### BinaryReader.readDigitalEvents
+
+```matlab
+E = readDigitalEvents(obj, opts)
+```
+
+Digital-input events from the descriptor or dig_in_file alone.
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ProgressFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  E = r.readDigitalEvents() returns what readData's events are
+  (events keyed by the line names, Fs, nSamples = the samples
+  in the data file, digInNames = digInNativeNames) without
+  reading the samples: dig_in_file is decoded one window at a
+  time, or the descriptor's "events" map is used.
+  ProgressFcn(1, 1, dataFile) is called once, as by readData.
+```
+
+</details>
 
 ##### BinaryReader.readWindowUV
 
@@ -1648,13 +2141,13 @@ Samples [sampleOffset+1 .. sampleOffset+nSamp] in microvolts.
 refreshMetadata(obj)
 ```
 
-##### BinaryReader.siRecordingSpec
+##### BinaryReader.storageFormat
 
 ```matlab
-spec = siRecordingSpec(obj)
+S = storageFormat(obj)
 ```
 
-What run_si_ks4.py needs for spikeinterface.read_binary.
+recording.json's dtype, offset and gain_to_uV.
 
 ##### BinaryReader.streamPlan
 
@@ -1741,7 +2234,7 @@ Write a validated recording.json into FOLDER.
 | [`E = readDigitalEvents(obj, opts)`](#openephysreaderreaddigitalevents) | TTL intervals of every recording, from the event files only. |
 | [`X = readWindowUV(obj, sampleOffset, nSamp)`](#openephysreaderreadwindowuv) | Rows [sampleOffset+1 .. sampleOffset+nSamp] in microvolts (headstage channels). |
 | [`refreshMetadata(obj)`](#openephysreaderrefreshmetadata) | Channels, rate, per-recording sample counts, TTL lines. |
-| [`spec = siRecordingSpec(obj)`](#openephysreadersirecordingspec) | How run_si_ks4.py loads the recording (one segment per recording, concatenated). |
+| [`S = storageFormat(obj)`](#openephysreaderstorageformat) | int16 samples; each headstage channel's bit_volts (uV per unit). |
 | [`plan = streamPlan(obj, opts)`](#openephysreaderstreamplan) | Bounded sample windows over all recordings (kind "window"). |
 | [`tf = supportsRandomAccess(obj)`](#openephysreadersupportsrandomaccess) |  |
 
@@ -1769,7 +2262,6 @@ Write a validated recording.json into FOLDER.
 | `runs = findRuns(at, n, step)` | Hidden, Static | [first last value] runs of indices 1..N where at(i) - STEP*i is constant. |
 | `f = formatName(obj)` | private |  |
 | `t = fromEpochMs(ms)` | Hidden, Static | Milliseconds since 1970 (UTC) -&gt; local datetime without a time zone. |
-| `s = fwd(p)` | Hidden, Static |  |
 | `fmt = nodeFormat(folder)` | Hidden, Static | "binary" \| "legacy" \| "nwb" \| "" for a Record Node folder. |
 | `v = npyAt(fid, H, i)` | Hidden, Static | Element I (1-based) of an open 1-D .npy file, as double. |
 | `H = npyHeader(file)` | Hidden, Static | Data offset, element type and length of a 1-D .npy file. |
@@ -1834,7 +2326,7 @@ Source: [pipeline/@OpenEphysReader/OpenEphysReader.m](https://github.com/dstolz/
   Channels: the headstage channels of one continuous stream are the
   amplifier channels (microvolts = int16 * bit_volts); AUX channels
   (volts) are the accelerometer inputs and ADC channels (volts) the
-  board ADC. Channel numbers (what a probe chanMap refers to) are "CH13"
+  board ADC. Channel numbers (the hardware numbers reported with sorted units) are "CH13"
   -> 12, else the name's trailing digits, else the position. Digital
   lines are named TTL1..TTLn (native = custom); name them with
   Signals.LineNames ("TTL4=InTrial").
@@ -2082,13 +2574,13 @@ Node, inventory, stream and (detailed) recordings of a session.
 
 Session folder of FOLDER ("" if none) and a part folder's selection.
 
-##### OpenEphysReader.siRecordingSpec
+##### OpenEphysReader.storageFormat
 
 ```matlab
-spec = siRecordingSpec(obj)
+S = storageFormat(obj)
 ```
 
-How run_si_ks4.py loads the recording (one segment per recording, concatenated).
+int16 samples; each headstage channel's bit_volts (uV per unit).
 
 ##### OpenEphysReader.streamPlan
 
@@ -2108,3 +2600,388 @@ Bounded sample windows over all recordings (kind "window").
 ```matlab
 tf = supportsRandomAccess(obj)
 ```
+
+### TDTReader
+
+**Kind:** handle class (inherits `EphysReader`) &nbsp;·&nbsp; **Source:** [pipeline/@TDTReader/TDTReader.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@TDTReader/TDTReader.m)
+
+#### Properties
+
+| Property | Type / default | Attributes | Description |
+| --- | --- | --- | --- |
+| `Kind` | = `"tdt"` | Constant |  |
+| `DefaultNamePattern` | = `"{SubjectID}-{Date:yyMMdd}-{Time:HHmmss}"` | Constant | Default Project.NamePattern for Synapse block names ("Subject-yymmdd-hhmmss"). |
+| `TsqFile` | `(1,1) string` = `""` | SetAccess=private | the block's .tsq ("" for a SEV-only block) |
+| `TevFile` | `(1,1) string` = `""` | SetAccess=private | the block's .tev |
+| `TbkFile` | `(1,1) string` = `""` | SetAccess=private | the block's .Tbk ("" when absent) |
+| `StartTime` | `(1,1) double` = `NaN` | SetAccess=private | block start, seconds since 1970 (UTC) |
+| `StopTime` | `(1,1) double` = `NaN` | SetAccess=private | block stop (NaN: no stop mark) |
+| `Streams` | `struct` = `struct([])` | SetAccess=private | every readable stream (name, fs, fmt, storage "tev" or "sev", chans, nSamples, t0) |
+| `Stream` | `struct` = `struct([])` | SetAccess=private | the stream read as the amplifier channels |
+| `StreamStart` | `(1,1) double` = `0` | SetAccess=private | seconds from the block start of the first row |
+| `Gain` | `(1,1) double` = `NaN` | SetAccess=private | microvolts per stored unit |
+| `Epocs` | `struct` = `struct([])` | SetAccess=private | epoc stores as TDT's readers return them (see readEpocs) |
+| `Scan` | = `[]` | Access=private | tdtScanTsq result |
+| `Notes` | = `struct([])` | Access=private | .Tbk store notes |
+| `SevFiles` | = `struct([])` | Access=private | tdtSevFiles result |
+| `Offsets` | = `[]` | Access=private | TEV chunk offsets of the selected stream (lazy) |
+
+#### Constructor
+
+| Method | Description |
+| --- | --- |
+| [`obj = TDTReader(folder, options)`](#tdtreadertdtreader) | EphysReader for TDT Synapse (and OpenEx) blocks. |
+
+#### Public methods
+
+| Method | Description |
+| --- | --- |
+| [`discoverFiles(obj)`](#tdtreaderdiscoverfiles) | The block's files (TSQ, TEV, Tbk, SEV) and its start time. |
+| [`T = epocTrials(obj, trialStore)`](#tdtreaderepoctrials) | Trials from the epocs: one per epoc of TRIALSTORE, with parameters. |
+| [`X = readChunkUV(obj, chunk)`](#tdtreaderreadchunkuv) |  |
+| [`data = readData(obj, opts)`](#tdtreaderreaddata) | The whole recording as the universal data struct (EphysReader). |
+| [`E = readDigitalEvents(obj, opts)`](#tdtreaderreaddigitalevents) | The epoc stores as [on off] intervals, from the TSQ only. |
+| [`E = readEpocs(obj)`](#tdtreaderreadepocs) | The epoc stores as TDT's readers return them, with their intervals. |
+| [`X = readWindowUV(obj, sampleOffset, nSamp)`](#tdtreaderreadwindowuv) | Rows [sampleOffset+1 .. sampleOffset+nSamp] in microvolts. |
+| [`refreshMetadata(obj)`](#tdtreaderrefreshmetadata) | Stores, the amplifier stream, its channels and samples, the epocs. |
+| [`row = rowAtOrAfter(obj, t)`](#tdtreaderrowatorafter) | First stream row (1-based) at or after block time T (s). |
+| [`S = storageFormat(obj)`](#tdtreaderstorageformat) | The stream's stored format and Gain (uV per stored unit). |
+| [`plan = streamPlan(obj, opts)`](#tdtreaderstreamplan) | Bounded sample windows over the stream (kind "window"). |
+| [`tf = supportsRandomAccess(obj)`](#tdtreadersupportsrandomaccess) |  |
+
+#### Static methods
+
+| Method | Description |
+| --- | --- |
+| [`tf = claims(folder)`](#tdtreaderclaims) | True for a folder with one TSQ file, or with SEV files and no TSQ. |
+| [`folders = findRecordingFolders(root, recursive, options)`](#tdtreaderfindrecordingfolders) | Block folders: the folders holding a .tsq or .sev file. |
+| [`o = tdtOptions(options)`](#tdtreadertdtoptions) | The TDT reader options (Acquisition.TDT) with defaults filled in. |
+
+#### Non-public methods
+
+| Method | Access | Description |
+| --- | --- | --- |
+| `[tsq, sev] = blockFiles(folder)` | Hidden, Static | The folder's .tsq and .sev files (full paths; "._" forks skipped). |
+| `[cs, npts] = chunkStarts(obj)` | private | Start time of each stored chunk (s from the block start) and its length. |
+| `keep = enabledStores(obj)` | private | False for the TSQ stores the .Tbk marks disabled (Enabled = 2). |
+| `R = epocRows(obj, e)` | private | [n x 2] first / last rows of each epoc; NaN rows when outside the stream. |
+| `[fmt, itemSize] = formatOf(dform)` | Hidden, Static | MATLAB class and bytes of a TDT data format code. |
+| `t = fromPosix(sec)` | Hidden, Static | Seconds since 1970 (UTC) -&gt; local datetime without a time zone. |
+| `g = gainFor(s, gain, folder)` | Hidden, Static | Microvolts per stored unit. |
+| `S = inventory(obj)` | private | Every readable stream store (TEV from the TSQ, SEV from the files). |
+| `s = pickStream(streams, want, folder)` | Hidden, Static | The named stream, else the most channels, then the highest rate. |
+| `X = readRows(obj, sampleOffset, nSamp, keep)` | private | Rows of the amplifier stream, channels KEEP (positions), in microvolts. |
+| `S = scanCached(tsq)` | Hidden, Static | tdtScanTsq, reused while the file is unchanged (last 4 blocks). |
+| `s = sevStream(obj, F)` | private | A SEV stream store from its files. |
+| `s = streamProto()` | Hidden, Static |  |
+| `[E, msgs] = tdtEpocs(S, notes, keep)` | private folder | A block's epoc stores as TDTbin2mat returns them. |
+| `notes = tdtParseTbk(tbkPath)` | private folder | Store notes of a TDT block's .Tbk file. |
+| `X = tdtReadSev(files, counts, fmt, itemSize, rowOffset, nRows)` | private folder | Rows of a SEV-stored stream, as stored (double). |
+| `X = tdtReadTev(tevPath, O, npts, fmt, itemSize, rowOffset, nRows, cols)` | private folder | Rows of a TEV-stored stream, as stored (double). |
+| `S = tdtScanTsq(tsqPath)` | private folder | One pass over a TDT block's TSQ file: stores, epocs, stream chunks. |
+| `F = tdtSevFiles(folder)` | private folder | The SEV files of a TDT block folder and their 40-byte headers. |
+| `O = tdtStreamOffsets(tsqPath, code, chans, counts)` | private folder | TEV byte offsets of one stream store's chunks. |
+| `v = tdtValueAtOnsets(t, onset, offset, value, tol)` | private folder | The value an epoc store holds at each time T. |
+| `s = tevStream(obj, k)` | private | A TEV stream store from the scan. |
+| `t = tsqStartTime(tsq)` | Hidden, Static | Block start (s since 1970) from the start mark; NaN if absent. |
+| `warnScan(obj)` | private |  |
+
+#### Method details
+
+##### TDTReader.TDTReader
+
+```matlab
+obj = TDTReader(folder, options)
+```
+
+EphysReader for TDT Synapse (and OpenEx) blocks.
+
+Source: [pipeline/@TDTReader/TDTReader.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@TDTReader/TDTReader.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `folder` | `(1,1) string` | `""` |  |
+| `options` | `struct` | `struct()` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  Reads a block folder of a TDT tank, as Synapse writes it:
+
+    <name>.tsq    40-byte event headers, in time order: the block start
+                  and stop marks and one header per stream chunk, snippet,
+                  epoc event or scalar
+    <name>.tev    the stream chunks' samples (and snippet waveforms)
+    <name>.Tbk    store notes (enabled, head name, sampling rate, ...)
+    *.sev         one file per channel of a stream stored with Discrete
+                  Files (Synapse) / Unique Channel Files (OpenEx) or by an
+                  RS4: 40-byte header, then the samples; long recordings
+                  split by hour ("-1h", "-2h", ...)
+
+  The files are read directly (no TDT SDK); the parsing follows TDT's
+  own readers (TDTbin2mat / SEV2mat, tdt.read_block), and the epocs come
+  out as they return them.
+
+  The block folder is the dataset. The default name pattern for
+  Synapse's block names ("Subject-yymmdd-hhmmss") is DefaultNamePattern.
+
+  Amplifier channels: the channels of one stream store. With
+  Acquisition.TDT.Stream = "" (default) the stream with the most
+  channels is read, the one with the highest rate among those
+  (TDTReader:SeveralStreams warns when more than one stream has that
+  many channels). Channels are named "Ch<k>" from the store's channel
+  number k; ChannelNumbers are k-1. Microvolts = stored value *
+  Acquisition.TDT.GainToMicrovolts; NaN (default) means 1e6 for
+  float32 / float64 streams (TDT stores them in volts) and is required
+  for integer formats (TDTReader:NeedGain). A stream stored in the TEV
+  file is read chunk by chunk (TDT's chunk index from the TSQ); a SEV
+  stream file by file. Rows are the stored samples; the first is at
+  StreamStart seconds from the block start (the first chunk's time,
+  or the RS4 log's start sample; 0 otherwise).
+
+  Epocs: every epoc store is one line of the events struct, named by
+  the store (native = custom; name them with Signals.LineNames,
+  "PC0_=InTrial"). Each epoc [onset offset] becomes the rows it
+  covers on the stream's sample grid: the first row at or after the
+  onset to the last row before the offset (t = row/Fs, as every
+  reader's events); an Inf offset (an onset-only store's last epoc, or
+  a strobe still high at the stop) runs to the last row; an epoc
+  shorter than one sample keeps one row; an epoc that starts after the
+  last row (or ends before the first) is left out. readEpocs returns
+  the epocs as TDT's readers do (seconds from the block start, strobe
+  values) with each one's interval on the recording clock.
+
+  Reader options (the pipeline config's Acquisition.TDT section)
+    Stream            stream store name ("" = automatic, see above)
+    GainToMicrovolts  microvolts per stored unit (NaN = 1e6 for float
+                      streams, required for integer streams)
+
+  Not read: snippet stores (TDT's online sorting), scalar stores,
+  Notes.txt, the RS4 "rawpacked" format. TSQ stores the .Tbk marks
+  disabled (Enabled = 2) are skipped, as TDT's readers skip them.
+
+  See also EphysReader, OpenEphysReader, EphysDataset.
+```
+
+</details>
+
+##### TDTReader.claims
+
+```matlab
+tf = claims(folder)
+```
+
+True for a folder with one TSQ file, or with SEV files and no TSQ.
+
+##### TDTReader.discoverFiles
+
+```matlab
+discoverFiles(obj)
+```
+
+The block's files (TSQ, TEV, Tbk, SEV) and its start time.
+
+##### TDTReader.epocTrials
+
+```matlab
+T = epocTrials(obj, trialStore)
+```
+
+Trials from the epocs: one per epoc of TRIALSTORE, with parameters.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `trialStore` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  T = r.epocTrials(STORE) takes each epoc of the store STORE that
+  lies on the stream (the epocs of its event line, in order) as
+  one trial and returns a struct:
+    store      STORE
+    index      [n x 1] which of the store's epocs (readEpocs order)
+    onset / offset / value   [n x 1] those epocs (s from the block
+               start; value = the store's strobe value)
+    params     struct array, one per other epoc store except
+               "Tick" (Synapse's 1 s clock), in store order: name,
+               value [n x 1] = the value that store holds at each
+               trial's onset: the epoc active then, where one that
+               starts up to one sample after the trial still counts
+               and the latest onset wins; NaN when none (see
+               tdtValueAtOnsets)
+  Errors with TDTReader:NoEpocStore when STORE is not an epoc store.
+```
+
+</details>
+
+##### TDTReader.findRecordingFolders
+
+```matlab
+folders = findRecordingFolders(root, recursive, options)
+```
+
+Block folders: the folders holding a .tsq or .sev file.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `root` | `(1,1) string` | *(required)* |  |
+| `recursive` | `(1,1) logical` | `true` |  |
+| `options` | `struct` | `struct()` |  |
+
+##### TDTReader.readChunkUV
+
+```matlab
+X = readChunkUV(obj, chunk)
+```
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `chunk` | `(1,1) struct` | *(required)* |  |
+
+##### TDTReader.readData
+
+```matlab
+data = readData(obj, opts)
+```
+
+The whole recording as the universal data struct (EphysReader).
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Files` | `(1,:) string` | `string.empty(1,0)` | #ok&lt;INUSA&gt; |
+| `KeepChannels` | `(1,:) double` | `[]` | `mustBeInteger, mustBePositive` |
+| `IncludeADC` | `(1,1) logical` | `false` | #ok&lt;INUSA&gt; |
+| `IncludeAux` | `(1,1) logical` | `false` | #ok&lt;INUSA&gt; |
+| `Concatenate` | `(1,1) logical` | `true` |  |
+| `ProgressFcn` |  | `[]` |  |
+| `Precision` | `(1,1) string` | `"double"` | `mustBeMember(opts.Precision, ["double", "single"])` |
+
+<details><summary>Help text</summary>
+
+```text
+  IncludeADC / IncludeAux return [] (a TDT block has no board
+  ADC or accelerometer channels of the amplifier stream).
+```
+
+</details>
+
+##### TDTReader.readDigitalEvents
+
+```matlab
+E = readDigitalEvents(obj, opts)
+```
+
+The epoc stores as [on off] intervals, from the TSQ only.
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ProgressFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  One line per epoc store (native name = store name); rows as
+  described in the class help, t = row/Fs.
+```
+
+</details>
+
+##### TDTReader.readEpocs
+
+```matlab
+E = readEpocs(obj)
+```
+
+The epoc stores as TDT's readers return them, with their intervals.
+
+<details><summary>Help text</summary>
+
+```text
+  E = r.readEpocs() returns a struct array, one element per epoc
+  store: name, buddy (its offset store), onset / offset (s from
+  the block start, rounded to TDT's 195312.5 Hz tick; Inf as
+  TDTbin2mat has it), value (the strobe values), icon (iCon
+  rule applied: value-3 events are onsets, value-4 events
+  offsets), and interval, [n x 2] [t_on t_off] seconds on the
+  recording clock (t = row/Fs, the events' values; NaN rows
+  for epocs outside the stream, which the events leave out).
+```
+
+</details>
+
+##### TDTReader.readWindowUV
+
+```matlab
+X = readWindowUV(obj, sampleOffset, nSamp)
+```
+
+Rows [sampleOffset+1 .. sampleOffset+nSamp] in microvolts.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `sampleOffset` | `(1,1) double` | *(required)* | `mustBeInteger, mustBeNonnegative` |
+| `nSamp` | `(1,1) double` | *(required)* | `mustBeInteger, mustBeNonnegative` |
+
+##### TDTReader.refreshMetadata
+
+```matlab
+refreshMetadata(obj)
+```
+
+Stores, the amplifier stream, its channels and samples, the epocs.
+
+##### TDTReader.rowAtOrAfter
+
+```matlab
+row = rowAtOrAfter(obj, t)
+```
+
+First stream row (1-based) at or after block time T (s).
+
+<details><summary>Help text</summary>
+
+```text
+  Row r of a chunk starting at time c holds the sample at
+  c + (j-1)/Fs; a time inside a gap between chunks goes to the
+  next stored row; a time before the first row gives 1 and one
+  after the last row nSamples + 1. The fraction of a sample is
+  rounded to 1e-9 first, as TDT's time2sample does.
+```
+
+</details>
+
+##### TDTReader.storageFormat
+
+```matlab
+S = storageFormat(obj)
+```
+
+The stream's stored format and Gain (uV per stored unit).
+
+##### TDTReader.streamPlan
+
+```matlab
+plan = streamPlan(obj, opts)
+```
+
+Bounded sample windows over the stream (kind "window").
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Files` | `(1,:) string` | `string.empty(1,0)` | #ok&lt;INUSA&gt; |
+| `MaxChunkSamples` | `(1,1) double` | `NaN` |  |
+
+##### TDTReader.supportsRandomAccess
+
+```matlab
+tf = supportsRandomAccess(obj)
+```
+
+##### TDTReader.tdtOptions
+
+```matlab
+o = tdtOptions(options)
+```
+
+The TDT reader options (Acquisition.TDT) with defaults filled in.

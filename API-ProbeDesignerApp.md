@@ -2,21 +2,21 @@
 
 probeinterface is only the front door. The designer shells out to [`probe_tool.py`](Python-Drivers#probe_toolpy) and writes a **plain Kilosort4 probe `.json`**, so nothing downstream depends on probeinterface.
 
-The user-facing walkthrough is on the [Probe tab](Probe-Tab#the-probe-designer) page.
+The user-facing walkthrough is on the [Probe tab](Probe-Tab#the-probe-designer) page. To map sites through a probe package and headstage instead of wiring them by hand, use the [channel mapper](API-ChannelMapperApp).
 
 **Source:** [`pipeline/ProbeDesignerApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ProbeDesignerApp.m)
 
 ## Opening it
 
 ```matlab
-app = EphysPreprocessingApp;
+app = EphysPipelineApp;
 ProbeDesignerApp(app)              % normally: Probe tab -> "Design probe (probeinterface)..."
 ProbeDesignerApp(app, nChanHint)   % nChanHint only adds a note when the contact count differs
 ```
 
 | Argument | Used for |
 | --- | --- |
-| `app` | the parent `EphysPreprocessingApp`: its `runProbeTool` (Python and conda from the Sorting tab), its probe folder (`ProbeFolderField` / `defaultProbeFolder()`) and `refreshProbeList()` after a save |
+| `app` | the parent [`EphysPipelineApp`](API-EphysPipelineApp): its `runProbeTool` (Python and conda from the Sorting tab), its probe folder (`ProbeFolderField` / `defaultProbeFolder()`) and `refreshProbeList()` after a save |
 | `nChanHint` | optional; the active dataset's channel count, used only for a soft warning |
 
 The window is an ordinary `uifigure` (not modal), fixed at 900×640 and not resizable. `obj.Fig` is public; the workflow methods are private, so headless code drives it through its controls' callbacks.
@@ -25,7 +25,7 @@ The window is an ordinary `uifigure` (not modal), fixed at 900×640 and not resi
 
 1. **Source**: *From probeinterface library* (`list-library`, then `get-library`) or *Generate geometry* (`generate` with a spec built from the fields).
 2. **Wiring**: a table of contacts with x, y, shank and **Device ch**, the **1-based** amplifier channel each contact is wired to. It starts from the fetched or generated probe's channel indices. Presets: **Identity**, **Reverse**, **Load map...** (a `.csv`/`.txt` with one value per contact, a JSON array, or a JSON with a 0-based `chanMap`).
-3. **Save to probe folder** converts the wiring back to 0-based and writes:
+3. **Save to probe folder** converts the wiring back to 0-based and writes, with `writeProbeMap` (every site array as a list, in the shape Kilosort4 reads):
 
 ```json
 { "notes": "...", "chanMap": [...], "xc": [...], "yc": [...], "kcoords": [...],
@@ -34,7 +34,7 @@ The window is an ordinary `uifigure` (not modal), fixed at 900×640 and not resi
 
 Before writing it checks: an existing file prompts to overwrite; wiring that is not a positive whole number blocks the save; duplicate device channels prompt *Save anyway* / *Cancel*. Afterwards it calls `app.refreshProbeList()` and closes. **Cancel** writes nothing.
 
-The file name comes from **Name**, passed through `matlab.lang.makeValidName`, so characters such as `-` become `_`. The name field is filled in from the probe only while you have not typed one.
+The file name comes from **Name**: every character other than letters, digits, `_`, `-` and `.` becomes `_`, and a trailing `.json` is dropped. The name field is filled in from the probe only while you have not typed one.
 
 ## Requirements
 
@@ -51,7 +51,7 @@ Library and generate results are written to temporary files, which the designer 
 
 | Property | Type / default | Attributes | Description |
 | --- | --- | --- | --- |
-| `App` |  |  | parent EphysPreprocessingApp |
+| `App` |  |  | parent EphysPipelineApp |
 | `NChanHint` | `(1,1) double` = `NaN` |  |  |
 | `Fig` |  |  |  |
 | `SourceDrop` |  |  | Source selection |
@@ -114,7 +114,6 @@ Library and generate results are written to temporary files, which the designer 
 | `onWiringEdited(obj, evt)` | private |  |
 | `renderPreview(obj)` | private |  |
 | `setStatus(obj, msg, isError)` | private |  |
-| `writeJsonFile(~, s, file)` | private |  |
 
 #### Method details
 
@@ -144,12 +143,12 @@ Source: [pipeline/ProbeDesignerApp.m](https://github.com/dstolz/ephys_analysis/b
   plain KS4 JSON this designer writes, so the whole downstream pipeline is
   unchanged.
 
-  APP is the parent EphysPreprocessingApp (supplies the Python/conda config via
+  APP is the parent EphysPipelineApp (supplies the Python/conda config via
   runProbeTool, the target probe folder via ProbeFolderField, and
   refreshProbeList on save). Optional NChanHint is the selected dataset's
   channel count, used only for a soft channel-count warning.
 
-  See also EphysPreprocessingApp.onDesignProbe, EphysPreprocessingApp.runProbeTool.
+  See also EphysPipelineApp.onDesignProbe, EphysPipelineApp.runProbeTool.
 ```
 
 </details>

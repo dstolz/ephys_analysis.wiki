@@ -1,82 +1,20 @@
-The **Clean up** tab frees local disk space once datasets are preprocessed. A raw recording, Kilosort4's filtered copy of it and the native engine's `.bin` are each about the size of the recording, and none of them is needed once the outputs are written. The tab lists every local file of the datasets, says which could go and why, and deletes the ones you keep ticked, after a confirmation.
+<!-- Generated from documentation/EphysPipelineApp.md ("## Clean up") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
-It is not a pipeline step, and nothing in the config drives it. It acts on the datasets ticked on the [Project tab](Project-Tab) (all of them when none is ticked); the line at the top of the tab names them, e.g. `Acts on the 3 dataset(s) ticked on the Project tab (of 12).`
+# Clean up
 
-![Clean up tab after Preview](images/app-cleanup-tab.png)
-
-## What can be removed
-
-Tick the kinds of file to remove:
-
-| Kind | Files | Removed only when |
-| --- | --- | --- |
-| **Raw recording files** | the recording files the [Copy tab](Copy-Tab) copied into the session folder, as listed in its `session_manifest.json` (for Open Ephys, everything under the Record Nodes) | the file's source, as recorded there, still exists **with the same size**, so the recording can be copied back. A recording not copied by the Copy tab has no known source and is always kept, as are the session files of an Open Ephys dataset that is one part folder of several |
-| **Kilosort4's filtered copy of the recording** | `recording.dat` and `temp_wh.dat` in the dataset's `kilosort4` folder or its sorted-output folder | always. The sorted units do not need it; phy's trace view does |
-| **Sorting input .bin (&lt;Name&gt;.bin + .json)** | the `.bin` and its sidecar that the native Kilosort4 engine sorts, in the output folder | always, as above. Never the data file of a binary-format recording |
-
-**Always kept:** every pipeline output (extract, spikes, behavior, events, artifacts, the export files), the sorted output (the phy files), the dataset manifest, the copy record (`session_manifest.json`, the robocopy log), the Epsych2 session file, and any file not named above. Nothing on the source is touched.
-
-Removing a dataset's raw recording means it cannot be run, viewed or scanned until it is copied back. The outputs already written are unaffected, so Review, the [Analysis app](Analysis-App) and anything that reads the output files keep working.
-
-## Preview
-
-**Preview** lists every file in the datasets' recording, output and sorting folders, one row each. It reads only file listings and the sources' sizes, and changes nothing.
-
-| Column | Meaning |
-| --- | --- |
-| **Include** | ticked: the file is deleted by **Remove files...**. Every Remove row starts ticked. Keep rows cannot be ticked |
-| **Action** | `Remove` or `Keep` |
-| **Dataset**, **Subject** | the dataset, and its `SubjectID` from the [name pattern](Project-Tab#name-pattern-and-token-columns) (`(none)` when the name does not match) |
-| **What** | what the file is, in words |
-| **Size (MB)** | its size now |
-| **File** | the full path |
-| **Why** | why it is removed or kept. For a raw file, where its source copy is, or why it stays: not found at the source, a different size, no copy record |
-
-Ticked Remove rows are tinted red and unticked ones grey. Raw files that are kept are tinted amber, since they are the ones you may have expected to go. Click a header to sort.
-
-The line above the table totals both sides, e.g. `Would remove 214 file(s), 38.2 GB, from 3 of 3 dataset(s). 57 file(s), 1.4 GB, remain.` It adds how many removable files are unticked, and how many datasets keep their raw recording (see **Why**).
-
-## Filtering and choosing files
-
-The filters change only what the table shows. The tick of a hidden row stays as it was.
-
-| Control | Effect |
-| --- | --- |
-| **Search (regexp)** | show only the files whose full path matches this regular expression, ignoring case: `\.rhd$`, `kilosort4`, `260914`. The field turns red when nothing matches |
-| **Subject ID** | show only one subject's files, or **All subjects** |
-| **Show the files that remain** | untick to hide the Keep rows |
-| **All visible** | tick every Remove row shown |
-| **None visible** | untick every row shown |
-| **Only visible** | tick every Remove row shown and untick every hidden one: what you see is exactly what goes |
-| **Invert visible** | flip the tick of every Remove row shown |
-
-The line beside them counts the rows, e.g. `Showing 40 of 271 file(s); 38 ticked.` For example, to remove only one day's raw recordings: search for the date, press **Only visible**, then **Remove files...**.
-
-## Removing
-
-**Remove files...** deletes the ticked Remove rows of the preview as shown. First it asks, listing:
-
-- what goes, by kind, with the number of files and their size;
-- what remains;
-- how many of the files to delete are ticked but hidden by the filters;
-- when raw files are among them, that those datasets cannot be run, viewed or scanned until they are copied back.
-
-Then:
-
-- Each file is checked again just before it is deleted: it must still have the size the preview saw, and a raw file's source must still have it too. A file that fails is **skipped** and left in place.
-- Files are deleted outright, not moved to the Recycle Bin, which would free no space.
-- Each dataset that had files removed gets `<recording folder>/<Name>_cleanup.json`: what was removed and, for each raw file, where to copy it back from. A later clean up adds to it. See [File formats](File-Formats).
-- The log under the table lists each file handled, and the preview is made again, so the table shows what is left. The status bar sums it up; files left in place also raise an alert.
-
-**Remove files...** refuses while the pipeline, a copy or a Kilosort4 run is under way, since any of them may be using the files. Changing a kind to remove, or the dataset selection on the Project tab, discards the preview, and the button waits for a new **Preview**.
-
-After raw files are removed, **Scan** the project again: those datasets are no longer recordings and drop out of it. To bring one back, copy it again on the Copy tab (with **If it exists** = `resume`, only the missing files are copied).
-
-The kinds ticked and **Show the files that remain** are app preferences.
-
-## From a script
-
-The tab only shows and confirms. The rules are in two functions, which work the same without the app:
+Frees local disk space once datasets are preprocessed, or removes what chosen
+preprocessing steps wrote so they can be run again. It is not a pipeline
+step and nothing in the config drives it; it acts on the datasets selected on
+the Project tab (the ticked rows, else all), which the top of the tab names:
+`Acts on the 3 dataset(s) ticked on the Project tab (of 12).` A raw
+recording, Kilosort4's filtered copy of it and the `.bin` Kilosort4 sorts are
+each about the size of the recording, the Visualize tab's envelopes up to about
+170 MB per signal shown, and the outputs need none of them. The
+tab lists every local file of the datasets, says which could go and why, and
+removes the ones left ticked, after a confirmation.
+The rules live in [`planLocalCleanup`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/planLocalCleanup.m) and
+[`runLocalCleanup`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/runLocalCleanup.m), which can be called
+without the app:
 
 ```matlab
 P = EphysProject("D:\EPHYS\SUBJ-ID-1255");  P.refresh();
@@ -86,4 +24,124 @@ R = runLocalCleanup(T);                                            % deletes the
 R(R.Status ~= "removed", ["File" "Status" "Message"])              % anything left in place
 ```
 
-`planLocalCleanup` returns one row per file (`Dataset`, `Folder`, `Action`, `Category`, `What`, `File`, `Bytes`, `Source`, `Reason`); `Remove` is a subset of `"raw"`, `"sorter_copy"`, `"bin"` (all three by default). `runLocalCleanup` deletes each row whose `Action` is `"remove"` and returns them with a `Status` (`removed`, `skipped`, `failed`) and a `Message`. To leave a file in place, set its `Action` to `"keep"` first.
+`Remove` takes `"raw"`, `"sorter_copy"`, `"bin"` and `"envelope"` (the
+default) and the step names below. Set a row's `Action` to `"keep"` to leave its file in
+place; `Method="recycle"` or `Method="move", Destination=` choose how the
+files go.
+
+![The Clean up tab after Preview](images/app-cleanup-tab.png)
+
+**Free space (the outputs stay)**, each with its own tick box, all ticked by default:
+
+| Kind | Files | Condition |
+| --- | --- | --- |
+| Raw recording files | the recording files the Copy tab copied into the session folder (for Open Ephys, everything under its Record Nodes), as listed in its `session_manifest.json` | each file's source, as recorded there, still exists **with the same size**. A recording not copied by the Copy tab has no known source and is always kept, as are the session files of an Open Ephys dataset that is one part folder of several |
+| Kilosort4's filtered copy of the recording | `temp_wh.dat` under the dataset's `kilosort4` folder or its sorted-output folder | none; the sorted units do not need it, phy's trace view does |
+| Sorting input .bin | the dataset's `BinFile` (`<Name>.bin`, or `<Name>_ks4.bin` beside a binary-format recording's own `<Name>.bin`) + its `.json` in the output folder, written by `toBin` for Kilosort4 to sort | never the data file of a binary-format recording |
+| Visualize's envelopes | `<Name>_envelope_<what>.dat` in the output folder: the min / max of each signal the [Visualize](Visualize-Tab#visualize) tab has shown ([Signal envelope](File-Formats#signal-envelope-name_envelope_whatdat)), and a build's leftover `<Name>_envelope_<what>.dat.<token>.partial` | none for a finished one: a display cache, built again when the tab next shows the signal. A partial file goes only once it is an hour old (a build MATLAB left); a newer one may be being written, by this app or another MATLAB, and is kept |
+
+**Remove what a preprocessing step wrote**: one tick box per step that writes
+files, none ticked by default. Everything the step wrote goes, to run it again
+or drop it:
+
+| Step | Files |
+| --- | --- |
+| Sorting (Kilosort4) | the whole `kilosort4` folder (the sorted units with their phy curation and unit notes, run files, logs, Kilosort4's copy of the recording) and `<Name>.bin` + `.json`. A sorted-output folder chosen by hand (Sorting tab, **Use folder...**) was not written by the step and is kept |
+| Signals | the derived-signal `.mat` files (`<Name>_extract*.mat`) |
+| Spikes | the spikes `.mat` (`<Name>_spikes.mat`) |
+| Behavior | `<Name>_behavior.mat` and the digital events cache `<Name>_events.mat` |
+| Artifacts | the artifact-interval cache `<Name>_artifacts.json` |
+| Export | the Chronux, FieldTrip and epochs `.mat` files and the kCSD `.npz` |
+
+A `.mat` output is recognised by the variables it holds (as `DatasetOutputs`
+does), so outputs with a configured suffix count too, and the config's
+Signals, Spikes and Export output folders are searched for the datasets'
+outputs. Unfinished outputs that a failed write left (`~<name>.partial.mat`)
+go with their step. The probe step writes no file. What the dataset manifest
+records (probe, exclusions, manual artifact periods, trial pairing) is not a
+file and stays.
+
+**Always kept**: the outputs of the steps not ticked, the dataset manifest,
+the copy record (`session_manifest.json`, the robocopy log), the Epsych2
+session file, the clean-up record, the files another recording wrote into a
+shared output folder (a `.mat` whose provenance names another dataset or
+recording folder, see [DatasetOutputs](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetOutputs.md#discovery); the
+`.bin` and the `kilosort4` folder when the `.bin`'s sidecar names another
+recording folder) and any other file. Nothing on the source is touched.
+
+**Removed files go**, a choice that applies to the preview as it is
+(changing it keeps the preview):
+
+| Choice | What happens |
+| --- | --- |
+| Delete permanently (default) | deleted for good: the space is free at once |
+| Move to the Recycle Bin | each file goes to the Recycle Bin of its drive, from where it can be restored; the space is freed only when the bin is emptied. Windows keeps a file there only on a local fixed drive whose bin is not set to remove files at once, and only when the file fits the bin's **Maximum size** (the bin's Properties; by default about 5% of the drive); otherwise it would delete the file for good without asking, so such a file is **skipped** instead. Afterwards each file is looked up in the bin, and one not found there is reported. Windows only |
+| Move to a folder | each file goes to `<folder>\<dataset key>\<its path in the dataset's recording or output folder>`, so a dataset keeps its layout (the `kilosort4` folder included). A file already there is skipped, never overwritten. Between drives a file is copied, the copy's size checked, and only then the local file deleted. The folder may not be inside the project or output root, where a scan would find the files again |
+
+- **Preview** lists every file in the datasets' recording, output and sorting
+  folders, one row each: **Include** (ticked: the file goes; every Remove row
+  starts ticked, and Keep rows cannot be ticked), **Action** (Remove / Keep),
+  Dataset, Subject (its `SubjectID` from the
+  [name pattern](Project-Tab#name-pattern-and-token-columns)), What, Size (MB),
+  File and **Why** (for a raw file, where its source copy is, or why it is
+  kept: not found at the source, a different size, no copy record; for a
+  step's file, that the step's output is selected). Remove rows come first,
+  largest first; ticked ones are tinted red and unticked ones grey, and raw
+  files that are kept are tinted amber. A
+  click on a header sorts the rows instead, and that sort is kept for every
+  preview and the next session; right-click → **Clear sort** returns to this
+  order ([Sorted tables](App-Overview#sorted-tables)). Each row is mapped to its file
+  in the plan, so a tick reaches its own file in any order. The
+  line above the table totals both sides: *Would remove N file(s), X GB,
+  from K of M dataset(s). N file(s), Y GB, remain.*, and adds how many
+  removable files are unticked and how many datasets keep their raw
+  recording (see **Why**). Previewing reads file listings, the
+  outputs' variable names and the sources' sizes only.
+- The filters change only what the table shows; a hidden row keeps its tick.
+  **Search (regexp)** shows the files whose full path matches a regular
+  expression, ignoring case (`\.rhd$`, `kilosort4`, `260914`; the field
+  turns red when nothing matches), **Subject ID** one subject's files, and
+  **Show the files that remain** hides or shows the Keep rows. **All
+  visible** ticks every Remove row shown, **None visible** unticks every row
+  shown, **Only visible** ticks every Remove row shown and unticks every
+  hidden one (what you see is what goes), and **Invert visible** flips the
+  ticks of the Remove rows shown. The line beside them counts the rows:
+  `Showing 40 of 271 file(s); 38 ticked.` To remove one day's raw
+  recordings, say: search for the date, press **Only visible**, then the
+  button below.
+- **Delete files...** / **Recycle files...** / **Move files...** (the button
+  follows the choice) acts on the ticked Remove rows of the preview, after a
+  confirmation that says how the files go, lists what goes by kind or step
+  with its size and what remains, says how many of them are ticked but
+  hidden by the filters, and warns when phy curation or unit notes go with a sorting
+  (curation only when phy wrote the labels: a `cluster_group.tsv` with the
+  header `cluster_id<TAB>group`, not Kilosort4's copy of its own) and, when
+  raw files are among them, that those datasets cannot be run,
+  viewed or scanned until they are copied back. Changing a tick box or the
+  dataset selection discards the preview, so the button waits for a new
+  Preview. It refuses while the pipeline, a copy or a Kilosort4 run is under
+  way. A progress dialog follows the files; its **Cancel** leaves the files
+  not yet handled in place.
+- Each file is checked again just before it is removed: it must still have
+  the size the preview saw, and a raw file's source must still have it too; a
+  file that fails is **skipped** and left in place.
+- Folders that the removal leaves empty go too, up to the dataset's recording
+  or output folder, so removing the Sorting step's output leaves no
+  `kilosort4` folder behind.
+- Each dataset that had files removed gets `<Folder>/<Name>_cleanup.json`
+  (see [Files on disk](File-Formats#clean-up-record)): what was removed,
+  how, where it went and, for raw files, where to copy them back from. The
+  log under the table lists each file handled. The datasets' manifests are
+  rewritten (they record the sorting and `.bin` on disk), the Datasets table
+  and the Review tab follow, and the preview is made again.
+- After raw files are removed, **Scan** the project again: those datasets are
+  no longer recordings and drop out of it. Their outputs are unaffected, so
+  the Review tab, the analysis app and anything else that reads the output
+  files keep working. To bring a recording back, copy it again on the
+  [Copy](Copy-Tab#copy) tab: with **If it exists** = `resume` only the missing files
+  are copied.
+
+The tick boxes, **Removed files go** with its folder, and Show the files that
+remain are preferences.
+
+---

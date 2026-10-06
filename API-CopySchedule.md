@@ -9,7 +9,7 @@ sch = CopySchedule;                                              % this Windows 
 sch = CopySchedule(Folder="C:\tmp\sched", TaskName="\ephys_analysis_test\t");   % another one
 ```
 
-`Folder` defaults to `%LOCALAPPDATA%\ephys_analysis\copy_schedule` and `TaskName` to `\ephys_analysis\Copy sessions (<user>)`, so each Windows user has one schedule. Constructing an object touches nothing on disk or in Task Scheduler.
+`Folder` defaults to `%LOCALAPPDATA%\ephys_analysis\copy_schedule` (`CopySchedule.defaultFolder()`) and `TaskName` to `\ephys_analysis\Copy sessions (<user>)` (`CopySchedule.defaultTaskName()`, in the Task Scheduler folder `CopySchedule.TaskFolder`), so each Windows user has one schedule. Constructing an object touches nothing on disk or in Task Scheduler. `sch.settingsFile()` and `sch.logFile()` are the paths of `schedule.json` and `copy_schedule.log` in `Folder`.
 
 ## Settings
 
@@ -17,9 +17,9 @@ sch = CopySchedule(Folder="C:\tmp\sched", TaskName="\ephys_analysis_test\t");   
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `Subjects` | none | subject IDs (string array); one string of IDs separated by commas, semicolons or spaces also works |
+| `Subjects` | none | subject IDs and patterns (string array), searched as `findCopySessions` searches them: `"SUBJ-ID-12*"` is every subject whose folder name starts `SUBJ-ID-12`, `"*"` every subject. One string separated by commas, semicolons or spaces also works; with `*` among them it is `*`. Each run looks at the subject folders on the source again, so a new subject that matches is copied from the first run after its folder appears |
 | `EpsychRoot`, `DestRoot` | `S:/RIG3_Backup_2025/epsych_files/Data`, `D:/EPHYS` | the ePsych source root and the destination, as for [`findCopySessions`](API-Functions#findcopysessions) |
-| `RecordingRoots` | `S:/RIG3_Backup_2025/intan_files/Data` | the roots of the recording folders: a string array, or one string of roots separated by semicolons. Folder names are matched with `findCopySessions`' default `NamePatterns` (Intan RHX and Open Ephys GUI) |
+| `RecordingRoots` | `S:/RIG3_Backup_2025/intan_files/Data` | the roots of the recording folders: a string array, or one string of roots separated by semicolons. Folder names are matched with `findCopySessions`' default `NamePatterns` (Intan RHX, Open Ephys GUI and TDT Synapse blocks) |
 | `MaxLeadMin`, `MaxLagMin`, `MarginSec`, `MinDurationMin` | 10, 2, 30, 2 | the pairing (minutes, minutes, seconds, minutes) |
 | `Verify` | `"size"` | `"size"` \| `"hash"`, as for [`copySessions`](API-Functions#copysessions) |
 | `IfExists` | `"resume"` | `"resume"` \| `"skip"` \| `"error"` |
@@ -64,14 +64,15 @@ The work itself is `out = CopySchedule.copyNew(s)`, which a script can call in i
 
 | Status | Session |
 | --- | --- |
-| `copied`, `already_present`, `failed`, `cancelled` | as `copySessions` reports them |
+| `copied`, `failed`, `cancelled` | as `copySessions` reports them |
+| `already_present` | as `copySessions` reports it, or left alone by the run: a session copied before, whose `session_manifest.json` records a finished copy or from which Clean up removed files (it holds a `<Name>_cleanup.json`). It is left as it is even when files are missing from it: copying files back is done on the Copy tab. A recording copied on its own before its ePsych file existed is the exception: once it pairs, the run adds the ePsych file |
 | `skipped` | its source changed within `QuietMin`, or another copy batch is writing its folder at that moment |
 | `ambiguous` | an ambiguous pairing: never copied automatically |
 | `unpaired` | recording only or ePsych only, unless `IncludeUnpaired` |
 | `needs_stitching` | a paired recording with an ePsych-only file that starts during it (between its start and its start plus its duration), and that file: ePsych was restarted, and the files are to be stitched by hand |
 | `stitched_by_hand` | its destination was copied by hand as a stitched session (`session_manifest.json` has `pairingStatus` `"stitched"`); copying the paired row would add a second behavior file to the folder |
 
-`CopySchedule.countText(out.Sessions.Status)` gives the one-line count, e.g. `2 copied, 3 ambiguous, 2 unpaired.`
+`CopySchedule.countText(out.Sessions.Status)` gives the one-line count, e.g. `2 copied, 3 ambiguous, 2 unpaired.`, and `CopySchedule.subjectText(s.Subjects)` the subjects in words (`"every subject"` for `"*"`).
 
 ## The task
 
@@ -155,6 +156,7 @@ Tested by [`test_CopySessions.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`n = defaultTaskName()`](#copyscheduledefaulttaskname) | "\ephys_analysis\Copy sessions (&lt;user&gt;)": one task per Windows user. |
 | [`s = normalize(s)`](#copyschedulenormalize) | Settings with the defaults filled in, types fixed and values checked. |
 | [`code = runTask(file)`](#copyscheduleruntask) | One scheduled run, as the task runs it: returns MATLAB's exit code. |
+| [`t = subjectText(subjects)`](#copyschedulesubjecttext) | The Subjects setting in words: "SUBJ-ID-1255, SUBJ-ID-13*", or "every subject" for "\*". |
 | [`xml = taskXml(s, taskName, settingsFile)`](#copyscheduletaskxml) | The Task Scheduler definition (XML, schema 1.2) of a schedule. |
 | [`p = uncPath(p)`](#copyscheduleuncpath) | A path on a mapped network drive, spelled with the share's UNC path. |
 
@@ -192,7 +194,7 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
 
     sch = CopySchedule;                   % this Windows user's schedule
     s = CopySchedule.defaults();
-    s.Subjects = "SUBJ-ID-1255";
+    s.Subjects = "SUBJ-ID-1255";          % or "SUBJ-ID-12*", or "*" for every subject
     sch.save(s);                          % write the settings, create the task
     st = sch.status();                    % the task, its next run, the last run
     sch.startNow();                       % a run now, in the background
@@ -203,16 +205,24 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
   What a run copies. For each subject, the sessions of the days
   [today - LookBackDays + 1, today] are found and paired as Find sessions
   pairs them, and the paired ones are copied (IncludeUnpaired adds the
-  recording-only and ePsych-only ones) with IfExists and Verify as set: a
-  session already copied is recognised by its sizes and left alone, and
-  one copied part way is completed. A run leaves alone, and reports:
+  recording-only and ePsych-only ones) with IfExists and Verify as set:
+  one whose copy did not finish (cancelled, failed, or cut off) is
+  completed. A run leaves alone, and reports:
+    already_present   a session copied before: its session_manifest.json
+                      records a finished copy, or Clean up removed files
+                      from it (its <Name>_cleanup.json). It is left as it
+                      is even when files are missing from it: copying
+                      files back is done on the Copy tab. A recording
+                      copied on its own before its ePsych file existed
+                      is not: once it pairs, the run adds the ePsych file
     ambiguous         a pairing that is ambiguous (never copied
                       automatically, as on the Copy tab)
     needs_stitching   a paired recording with another ePsych file that
                       starts during it: ePsych was restarted, and the
                       files are to be stitched by hand on the Copy tab
     stitched_by_hand  a session whose copy was made by hand, stitched
-                      (its session_manifest.json says so)
+                      (its session_manifest.json says so), with the
+                      ePsych files it was stitched from
     unpaired          a recording-only or ePsych-only session, unless
                       IncludeUnpaired
     skipped           a session whose source changed within the last
@@ -221,12 +231,19 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
                       at that moment (copySessions); a later run takes it
 
   Settings (CopySchedule.defaults)
-    Subjects          subject IDs (string array)
+    Subjects          subject IDs and patterns (string array), searched as
+                      findCopySessions searches them: "SUBJ-ID-12*" is
+                      every subject whose folder name starts SUBJ-ID-12,
+                      "*" every subject. Each run looks at the subject
+                      folders on the source again, so a new subject that
+                      matches is copied from the first run after its
+                      folder appears
     EpsychRoot, DestRoot
     RecordingRoots    roots of the recording folders (string array, or one
                       string of them separated by semicolons); the folder
                       names are matched with findCopySessions' default
-                      NamePatterns (Intan RHX and Open Ephys GUI)
+                      NamePatterns (Intan RHX, Open Ephys GUI and TDT
+                      Synapse blocks)
     MaxLeadMin, MaxLagMin, MarginSec, MinDurationMin
                       pairing, as findCopySessions (minutes / seconds)
     Verify            "size" (default) | "hash"
@@ -270,7 +287,7 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
     task.xml            the task definition, as created
     startup.m           see above
 
-  See also findCopySessions, copySessions, EphysPreprocessingApp.
+  See also findCopySessions, copySessions, EphysPipelineApp.
 
 Constructor:
   This Windows user's schedule, or one elsewhere (for tests).
@@ -298,10 +315,11 @@ One run's work, in this MATLAB: find the new sessions and copy them.
 <details><summary>Help text</summary>
 
 ```text
-  OUT = CopySchedule.copyNew(S) searches each subject of S over
-  the last S.LookBackDays days and copies what a scheduled run
-  copies (see the class help). It asks nothing and opens nothing.
-  OUT has
+  OUT = CopySchedule.copyNew(S) searches the subjects of S (the
+  IDs, and the subject folders its patterns match now) over the
+  last S.LookBackDays days and copies what a scheduled run copies
+  (see the class help), one subject after another. It asks
+  nothing and opens nothing. OUT has
     Days      [first last] day searched
     Sessions  table (Subject, Session, DestDir, Status, Message),
               one row per session found; Status is one of
@@ -364,8 +382,9 @@ Settings with the defaults filled in, types fixed and values checked.
 
 ```text
   Errors with CopySchedule:BadSettings naming the first bad value.
-  Subjects may be one string of IDs separated by commas, semicolons
-  or spaces. Fields that are not settings are dropped.
+  Subjects may be one string of IDs and patterns separated by
+  commas, semicolons or spaces; with "*" among them it is "*".
+  Fields that are not settings are dropped.
 ```
 
 </details>
@@ -484,6 +503,14 @@ Whether the task exists, when it runs next and how the last run went.
 ```
 
 </details>
+
+##### CopySchedule.subjectText
+
+```matlab
+t = subjectText(subjects)
+```
+
+The Subjects setting in words: "SUBJ-ID-1255, SUBJ-ID-13*", or "every subject" for "\*".
 
 ##### CopySchedule.taskXml
 

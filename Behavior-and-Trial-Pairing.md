@@ -1,4 +1,4 @@
-Behavior comes from [Epsych2](https://github.com/dstolz/epsych2), which saves one `.mat` per session. The pipeline associates a session with its recording, pairs each trial with an interval of a digital line, and writes both into `<Name>_behavior.mat`. This page covers that from a script. The interactive side is the [Trials tab](Trials-Tab).
+Behavior comes from [Epsych2](https://github.com/dstolz/epsych2), which saves one `.mat` per session. The pipeline associates a session with its recording, pairs each trial with an interval of a digital line, and writes both into `<Name>_behavior.mat`. A TDT block without a session can take its trials from its epocs instead ([below](#tdt-epocs-as-trials)). This page covers that from a script. The interactive side is the [Trials tab](Trials-Tab).
 
 ## Epsych2 session files
 
@@ -33,9 +33,9 @@ end
 | `"time"` | the session whose start time is nearest the recording's acquisition date, within `MaxStartOffsetMin` |
 | `"prefix-then-time"` | prefix first, then time (the default) |
 
-`match` carries `file`, `method`, `candidates`, `ambiguous` and `reason`. In a pipeline run, the `behavior` step does this for every selected dataset ([Project tab](Project-Tab#behavior-epsych2-sessions)).
+`match` carries `file`, `method`, `candidates`, `ambiguous` and `reason`. In a pipeline run, the `behavior` step does this for every selected dataset that has no session yet (all of them with `Behavior.Overwrite`), searching `Behavior.SearchDirs` ([Project tab](Project-Tab#behavior-epsych2-sessions)). An association is kept while its file is not there (the step reports `behavior file missing` and pairs nothing). With `Behavior.Search` off (it is on by default), no folder is searched and nothing is matched: only the sessions already associated, by hand or by a scan, are paired and written, and a dataset without one is reported `no session`.
 
-A session that sits in the recording folder itself needs no matching. `ds.associateFolderBehavior()` sets `BehaviorFile` when none is associated (or its file is gone) and the folder holds exactly one Epsych2 session file at its top level; with none or several it changes nothing. `EphysProject.refresh` calls it for every dataset, so sessions copied by the [Copy tab](Copy-Tab) (which puts the ePsych file in the session folder) are associated by a scan alone.
+A session that sits in the recording folder itself needs no matching. `ds.associateFolderBehavior()` sets `BehaviorFile` when none is associated and the folder holds exactly one Epsych2 session file at its top level. A recorded association is kept, even while its file is not there. With none or several it changes nothing; several warn (`EphysDataset:associateFolderBehavior:SeveralBehaviorFiles`) and name the files. `EphysProject.refresh` calls it for every dataset, so sessions copied by the [Copy tab](Copy-Tab) (which puts the ePsych file in the session folder) are associated by a scan alone.
 
 **Stitched sessions.** When Epsych2 was restarted during one recording, `stitchEpsychSessions` joins the session files into one, in chronological order:
 
@@ -44,7 +44,7 @@ files = ["...\SUBJ-ID-1255_260916T101500.mat" "...\SUBJ-ID-1255_260916T104230.ma
 [Data, Info] = stitchEpsychSessions(files, OutFile=fullfile(recFolder, "SUBJ-ID-1255_260916T101500_stitched.mat"));
 ```
 
-`Data` gains `StitchPart` and `StitchPartTrial`, `TrialIndex` is renumbered `1..N`, and `Info.Stitch.Parts` lists the source sessions. The result is an ordinary session file: the Copy tab writes it as `<first file name>_stitched.mat` in the session folder, and association, pairing and the behavior file treat it like any other. Overlapping sessions, different subjects and already-stitched files are refused.
+`Data` gains `StitchPart` and `StitchPartTrial`, `TrialIndex` is renumbered `1..N`, and `Info.Stitch.Parts` lists the source sessions. The result is an ordinary session file. The Copy tab ([Stitching ePsych files](Copy-Tab#stitching-epsych-files)) writes it as `<earliest file name>_stitched.mat` in the session folder, in place of the individual files, so the folder holds one behavior file and a scan associates it. Association, pairing and the behavior file treat it like any other. Overlapping sessions, different subjects and already-stitched files are refused.
 
 ## Digital lines and polarity
 
@@ -52,22 +52,23 @@ files = ["...\SUBJ-ID-1255_260916T101500.mat" "...\SUBJ-ID-1255_260916T104230.ma
 E = ds.digitalEvents();      % E.events (one field per line), E.Fs, E.nSamples, E.digInNames, E.digInNativeNames
 ```
 
-Events are the **high runs** of each line, as `[k x 2]` onset/offset seconds with `t = row / Fs`. Reading them can mean reading the recording, so they are cached in `<output folder>/<Name>_events.mat`; `Refresh=true` re-reads, `Cache=false` skips the cache. The cache holds the lines under their native names and is keyed by the reader, the files and the sample count.
+Events are the **high runs** of each line, as `[k x 2]` onset/offset seconds with `t = row / Fs`. Reading them can mean reading the recording, so they are cached in `<output folder>/<Name>_events.mat`; `Refresh=true` re-reads, `Cache=false` skips the cache. The cache holds the lines under their native names and is keyed by the reader, the files, their modification times and the sample count.
 
 **Line names.** The lines are named after loading: a `LineNames` entry (`"native=name"`) when there is one, else the custom name (`LabelField = "custom"`) or the native one (`"native"`). Both come from `ds.TrialConfig` (the config's `Signals.LabelField` / `Signals.LineNames`) or can be passed:
 
 ```matlab
 E = ds.digitalEvents(LineNames=["TTL3=Stim" "TTL4=InTrial"]);   % Open Ephys lines are TTL1..TTLn
+E = ds.digitalEvents(LineNames="PC3_=InTrial");                 % TDT lines are the epoc stores
 E = ds.digitalEvents(Relabel=false);                            % keyed by the native names
 ```
 
 Renaming a line never re-reads the recording. `TrialLine` and `InvertedLines` refer to the final names.
 
-**Prefetching.** Reading the lines of many recordings is slow the first time. Calling `digitalEvents` once per dataset fills the caches, so later pairing, the behavior step and the Trials tab take them from disk; this is what the Trials tab's **Prefetch ticked** button does:
+**Prefetching.** Reading the lines of many recordings is slow the first time. Calling `digitalEvents` once per dataset fills the caches, so later pairing, the behavior step and the Trials tab take them from disk; this is what the Trials tab's **Prefetch ticked** button does for every ticked dataset with a trial source:
 
 ```matlab
 for d = P.Datasets
-    if d.BehaviorFile ~= ""; d.digitalEvents(); end
+    if d.behaviorSource() ~= ""; d.digitalEvents(); end   % an Epsych2 session, or TDT epocs
 end
 ```
 
@@ -115,10 +116,12 @@ Settings come from `ds.TrialConfig`: the trial line, inverted lines, the label f
 A pairing is **reviewed, not trusted**. Record your decision:
 
 ```matlab
-ds.setTrialPairing(P, "approved");     % saves the cuts + a fingerprint in the manifest
+[file, saved] = ds.setTrialPairing(P, "approved");   % saves the cuts + a fingerprint in the manifest
 ds.setTrialPairing(P, "unreviewed");
-ds.setTrialPairing([]);                % clear the record
+ds.setTrialPairing([]);                              % clear the record
 ```
+
+`saved` says whether the manifest was written (`writeManifest` warns why when it was not; the record then holds only in this dataset object). An existing `<Name>_behavior.mat` that does not already carry this record is rewritten with `P`, so the status the analysis and the epoch export read from it follows every approval; `file` names it (`""` when there was none to rewrite). No behavior file is created here.
 
 Later calls reuse the recorded cuts while the fingerprint still matches (the session, trial count, trial line, its polarity and the line's intervals). When something changed, the cuts are dropped and the result comes back with `stale = true`.
 
@@ -129,7 +132,24 @@ Later calls reuse the recorded cuts while the fingerprint still matches (the ses
 P.status, P.autoApproved
 ```
 
-It approves and records `P`, marked automatic (`auto_approved` in the manifest, `autoApproved` in the result), only when it is not approved yet, cuts nothing, and the session has as many trials as the trial line has intervals. A count mismatch, and any pairing that needed cuts, is left for review. With `Behavior.AutoApprove` in the config, the behavior step and the Trials tab call it for you; the result row then reads `auto-approved`.
+It approves and records `P`, marked automatic (`auto_approved` in the manifest, `autoApproved` in the result), only when it is not approved yet, cuts nothing, and the session has as many trials as the trial line has intervals (at least one). A count mismatch, and any pairing that needed cuts, is left for review. With `Behavior.AutoApprove` in the config, the behavior step and the Trials tab call it for you; the result row then reads `auto-approved`.
+
+## TDT epocs as trials
+
+A TDT block ([TDT Synapse blocks](Custom-Recording-Formats#tdt-synapse-blocks)) has no Epsych2 session of its own, but its epoc stores can give the trials. When no session is associated and the trial line, by its final name, is one of the block's epoc stores, each epoc of that store is one trial (`ds.behaviorSource()` returns `"epocs"` and the store; an associated Epsych2 session always wins):
+
+```matlab
+cfg = EphysPipelineConfig();
+cfg.Signals.LineNames = "PC3_=InTrial";            % the store that marks the trials, named as the trial line
+ds = EphysDataset("D:\TDT\Tank\SUBJ01-260908-103949");   % a block folder
+ds.TrialConfig = EphysPipelineConfig.trialConfig(cfg);
+[src, store] = ds.behaviorSource()                 % "epocs", "PC3_"
+[trials, info, meta] = ds.readBehavior();          % TrialIndex, the store's values, one column per other store
+P = ds.pairTrials();                               % one to one with the store's own line: "approved"
+ds.behaviorToMat(Pairing=P);
+```
+
+Every other epoc store except `Tick` becomes a parameter column: the value it holds at the trial's onset (`NaN` when none is active). There are no response codes, so a response selection in the analysis raises `selectTrials:NoRespCode`. The pairing matches one to one, so a new result is approved automatically (`autoApproved`). The behavior step pairs and writes these trials as it does a session's (its association row still reports the Epsych2 outcome, `no session` or `unmatched`), and the Trials tab loads them too. Details: [EphysPipeline: Epsych2 sessions](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#epsych2-sessions).
 
 ## Writing the behavior file
 
@@ -156,6 +176,7 @@ for d = P.Datasets
     end
     pr = d.pairTrials(Warn=false);
     pr = d.autoApproveTrialPairing(pr);     % approves matching counts without cuts
+    if ~pr.recorded; d.setTrialPairing(pr, pr.status); end   % record the rest as unreviewed
     if pr.status ~= "approved"
         fprintf("%s: %d trials vs %d intervals - review on the Trials tab\n", ...
             d.Name, pr.nTrials, pr.nIntervals);
@@ -165,9 +186,7 @@ for d = P.Datasets
 end
 ```
 
-In a pipeline run the `behavior` step does all of this, reusing recorded pairings, approving matching ones when `Behavior.AutoApprove` is on, and reporting mismatches as `count mismatch` result rows ([Running pipelines from scripts](Running-Pipelines-from-Scripts)).
-
-> The **standalone** generated script loads and saves the session but does not pair trials. Use a pipeline run, or `pairTrials` as above, when you need the pairing columns.
+In a pipeline run the `behavior` step does all of this, reusing recorded pairings, approving matching ones when `Behavior.AutoApprove` is on, recording the others as unreviewed, and reporting mismatches as `count mismatch` result rows ([Running pipelines from scripts](Running-Pipelines-from-Scripts)). Unlike the loop above, it writes the behavior file of an unapproved pairing too: an unreviewed pairing never blocks the outputs, the review is yours to do. The **standalone** generated script's behavior block does the same as the step: it matches, pairs, auto-approves when the config says so, and writes the behavior file.
 
 ## Related
 

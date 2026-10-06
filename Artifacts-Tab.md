@@ -1,93 +1,301 @@
-The **Artifacts** tab sets up automatic artifact detection and lists the artifact periods you marked by hand. Artifact periods are used by two steps:
+<!-- Generated from documentation/EphysPipelineApp.md ("## Artifacts") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
-- **Sorting** zeroes them in the recording that Kilosort4 sorts: with SpikeInterface `silence_periods`, or in the `.bin` the native engine writes;
-- **Spikes** drops threshold detections inside them.
+# Artifacts
 
-Recording files are never modified.
-
-![Artifacts tab after Detect / Preview](images/app-artifacts-tab.png)
-
-## Two sources of artifact periods
+Artifact periods are stretches of a recording that the steps leave out:
+Sorting erases them in the `.bin` Kilosort4 sorts, Signals in the data it
+derives LFP / MUA / SPIKE from, and Spikes rejects the events inside them or
+erases them before detection ([In a run](#in-a-run)). The recording files are
+never changed. A period comes from one of two sources:
 
 | Source | Where it comes from | Applies |
 | --- | --- | --- |
-| **Manual periods** | dragged on the [Visualize tab](Visualize-Tab) in **Mark Artifacts** mode; saved in the dataset's manifest | always, to Sorting and to Spikes |
-| **Automatic detections** | the detector below, run over the whole recording by the pipeline's `artifacts` step | only when **Enable automatic detection** is on, and only to the steps ticked below it |
+| manual periods | marked by hand on this tab's plot (**Mark artifacts**); saved in the dataset's manifest | always |
+| automatic detections | the detector set up here, run over the whole recording by the pipeline's `artifacts` step | while **Enable automatic detection** is ticked, to the steps ticked under it |
 
-## Automatic detection settings
+![The Artifacts tab after Detect / Preview](images/app-artifacts-tab.png)
 
-| Control | Meaning | Config field |
+The tab holds the automatic detector
+([`EphysDataset.detectArtifacts`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#artifact-detection-and-blanking))
+and the manual periods, after the common reference, in three columns: the
+common reference and the detection settings with the active
+dataset's manual periods below them, the artifact viewer at full height (one
+plot, where the detected artifacts are reviewed and the manual periods
+marked), and two tabs on the right: **Preview** (the preview's summary with
+its per-channel table) and **Selection** (a stretch measured with **Measure**,
+below).
+
+The first panel, *Common reference, for every step (config: Reference)*, is
+the config's `Reference` section, not part of `Artifacts`: every step that
+reads the recording takes the reference, whether or not detection is on, and
+a problem with it colours this tab even while detection is off. It sits here
+because detection is the first of those reads, and the viewer shows the
+referenced signal. The Signals tab picks which derived signals take it.
+
+| Control | Maps to |
+| --- | --- |
+| Reference: *None (as recorded)* / *CAR: common average* / *CMR: common median* | `Reference.Mode` (`"none"` / `"car"` / `"cmr"`), a setting for the whole pipeline: subtract, sample by sample, the mean or median of the good channels from every channel, once, as each step reads the recording - artifact detection, the noise level of the fill, the Kilosort4 `.bin` (Kilosort4's own `do_CAR` is then turned off, so it is not referenced twice), spike detection, the derived signals ticked on the Signals tab (MUA and SPIKE by default, not the LFP), and the Visualize tab's *As the pipeline*. The preview and the viewer show the referenced signal. See [Common reference](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#common-reference-car--cmr) |
+| Good noise (x median): *low* to *high* | `Reference.BadLow`, `BadHigh` (0.3 and 2, Ludwig et al. 2009): a channel whose noise floor lies outside this band, relative to the median across channels, is suggested to stay out of the reference |
+| Left out, **Suggest** | the active dataset's `ReferenceExclude` (written to its manifest): channels kept out of the average, though still referenced. **Suggest** measures each channel's noise floor on a sample of the recording and fills the field (each channel's ratio goes to the log); typing a list marks it set by hand. A list that does not parse changes nothing (an alert says why). A dataset whose list was never set gets the suggestion on its first referenced run or preview. Channels excluded on the Probe tab stay out of the reference too |
+| **Enable automatic detection** | `Artifacts.Enabled`: run automatic detection (manual periods always apply) |
+| Dataset | the active dataset: the one **Detect / Preview** analyzes and whose manual periods are listed |
+| Method, Threshold, RMS window, Stitch gap, Pad, Min channels | `Artifacts.Method`, `Threshold`, `RmsWindowMs`, `MergeGapMs`, `PadMs`, `MinChannels` |
+| High-pass before detecting, High-pass (Hz) | `Artifacts.Filter`, and `FilterCutoff`: a high-pass filter's cut-off, or a band-pass filter's lower edge. `FilterType`, `FilterOrder` and a band's upper edge have no control and keep the config's values; with a low-pass filter (a config written by hand or by a script) the field is off. They apply to runs as well as the preview |
+| Erase with: *Gaussian noise (recording level)* / *Zeros* | `Artifacts.Fill` (`"noise"` / `"zero"`): what replaces the artifact samples, manual periods included. Noise by default - Kilosort4 reads a block of zeros across every channel as a signal discontinuity. Each period becomes a straight line between the signal's levels on either side plus that noise; its level is measured on up to 16 chunks spread over the recording, above `Artifacts.NoiseBandHz` (300 Hz), and `Artifacts.NoiseSeed` makes a rerun repeat; neither has a control here |
+| Erase in sorting (in the .bin Kilosort4 sorts) / Apply in spike detection (reject or erase: Spikes tab) / Erase in the signals (LFP / MUA / SPIKE, before filtering) | `Artifacts.ApplyToSorting`, `ApplyToSpikes`, `ApplyToSignals`: whether the detected artifacts reach those steps (manual periods always do). The signals take any periods only while the Signals tab's *Erase the artifact periods first* is ticked, and spike detection only while the Spikes tab's *Artifact periods* does not ignore them |
+| Cache intervals | `Artifacts.CacheIntervals` (`<Name>_artifacts.json`) |
+| Order channels by probe layout | display only, not saved: the viewer's lanes and the per-channel table in probe order (below). Needs a probe (the dataset's, else the config's default probe), and is ticked by default when there is one |
+| **Detect / Preview** | `analyzeArtifacts` over the active dataset (streamed, read-only; on the process pool when the Run tab's **Parallel** box is ticked): summary + per-channel table, and the detected artifacts in the viewer |
+| Detected artifacts: ◀ / number / ▶, Go to (s), Context (ms), Channels, Shank, Colour by shank, Scale, **Shade artifacts**, **Reset view** | the artifact viewer (display only, below) |
+| **Measure**, the **Selection** tab | display only: a stretch dragged over the plot, scored by every detection method (*Measuring a stretch*, below) |
+| Ctrl+drag on the viewer, **Restore bounds** | the active dataset's `ArtifactAdjustments`: detected artifacts with their onset or offset moved by hand (written to its manifest; *Moving a detected artifact's bounds*, below) |
+| Manual periods table, **Mark artifacts**, **Clear** | the active dataset's `ManualArtifacts` (written to its manifest); **Mark artifacts** marks them on the viewer's plot (*Marking manual periods*, below), **Clear** removes them all |
+
+Changing **Method** replaces the threshold with the new method's default
+(*Running RMS* 9, *MAD* 8, *Absolute microvolts* / *Common-mode* 1500 µV) when the
+field still holds the previous method's default; a threshold typed for the
+previous method stays. `validate` warns about an *Absolute microvolts* or
+*Common-mode* threshold below 50 µV.
+
+**Detection methods.** Each method flags samples one channel at a time:
+
+| Method | A sample is flagged on a channel when | Threshold in |
 | --- | --- | --- |
-| **Enable automatic detection** | run the detector in the `artifacts` step and use its periods | `Artifacts.Enabled` |
-| **Dataset** | the active dataset, used by **Detect / Preview** and the manual-periods table | |
-| **Method** | how a sample is flagged on one channel (table below) | `Artifacts.Method` |
-| **Threshold** | the number that goes with the method | `Artifacts.Threshold` |
-| **RMS window (ms)** | running-RMS window, *Running RMS* only; `0` = automatic (about 1 ms) | `Artifacts.RmsWindowMs` |
-| **Stitch gap (ms)** | flagged runs separated by at most this much clean signal are joined | `Artifacts.MergeGapMs` |
-| **Pad (ms)** | each period is widened by this much on both sides | `Artifacts.PadMs` |
-| **Min channels** | how many channels must be flagged at the same sample | `Artifacts.MinChannels` |
-| **High-pass before detecting** + **High-pass (Hz)** | detect on a high-passed copy of each chunk (4th-order Butterworth, zero phase) | `Artifacts.Filter`, `FilterCutoff` |
-| **Silence in sorting (SpikeInterface silence_periods)** | automatic periods reach the Sorting step (whichever engine; the label names the SpikeInterface one) | `Artifacts.ApplyToSorting` |
-| **Reject detected spikes inside the periods** | automatic periods reach the Spikes step | `Artifacts.ApplyToSpikes` |
-| **Cache intervals (&lt;Name&gt;_artifacts.json)** | save the detected periods so later runs reuse them | `Artifacts.CacheIntervals` |
-| **Detect / Preview** | runs the detector over the active dataset and shows what it would flag. Writes nothing | |
+| *Running RMS (per-channel SD)* (default) | its running RMS (over **RMS window**; 0 = about 1 ms) is more than *Threshold* robust SDs (1.4826 × MAD of the RMS) above the channel's median RMS | robust SDs |
+| *MAD (per-channel SD)* | \|x − median\| / (1.4826 × MAD) > *Threshold* | robust SDs |
+| *Absolute microvolts* | \|x\| > *Threshold* | µV |
+| *Common-mode (mean)* | \|mean over the channels\| > *Threshold*, on every channel at once. It is measured on the signal as recorded, since a common reference subtracts that very mean | µV |
 
-### Detection methods
+A sample is an artifact when at least **Min channels** channels flag it at
+once (common mode aside). Runs of artifact samples separated by at most
+**Stitch gap** of clean signal are joined, and each run is widened by **Pad**
+on both sides. The channels excluded on the Probe tab take no part. The
+detector works chunk by chunk as it streams the recording: each chunk has its
+own median and MAD, and runs are not joined across chunk boundaries (the
+periods a run uses merge them again). See
+[Artifact detection and blanking](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#artifact-detection-and-blanking).
 
-| Method (on screen) | A sample is flagged on a channel when … | Threshold unit |
-| --- | --- | --- |
-| **Running RMS (per-channel SD)** (default) | the running RMS is more than *Threshold* robust SDs above that channel's median RMS (robust SD = 1.4826 × MAD) | robust SDs (default 9) |
-| **MAD (per-channel SD)** | \|x − median\| / (1.4826 × MAD) > *Threshold* | robust SDs |
-| **Absolute microvolts** | \|x\| > *Threshold* µV | µV |
-| **Common-mode (mean)** | \|mean over channels\| > *Threshold* µV (all channels at once; **Min channels** is ignored) | µV |
+**The preview.** **Detect / Preview** fills the **Preview** tab on the right.
+Its summary gives the settings (method and threshold, RMS window, stitch gap
+and pad, min channels), what was read (duration, channels, samples, rate),
+the samples flagged and their share of the recording, the number of
+intervals, the worst channel, and whether a run applies the detection
+(*applied* while **Enable automatic detection** is ticked). The per-channel
+table lists **Ch**, **Name** (and **Shank** with a probe), **#Samples**
+flagged on that channel and **% of duration**. Those counts come before the
+**Min channels** combination, so they show which channels drive the
+detections. The preview writes nothing.
 
-After flagging, a sample counts as an artifact when at least **Min channels** channels are flagged at once. Runs closer than **Stitch gap** are joined, and every run is padded by **Pad**.
+**Artifact viewer.** After a preview, the middle plot shows one
+detected artifact at a time (◀ / ▶ or type its number), with **Context** ms of
+signal either side (0 = auto: twice the artifact's length, 25 ms to 5 s). It
+draws the signal the detector saw (high-passed when *High-pass before
+detecting* is ticked) for the **Channels** the artifact is largest on, one lane
+each, against recording time (s). Samples a run would remove are
+**red** and those it keeps are **black** (red is what gets replaced: in the
+`.bin` by noise or by zeros as *Erase with* says, in the signals by a straight
+line). The two kinds of period are told apart by colour: detected (automatic)
+artifacts are shaded **orange** and manual periods **purple**, as on the
+Visualize tab, and the one shown has dashed lines at its onset and offset.
+**Shade artifacts** (amber while on) or **S** over the plot turns the shading
+off to show the signal under it; the dashed bounds stay. What counts as removed follows the controls as they are set:
+manual periods always, and detected artifacts only when **Enable automatic
+detection** is ticked together with *Erase in sorting*, *Apply in spike detection* or *Erase in the
+signals*. The line above the plot says which of them apply, and it warns when a detection setting has changed
+since the preview. **Scale** fits the lanes to the whole window, or to the
+kept signal: six robust SDs of the signal outside the artifacts (at most the whole
+window's fit), so the artifact and any leftover of it are clipped and you can
+check that none of it is left on either side. **Manual** takes the lane spacing typed in **Lanes
+(uV)**; otherwise that field shows the spacing drawn, and typing in it switches
+to Manual (0 goes back to fitting). Every built-in reader reads just the
+window shown (an Intan traditional file block by block); a third-party reader
+without random access reads the chunk that holds the artifact once and keeps
+it while you step through that chunk's artifacts. A new active dataset clears
+the viewer.
 
-> **Set the threshold when you switch methods.** The field is sent as-is for every method. With *Absolute microvolts* or *Common-mode*, the default `9` means 9 µV, which flags nearly everything. Values in the hundreds or thousands of µV are typical for those methods.
+**Go to (s)** shows a stretch of the recording instead of an artifact: from
+the time typed, 2 s long (or as wide as the stretch already shown), at most
+10 s and kept inside the recording, drawn as the detector sees it (filtered
+as the last preview, else as the detection settings say). No artifact is
+chosen, so there are no dashed bounds; every detected artifact and manual
+period in it is shaded, and the channels drawn are the ones largest in it.
+It works before any preview, so manual periods can be marked anywhere. On a
+stretch, PgDn / PgUp page to the next / previous stretch as wide and End /
+Home go to the recording's end / start; ◀ / ▶ go back to the detected
+artifacts (the last before the stretch, the first after its start).
 
-The detector works **chunk by chunk** as it streams the recording: each file, or a bounded window of samples. The median and MAD baselines are computed within each chunk, and flagged runs are not joined across chunk boundaries. A detection only one sample long ends where it starts and is dropped.
+**Probe layout.** With a probe (the dataset's, assigned on the Probe tab, else
+the config's default probe), *Order channels by probe layout* is ticked by
+default. The lanes are then drawn as
+the channels sit on the probe: shank by shank, from the top of each shank down
+(larger `yc` first, as the Probe tab draws the probe), with a dotted line
+between shanks. The per-channel table follows the same order and gains a Shank
+column. **Shank** limits the lanes to one shank's channels, and **Channels**
+still picks the ones the artifact is largest on. **Colour by shank** (on by
+default) draws each shank's kept signal in its own colour, named in the
+legend. Removed samples stay red. The probe's `chanMap` values are `.bin`
+rows, as for sorting: recording channel `c` sits at the site whose `chanMap`
+value is `c − 1`
+([`EphysDataset.channelLayout`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#probe-layout)). The detectors
+treat every channel alike, so the order only changes the display. Changing the
+active dataset, assigning it a probe, or, for a dataset without one, changing
+the default probe (an edit, or an opened config) resets the checkbox to its
+default.
 
-## Detect / Preview
+**Scaling and stepping.** The plot's x axis is recording time (s). Keep the pointer over the plot:
 
-**Detect / Preview** streams the active dataset through the detector with the current settings. It shows:
+| Input | Does |
+| --- | --- |
+| wheel (or Shift+wheel) | zoom time about the pointer |
+| Ctrl+wheel (or Ctrl+Shift+wheel) | scale the voltage |
+| drag, ← / → | pan time |
+| Shift+← / Shift+→ | zoom time out / in |
+| ↑ / ↓, + / − | scale the voltage up / down |
+| PgDn or N, PgUp or P | next / previous artifact (with Shift, ten on); on a stretch, the next / previous stretch |
+| End, Home | last / first artifact; on a stretch, the recording's end / start |
+| S, **Shade artifacts** | shading on / off |
+| R, **Reset view** | show the whole window at the Scale fit |
+| Ctrl+drag | move the artifact's onset or offset (below) |
+| drag, click (with **Mark artifacts** on) | mark a manual period; remove the one clicked (below) |
+| M, **Measure** | Measure on / off |
+| drag, click (with **Measure** on) | select a stretch and score it; clear the selection (below) |
+| Esc | turn **Mark artifacts** or **Measure** off |
 
-- **Preview summary**: the method and settings, the duration analyzed, the samples blanked and their percentage, the number of intervals, and the worst channel;
-- a per-channel table: **Ch**, **Name**, **#Samples** flagged on that channel, **% of duration**.
+The voltage scale carries over from one artifact to the next until **Reset
+view** or a new **Scale**; with Manual the voltage keys change **Lanes**.
+The time zoom is kept while the same artifact is
+shown, and a long window is redrawn in finer detail as you zoom in. The
+y-axis label gives the lane spacing in µV and says when larger values are
+clipped. On other tabs the wheel and keys work
+as before (on the Visualize tab, its own shortcuts).
 
-The per-channel counts are before the **Min channels** combination, so they show which channels drive the detections. The preview reads the data but writes nothing. It uses the process pool when **Parallel** is ticked on the [Run tab](Run-and-Flow-Tabs#run-tab); the result is the same either way.
+**Moving a detected artifact's bounds.** Hold **Ctrl** with the pointer over
+the plot: it turns into a left or right
+resize arrow for the shown artifact's bound nearer to it (onset or offset),
+and the plot's own drag-to-pan pauses. Drag with Ctrl held to move that bound.
+The dashed line (and the shading) follow the pointer, on the sample grid and at
+least a sample from the other bound. Letting go of the button records the new
+bounds for the active dataset (`EphysDataset.setArtifactAdjustment`, saved in
+its manifest as `artifact_adjustments`), and the plot redraws what a run would
+remove with them. The title says *bounds moved by hand*, the count says how
+many are moved, dotted grey lines mark where the detector put the bounds, and
+time stays measured from the detected start. **Restore bounds** puts the
+shown artifact back as detected. Moving is refused while a run is under way.
 
-## Manual periods
+A moved artifact is found again by its detected bounds
+(`EphysDataset.adjustArtifacts`). Every step that uses the automatic
+detection takes it with the moved bounds: `artifactIntervals`, the
+pipeline's cached detection (`EphysPipeline.artifactIntervalsFor`; no new
+detection is needed) and the Visualize overlay. When other detection settings
+no longer find the artifact, the adjustment is not applied. It stays in the
+manifest and applies again if those settings come back. `toBin`'s own
+chunk-by-chunk detection (a direct call without `ArtifactIntervals`) cannot
+apply them and warns (`EphysDataset:toBin:AdjustmentsIgnored`).
 
-**Manual periods of &lt;dataset&gt; (N, saved in its manifest)** lists the active dataset's hand-marked periods in recording seconds: **Start (s)**, **End (s)**, **Duration (s)**.
+**Marking manual periods.** Manual periods are marked on the same plot. Turn
+on **Mark artifacts** (left column, under the periods table; amber while on,
+and the pointer is a crosshair) and the left button marks: drag over the plot
+to add the period dragged over (a purple band follows the pointer; it merges
+with the periods it touches and is kept inside the window shown), or click a
+purple period to remove it. A drag shorter than four pixels counts as a
+click. The plot's own drag-to-pan pauses while marking is on; the wheel and
+the arrows still move the view, and Ctrl+drag still moves a detected
+artifact's bound. Mark on an artifact's window, or anywhere with **Go to
+(s)**. The periods go to the dataset's manifest at once, and the table, the
+plot and a Visualize plot of the dataset follow; **Clear** removes them all.
+Marking needs a window drawn, stops by itself when you leave the tab or the
+dataset, and with **Esc**. It is refused while a run is under way. The
+periods table, titled `Manual periods of <Name> (N, saved in its manifest)`,
+lists them in recording seconds: **Start (s)**, **End (s)**, **Duration (s)**.
+Kept in the manifest, they survive a rescan, a new config and a script that
+runs the same recording. The Visualize tab's **Mark manual periods
+(Artifacts tab)** opens this plot on the stretch it shows, with **Mark
+artifacts** on.
 
-- **Edit in Visualize** switches to the [Visualize tab](Visualize-Tab). Plot the dataset there, then turn on **Mark Artifacts**: left-drag adds a period, and a click inside a red period removes it.
-- **Clear** removes all of the active dataset's manual periods.
+**Measuring a stretch.** **Measure** (beside *Shade artifacts*, or **M** over
+the plot; amber while on) turns the same drag into a selection: the stretch
+dragged over is shaded **blue** and scored by every detection method at once
+([`EphysDataset.measureArtifacts`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#artifact-detection-and-blanking)).
+The **Selection** tab on the right comes to the front. It shows:
 
-Overlapping periods are merged. Periods are saved in the manifest as soon as they change, so they survive rescans and restarts and apply in scripts too.
+- a summary: the stretch's span, length and samples, the window it was
+  measured against, and which methods would flag it;
+- one row per method (*Running RMS* with its window, *MAD*, *Absolute*,
+  *Common mode*) giving its peak statistic (robust SDs or µV), its threshold,
+  the channels over it, and the share of the stretch it would flag
+  (*Min channels* applied, no stitching or padding). Rows that would flag are
+  shaded;
+- one row per channel giving RMS z, MAD z, peak, RMS and peak-to-peak µV,
+  sorted by the method chosen on the left. Any column sorts on a click, and
+  that sort is kept for every selection and the next session; right-click →
+  **Clear sort** returns to the method's order ([Sorted tables](App-Overview#sorted-tables)).
+  The channels over its threshold are shaded.
+
+The baselines (median / MAD) are those of the whole window shown, as
+detection takes them over its chunk, so measure on a window with enough clean
+signal around the stretch (a wider **Context**, or **Go to (s)**). The method
+chosen on the left is held to its **Threshold** (marked *(set)*), and the
+others to their defaults. *Min channels*, the RMS window and the channels
+excluded on the Probe tab come from the left too. Editing them re-scores the
+selection. *Common mode* is scored on the signal as recorded, as its detector
+reads it: with a common reference the window is read again unreferenced. A
+reader that cannot read a window leaves it out and the summary says so. A
+click clears the selection, and another window (stepping, paging, a new
+dataset) drops it. **Mark artifacts** and **Measure** are one drag in two
+modes: turning one on turns the other off. Measuring writes nothing, so it
+works during a run too.
 
 ## In a run
 
-The `artifacts` step computes the automatic periods for each ticked dataset and caches them in `<output folder>/<Name>_artifacts.json`. The cache is reused while nothing that affects detection has changed: the artifact settings, the manual periods, and the recording's files and sample count. Otherwise the periods are recomputed. Detection streams the whole recording, so for long recordings the cache saves real time. It also runs on the process pool when **Parallel** is on.
+While **Enable automatic detection** is ticked, the pipeline's `artifacts`
+step runs the detector over each ticked dataset's whole recording and, with
+**Cache intervals**, keeps what it found in
+`<output folder>/<Name>_artifacts.json`. Later steps and runs reuse that
+detection while what decides it is unchanged: the detection settings, the
+common reference, the excluded channels and the recording's files. Otherwise
+they detect again. The manual periods and the bounds moved by hand are
+applied each time the periods are used, so marking a period or moving a bound
+needs no new detection ([artifact cache](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#run)). The step
+runs its chunks on the process pool when the Run tab's **Parallel** box is
+ticked; the periods are the same either way.
 
-Then:
+Each step that reads the recording then takes the manual periods, plus the
+automatic ones when its box above (*Erase in sorting*, *Apply in spike
+detection*, *Erase in the signals*) is ticked:
 
-- **Sorting** silences the manual periods plus the automatic ones (when **Silence in sorting** is on). The list actually used is recorded in `kilosort4/si_config.json` (SpikeInterface engine); with the native engine, the `.bin` sidecar `<Name>.json` records what was zeroed. A dataset whose periods cover more than half the recording is not sorted: Kilosort4 would find no spikes.
-- **Spikes** drops detected events inside the manual periods plus the automatic ones (when **Reject detected spikes inside the periods** is on), provided **Reject events inside artifact periods** is on in the [Spikes tab](Spikes-Tab). Sorted units are not filtered.
+- **Sorting** erases them in the `.bin`, as **Erase with** says. Periods
+  that cover more than half of the recording refuse the dataset, because
+  Kilosort4 would find no spikes. The detection runs in MATLAB before
+  Kilosort4 starts, even for a background run, unless the `artifacts` step
+  or the cache has it already.
+- **Signals** draws a straight line across each before LFP / MUA / SPIKE are
+  derived, and records them in every file, while the Signals tab's *Erase the
+  artifact periods first* is ticked ([Signals](Signals-Tab#signals)). The analysis and
+  Export's epochs (with *Artifact periods: drop*) then leave out the epochs
+  that touch one.
+- **Spikes** rejects the events inside them, or erases them before
+  detection, as the Spikes tab's *Artifact periods* says; with *Ignore them*
+  it detects as though there were none ([Spikes](Spikes-Tab#spikes)).
 
-With automatic detection enabled, a background Sorting run still scans the recording **in MATLAB first**, synchronously, before Python is launched. The cache makes the next launch quick.
+The [Diagram](Run-and-Flow-Tabs#diagram) tab draws this path: the detector's stages, the
+automatic and manual periods, and the steps they reach (orange). A click on
+one of those boxes there opens its setting here.
 
-The [Diagram tab](Run-and-Flow-Tabs#flow-tab) draws this path: the detector stages, the cached intervals, and where the periods go (orange). Click a box there to come back to its setting here.
-
-## Scripting
+## Artifacts from a script
 
 ```matlab
 ds = EphysDataset("D:\EPHYS\SUBJ-ID-1255\SUBJ-ID-1255_260908_103949");
 cfg = ds.ArtifactConfig;  cfg.Enabled = true;  cfg.Method = "rms";  cfg.Threshold = 9;
 ds.ArtifactConfig = cfg;
-S  = ds.analyzeArtifacts();          % the preview: per-channel counts, % of duration, no writes
-ds.addArtifact(120.5, 121.2);        % a manual period, seconds
-ds.writeManifest();                  % persist it
+S  = ds.analyzeArtifacts();          % the preview: per-channel counts, share of the recording; writes nothing
+ds.addArtifact(120.5, 121.2);        % a manual period, in seconds
+ds.writeManifest();                  % save it in the manifest
 iv = ds.artifactIntervals();         % [k x 2] seconds: manual + automatic, merged
 ```
 
-See [Working with datasets](Working-with-Datasets#artifacts) and [API: EphysDataset](API-EphysDataset).
+`ds.ArtifactConfig.Reference` (`"none"`, `"car"`, `"cmr"`) sets the common
+reference. See
+[Artifact detection and blanking](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#artifact-detection-and-blanking)
+and [Common reference](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#common-reference-car--cmr).
+
+More in [Working with datasets](Working-with-Datasets#artifacts) and [API: EphysDataset](API-EphysDataset).

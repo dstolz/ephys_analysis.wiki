@@ -1,4 +1,4 @@
-`DatasetOutputs` is a `handle` class that tracks one dataset's processed files — derived signals, spikes, analysis-toolbox exports (Chronux, FieldTrip), the event-organized epoch export, sorted units, the Epsych2 behavior session, the manifest and the artifact cache — wherever the pipeline wrote them, and loads each one only when its property is read. It reads nothing from the recording itself, so a folder of processed files copied to another machine is enough.
+`DatasetOutputs` is a `handle` class that tracks one dataset's processed files — derived signals, threshold-detected spikes, analysis-toolbox exports (Chronux, FieldTrip, kCSD-python), the event-organized epoch export, the NWB 2 file, sorted units, the Epsych2 behavior session, the manifest and the artifact cache — wherever the pipeline wrote them, and loads each one only when its property is read. It reads nothing from the recording itself, so a folder of processed files copied to another machine is enough.
 
 Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@DatasetOutputs/DatasetOutputs.m). For the shape of each file see [Output files](Output-Files) and [File formats](File-Formats); for the scripting walkthrough see [Loading outputs](Loading-Outputs).
 
@@ -38,27 +38,31 @@ A source that is neither an `EphysDataset` nor a folder string errors `DatasetOu
 
 `refresh()` scans the roots, clearing any cached data first. The roots are `ds.outputFolder()` and `ds.Folder` for a dataset, or the given folder, plus `SearchDirs`; trailing separators are stripped, non-existent folders are dropped, and duplicates are removed case-insensitively. `Roots` shows the result.
 
-In each root it lists every `*.mat` whose name is `Name` alone or `Name` followed by `_`, `-`, `.` or a space (case-insensitively), and classifies each by **the variables it holds**, not by its suffix — so configured `Suffix` values and non-default file names are found. Every file whose name starts with `~` is skipped, which is how in-progress atomic writes (`~<name>.partial.mat`) stay invisible. `<Name>_manifest.json` and `<Name>_artifacts.json` are matched by name.
+In each root it lists every `*.mat` whose name is `Name` alone or `Name` followed by `_`, `-`, `.` or a space (case-insensitively), and classifies each by **the variables it holds**, not by its suffix — so configured `Suffix` values and non-default file names are found. A `*.npz` or `*.nwb` named the same way counts only when the exporter's own record in it names the exporter. Every file whose name starts with `~` is skipped, which is how in-progress atomic writes (`~<name>.partial.mat`) stay invisible. `<Name>_manifest.json` and `<Name>_artifacts.json` are matched by name.
 
-| Kind | Recognised by | Provenance variable | Written by |
+| Kind | Recognised by | Provenance | Written by |
 | --- | --- | --- | --- |
 | `epochs` | `export` + `epochs` | `export` | `exportEpochs` |
 | `chronux` | `export` + (`sp` \| `spDetected`) | `export` | `exportChronux` |
 | `fieldtrip` | `export` + (`event` \| `spike` \| `spikeDetected` \| any `data_*`) | `export` | `exportFieldTrip` |
-| `spikes` | `detected` + `units` + `conversion` | `conversion` | `spikesToMat` |
+| `spikes` | `detected` + `conversion` | `conversion` | `spikesToMat` (threshold detections only) |
 | `extract` | `Y` + `info` | `conversion`, when present | `toMat` (the Signals step) |
 | `behavior` | `behavior` + `conversion` | `conversion` | `behaviorToMat` |
+| `kcsd` | a `.npz` whose `meta` member (JSON) has `tool` `"EphysDataset.exportKCSD"` | `meta` | `exportKCSD` |
+| `nwb` | a `.nwb` whose `/general/notes` (JSON, read with `h5read`) has `tool` `"EphysDataset.exportNWB"` | the notes | `exportNWB` |
 | `manifest` | the file `<Name>_manifest.json` | — | `writeManifest` |
 | `artifacts` | the file `<Name>_artifacts.json` | — | the pipeline's artifact cache |
 
-The tests run in that order, so an epoch export is never mistaken for a Chronux or FieldTrip one, nor a Chronux export for a FieldTrip one. A file whose provenance struct has a non-empty `dataset` field naming a different dataset is dropped, which is what separates `SUBJ-ID-1255_260908_103949` from `SUBJ-ID-1255_260908_103949_b` in a shared folder.
+The `.mat` tests run in that order, so an epoch export is never mistaken for a Chronux or FieldTrip one, nor a Chronux export for a FieldTrip one. A file whose provenance has a non-empty `dataset` field naming a different dataset is skipped, which is what separates `SUBJ-ID-1255_260908_103949` from `SUBJ-ID-1255_260908_103949_b` in a shared folder. Built from a dataset, a file whose provenance `sourceFolder` is another recording's is skipped too (`EphysDataset.isOwnSource`: the dataset's `Folder`, or a folder ending with its `DatasetKey`, so the outputs of a project moved to another drive still count), so of two recordings with the same name (`mouse1/rec`, `mouse2/rec`) neither picks up the other's files. The skipped files are listed in `Foreign`. A file whose variables cannot be listed warns `DatasetOutputs:Unreadable` and is left out.
 
 Everything kept is listed in `Candidates` (`Kind`, `File`, `Signal`, `Modified`, `Bytes`), de-duplicated by path and sorted newest first. When a kind has several files, the newest wins. `Signal` is `LFP`, `MUA`, `SPIKE` or `AUX` for a per-type extract file, and `""` for a combined one.
 
-Two paths are resolved only when they are read, because they may not be `.mat` files under the roots at all:
+Two paths are resolved only when they are read, because they may not be files under the roots at all:
 
-- **`SortingDir`** — the dataset's `sortingResultsDir()` when it holds `params.py` (source `dataset`), else the manifest's `sorting.results_dir` when that holds `params.py` (`manifest`), else the first root under which `EphysDataset.resolvePhyDir` finds a `params.py` (`discovered`).
+- **`SortingDir`** — the dataset's `sortingResultsDir()` when it holds `params.py` or the dataset has a hand-picked `SortingDir` (source `dataset`), else the manifest's `sorting.results_dir` when that holds `params.py` or is recorded as `"manual"` (`manifest`), else the first root under which `EphysDataset.resolvePhyDir` finds a `params.py` (`discovered`). A hand-picked folder stays the path in effect even while it is not there, so a discovered sort never replaces it; reading `Units` then raises `DatasetOutputs:Missing` (`not found at <path>`).
 - **`BehaviorFile`** — the newest discovered `<Name>_behavior.mat` (`discovered`), else the dataset's `BehaviorFile` (`dataset`), else the manifest's `behavior.file` (`manifest`). Both kinds of file load into the same struct.
+
+`ManifestFile` is the dataset's own `<Folder>/<Name>_manifest.json` when it exists (`dataset`), else the newest one discovered.
 
 The scan is a snapshot: call `refresh()` after writing new outputs. Reading any path before the first scan triggers one automatically.
 
@@ -71,6 +75,8 @@ The scan is a snapshot: call `refresh()` after writing new outputs. Reading any 
 | `ChronuxFile` | `chronux` | one file |
 | `FieldTripFile` | `fieldtrip` | one file |
 | `EpochsFile` | `epochs` | one file |
+| `KCSDFile` | `kcsd` | one file (`<Name>_kcsd.npz`) |
+| `NWBFile` | `nwb` | one file (`<Name>.nwb`) |
 | `SortingDir` | `sorting` | a phy results folder |
 | `BehaviorFile` | `behavior` | one file |
 | `ManifestFile` | `manifest` | one file |
@@ -93,22 +99,25 @@ out.pathSource("fieldtrip")   % "manual" | "discovered" | "dataset" | "manifest"
 | `Extract` | every `ExtractFiles` file merged into one `toMat`-shaped struct; where two files hold the same signal, the newer wins |
 | `LFP`, `MUA`, `SPIKE`, `AUX` | the `toMat`-shaped struct of the newest file holding that signal, with `Y` and `info` reduced to it |
 | `Spikes`, `Chronux`, `FieldTrip`, `Epochs` | the file's variables as a struct (`Epochs`: `epochs` and `export`, see [`exportEpochs`](API-EphysDataset#eventepochs-and-exportepochs)) |
+| `KCSD` | the `.npz` arrays (`readNPZ`), `meta` decoded from its JSON; `load("kcsd", "ele_pos", ...)` reads only those members |
+| `NWB` | `file` and `notes` (the decoded JSON the exporter records: `dataset`, `sources`, `provenance`, ...); read the data itself with pynwb, MatNWB or `h5read` |
 | `Units` | the sorted units (below) |
 | `Behavior` | the behavior struct (below) |
 | `Manifest`, `Artifacts` | the decoded JSON |
 
-Each read loads from disk again unless `CacheData` is on. A kind with no file raises `DatasetOutputs:Missing`, whose message lists the roots searched and the property to set instead. Asking a single-signal property for a signal the extract does not hold raises `DatasetOutputs:SignalMissing`.
+Each read loads from disk again unless `CacheData` is on. A kind with no file raises `DatasetOutputs:Missing`, whose message lists the roots searched (or, for a path in effect with nothing there, `not found at <path>`) and the property to set instead. Asking a single-signal property for a signal the extract does not hold raises `DatasetOutputs:SignalMissing`.
 
 | Method | Does |
 | --- | --- |
 | `has(kind)` | true when the file exists — or, for `"sorting"`, when `params.py` exists under the resolved folder |
 | `load(kind, vars...)` | loads only the listed variables, e.g. `out.load("fieldtrip", "data_LFP", "event")`; without `vars` it is the same as reading the property |
 | `readUnits(Name=Value)` | `Units` with reader options (`Groups`, `IncludeNoise`, `Templates`, …) |
-| `signalFile(type)` | the extract file holding a signal, `""` when none |
+| `[W, info] = readWaveforms(unitId, MaxSpikes=)` | at most `MaxSpikes` (100) of a sorted unit's spikes, picked at random (the same ones each time), on its peak channel, cut from the sorted `.bin` by `EphysDataset.readPhyWaveforms` (`W` is `[nt x nSpikes]`); kept with `CacheData`. Its errors pass through (`EphysDataset:readPhyWaveforms:NoDataFile` when the `.bin` is not there); `DatasetOutputs:NoUnit` for an unknown id |
+| `signalFile(type)` | the extract file holding a signal, `""` when none; a combined file's `info` is loaded once per path, size and modification time |
 | `inventory()` | one row per kind |
 | `refresh()`, `clearCache()` | re-scan; free cached data |
 
-`kind` is one of `Kinds` (`extract`, `spikes`, `chronux`, `fieldtrip`, `epochs`, `sorting`, `behavior`, `manifest`, `artifacts`) or one of `SignalTypes` (`LFP`, `MUA`, `SPIKE`, `AUX`); anything else errors `DatasetOutputs:Kind`. `inventory()` returns `Kind`, `Property`, `Path` (several joined with `"; "`), `Source`, `Exists`, `Bytes`, `Modified` and `NumCandidates`; `Bytes` and `Modified` stay `NaN` / `NaT` for `sorting`, which is a folder.
+`kind` is one of `Kinds` (`extract`, `spikes`, `chronux`, `fieldtrip`, `epochs`, `kcsd`, `nwb`, `sorting`, `behavior`, `manifest`, `artifacts`) or one of `SignalTypes` (`LFP`, `MUA`, `SPIKE`, `AUX`); anything else errors `DatasetOutputs:Kind`. `inventory()` returns `Kind`, `Property`, `Path` (several joined with `"; "`), `Source`, `Exists`, `Bytes`, `Modified` and `NumCandidates`; `Bytes` and `Modified` stay `NaN` / `NaT` for `sorting`, which is a folder.
 
 Displaying the object shows the paths only. It never loads data.
 
@@ -152,8 +161,10 @@ end
 | `DatasetOutputs:Pin` | more than one path assigned to a kind that takes one |
 | `DatasetOutputs:Kind` | an unknown kind passed to `has`, `load` or `pathSource` |
 | `DatasetOutputs:SignalMissing` | `LFP` / `MUA` / `SPIKE` / `AUX` read from an extract that lacks it |
+| `DatasetOutputs:NoUnit` | `readWaveforms` with a unit id the sort does not have |
+| `DatasetOutputs:Unreadable` | *warning*: a file, its provenance, a combined extract's `info` or the manifest cannot be read |
 
-Reads that fail deeper down keep their own identifiers: `EphysDataset:unitIdentity:*` and `EphysDataset:readPhyUnits:*` from unit reading, `readEpsychSession:*` from an unreadable Epsych2 session.
+Reads that fail deeper down keep their own identifiers: `EphysDataset:unitIdentity:*` and `EphysDataset:readPhyUnits:*` from unit reading, `EphysDataset:readPhyWaveforms:*` from waveforms, `readNPZ:*` from a kCSD archive, `readEpsychSession:*` from an unreadable Epsych2 session.
 
 Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_DatasetOutputs.m); see [Testing](Testing).
 
@@ -172,12 +183,15 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 | `CacheData` | `(1,1) logical` = `false` |  | keep loaded data in memory |
 | `Dataset` | = `[]` | SetAccess=protected | the EphysDataset, when built from one |
 | `Candidates` | `table` = `DatasetOutputs.emptyCandidates()` | SetAccess=protected | every file found |
+| `Foreign` | `(:,1) string` = `strings(0, 1)` | SetAccess=protected | files named like this dataset's whose provenance names another |
 | `LastRefreshed` | `datetime` = `NaT` | SetAccess=protected |  |
 | `ExtractFiles` |  | Dependent | derived-signal .mat file(s), newest first |
 | `SpikesFile` |  | Dependent | spikesToMat output |
 | `ChronuxFile` |  | Dependent | exportChronux output |
 | `FieldTripFile` |  | Dependent | exportFieldTrip output |
 | `EpochsFile` |  | Dependent | exportEpochs output (event-organized data) |
+| `KCSDFile` |  | Dependent | exportKCSD output (.npz for kCSD-python) |
+| `NWBFile` |  | Dependent | exportNWB output (&lt;Name&gt;.nwb) |
 | `SortingDir` |  | Dependent | Kilosort4 / phy results folder |
 | `BehaviorFile` |  | Dependent | &lt;Name&gt;_behavior.mat, else the Epsych2 session .mat |
 | `ManifestFile` |  | Dependent | &lt;Name&gt;_manifest.json |
@@ -192,15 +206,18 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 | `Chronux` |  | Dependent, SetAccess=private |  |
 | `FieldTrip` |  | Dependent, SetAccess=private |  |
 | `Epochs` |  | Dependent, SetAccess=private |  |
+| `KCSD` |  | Dependent, SetAccess=private |  |
+| `NWB` |  | Dependent, SetAccess=private |  |
 | `Behavior` |  | Dependent, SetAccess=private |  |
 | `Manifest` |  | Dependent, SetAccess=private |  |
 | `Artifacts` |  | Dependent, SetAccess=private |  |
 | `Roots` |  | Dependent, SetAccess=private | folders searched by refresh() |
-| `Kinds` | = `["extract" "spikes" "chronux" "fieldtrip" "epochs" "sorting" "behavior" "manifest" "artifacts"]` | Constant |  |
+| `Kinds` | = `["extract" "spikes" "chronux" "fieldtrip" "epochs" "kcsd" "nwb" "sorting" "behavior" "manifest" "artifacts"]` | Constant |  |
 | `SignalTypes` | = `["LFP" "MUA" "SPIKE" "AUX"]` | Constant |  |
-| `PathProps` | = `["ExtractFiles" "SpikesFile" "ChronuxFile" "FieldTripFile" "EpochsFile" "SortingDir" "BehaviorFile" "ManifestFile" "Arti …` | Constant, Access=private |  |
+| `PathProps` | = `["ExtractFiles" "SpikesFile" "ChronuxFile" "FieldTripFile" "EpochsFile" "KCSDFile" "NWBFile" "SortingDir" "BehaviorFile" …` | Constant, Access=private |  |
 | `Pinned` | = `struct('extract', string.empty(1,0), 'spikes', string.empty(1,0), 'chronux', string.empty(1,0), 'fieldtrip', string.empt …` | Access=private |  |
 | `Cache` | = `[]` | Access=private |  |
+| `InfoSignals` | = `[]` | Access=private | combined extract file -&gt; the signal types its info holds (signalFile) |
 
 #### Constructor
 
@@ -218,6 +235,7 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 | [`S = load(obj, kind, vars)`](#datasetoutputsload) | Load a kind's data, optionally only some variables. |
 | [`src = pathSource(obj, kind)`](#datasetoutputspathsource) | Where KIND's path comes from. |
 | [`[units, info] = readUnits(obj, varargin)`](#datasetoutputsreadunits) | Sorted units from SortingDir with reader options. |
+| [`[W, info] = readWaveforms(obj, unitId, opts)`](#datasetoutputsreadwaveforms) | A sorted unit's spikes on its peak channel, cut from the sorted data. |
 | [`refresh(obj)`](#datasetoutputsrefresh) | Re-scan the search roots and clear any cached data. |
 | [`f = signalFile(obj, type)`](#datasetoutputssignalfile) | The extract file holding signal TYPE ("" when none). |
 
@@ -235,9 +253,11 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 | `kind = checkKind(kind)` | private, Static |  |
 | `s = getFooter(obj)` | protected |  |
 | `groups = getPropertyGroups(obj)` | protected | Show paths only; data properties load files. |
+| `types = infoSignals(obj, file)` | private | Signal types the info of a combined extract FILE holds. |
 | `m = manifestStruct(obj)` | private | The decoded manifest, or struct() (never errors). |
 | `missing(obj, kind)` | private |  |
 | `f = newest(obj, kind)` | private |  |
+| `tf = ownsProvenance(obj, p)` | private | False when provenance struct P names another |
 | `pin(obj, kind, f)` | private |  |
 | `[f, src] = resolve(obj, kind)` | private | Path(s) in effect for KIND and where they came from. |
 
@@ -290,21 +310,32 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
   each one by the variables it holds, not by its suffix, so configured
   Signals/Spikes suffixes and output folders are found too:
     extract    Y + info                     (toMat; the Signals step)
-    spikes     detected + units + conversion (spikesToMat)
+    spikes     detected + conversion (spikesToMat)
     chronux    export + sp                   (exportChronux)
     fieldtrip  export + event / spike / data_* (exportFieldTrip)
     epochs     export + epochs               (exportEpochs)
+  and each *.npz named like the dataset by its meta member:
+    kcsd       meta.tool EphysDataset.exportKCSD  (exportKCSD)
+  and each *.nwb named like the dataset by the JSON in its
+  /general/notes:
+    nwb        notes.tool EphysDataset.exportNWB  (exportNWB)
     behavior   behavior + conversion         (behaviorToMat)
-  A file whose provenance struct (conversion / export) names another
-  dataset is skipped. <Name>_manifest.json and <Name>_artifacts.json are
-  found by name. When several files of one kind exist, the newest wins;
-  every candidate is listed in Candidates.
+  A file whose provenance (conversion / export struct, a .npz's meta) names another
+  dataset is skipped and listed in Foreign: another dataset name, or -
+  built from a dataset - another recording folder (sourceFolder, see
+  EphysDataset.isOwnSource), so of two recordings with the same name
+  (mouse1/rec, mouse2/rec) neither picks up the other's files.
+  <Name>_manifest.json and <Name>_artifacts.json are found by name.
+  When several files of one kind exist, the newest wins; every
+  candidate is listed in Candidates.
 
   Search roots: the dataset's outputFolder() and Folder (or FOLDER when
   constructed from a folder), plus SearchDirs, recursively unless
   Recursive=false. Sorted units come from the dataset's
   sortingResultsDir(), else the manifest's sorting.results_dir, else the
-  standard kilosort4 layouts under the roots. BehaviorFile is the
+  standard kilosort4 layouts under the roots; a hand-picked folder (the
+  dataset's SortingDir, or "manual" in the manifest) is kept even while
+  it is not there, so no other sort is used instead. BehaviorFile is the
   <Name>_behavior.mat file; until one has been written it falls back to
   the associated Epsych2 session (the dataset's BehaviorFile, else the
   manifest's behavior.file), which loads into the same struct.
@@ -312,8 +343,8 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
   Manual paths
   ------------
   The path properties (ExtractFiles, SpikesFile, ChronuxFile,
-  FieldTripFile, EpochsFile, SortingDir, BehaviorFile, ManifestFile,
-  ArtifactsFile)
+  FieldTripFile, EpochsFile, KCSDFile, NWBFile, SortingDir, BehaviorFile,
+  ManifestFile, ArtifactsFile)
   always return the path in effect. Assigning one pins it; assigning ""
   returns it to discovery. pathSource(kind) says which applies.
 
@@ -328,6 +359,11 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
                  that signal, with Y / info trimmed to it
     Spikes, Chronux, FieldTrip, Epochs   the file's variables as a struct
                  (Epochs: epochs + export, see EphysDataset.exportEpochs)
+    KCSD         the .npz arrays (readNPZ), meta decoded from its JSON
+                 (see EphysDataset.exportKCSD)
+    NWB          file and notes (the decoded JSON the exporter records:
+                 dataset, sources, provenance); read the data itself
+                 with pynwb or MatNWB (see EphysDataset.exportNWB)
     Units        readSortedUnits (with a dataset) / readPhyUnits defaults
     Behavior     trials, info, meta, file, subject, startTime, nTrials
                  (the EphysDataset.behaviorStruct shape), from
@@ -335,13 +371,14 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
     Manifest, Artifacts   the decoded JSON
   Reading a property whose file is missing raises DatasetOutputs:Missing;
   has(kind) checks first. load(kind, vars...) loads selected variables
-  only, and readUnits(Name=Value) forwards unit-reading options. Set
-  CacheData=true to keep loaded data in memory (clearCache frees it).
+  only, readUnits(Name=Value) forwards unit-reading options, and
+  readWaveforms(unitId) cuts a sorted unit's spikes from the sorted data.
+  Set CacheData=true to keep loaded data in memory (clearCache frees it).
 
   See also EphysDataset.outputs, EphysPipeline.outputsFor, DatasetTracker,
   EphysDataset.toMat, EphysDataset.spikesToMat, EphysDataset.behaviorToMat,
   EphysDataset.exportChronux, EphysDataset.exportFieldTrip,
-  EphysDataset.exportEpochs.
+  EphysDataset.exportEpochs, EphysDataset.exportKCSD, EphysDataset.exportNWB.
 
 Constructor:
   Track the processed files of a dataset or a folder.
@@ -382,7 +419,7 @@ True when the file (or folder) for KIND exists.
 
 ```text
   KIND: "extract" | "spikes" | "chronux" | "fieldtrip" |
-  "epochs" | "sorting" | "behavior" | "manifest" | "artifacts" |
+  "epochs" | "kcsd" | "nwb" | "sorting" | "behavior" | "manifest" | "artifacts" |
   "LFP" | "MUA" | "SPIKE" | "AUX".
 ```
 
@@ -452,8 +489,40 @@ Sorted units from SortingDir with reader options.
 ```text
   [UNITS, INFO] = out.readUnits(Groups=["good" "mua"], ...) takes
   the options of EphysDataset.readSortedUnits (with a dataset) or
-  EphysDataset.readPhyUnits (without one; the manifest's probe
-  file is used for the SpikeInterface channel mapping).
+  EphysDataset.readPhyUnits (without one).
+```
+
+</details>
+
+##### DatasetOutputs.readWaveforms
+
+```matlab
+[W, info] = readWaveforms(obj, unitId, opts)
+```
+
+A sorted unit's spikes on its peak channel, cut from the sorted data.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `unitId` | `(1,1) double` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `MaxSpikes` | `(1,1) double` | `100` | `mustBePositive` |
+
+<details><summary>Help text</summary>
+
+```text
+  [W, INFO] = out.readWaveforms(UNITID, MaxSpikes=N) reads at most N
+  of the spikes of the sorted unit with cluster id UNITID (picked at
+  random, the same ones each time; default 100) on its peak channel
+  (units.ksChannel), with EphysDataset.readPhyWaveforms from the data
+  the sort read: W is [nt x nSpikes] in INFO.units, INFO as
+  readPhyWaveforms returns it. With CacheData they are kept, so a
+  redraw does not read them again. readPhyWaveforms' errors pass
+  through (EphysDataset:readPhyWaveforms:NoDataFile when the sorted
+  .bin is not there); DatasetOutputs:NoUnit when the sort has no
+  such unit.
 ```
 
 </details>
@@ -478,7 +547,8 @@ The extract file holding signal TYPE ("" when none).
 
 ```text
   Per-type files (<...>_LFP.mat) and combined files are searched
-  newest first; a combined file is checked by loading its info.
+  newest first; a combined file is checked by loading its info,
+  once (until the file changes or refresh()).
 ```
 
 </details>
