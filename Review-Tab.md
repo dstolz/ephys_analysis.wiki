@@ -4,8 +4,11 @@
 
 Summarizes a sorted-output folder (the folder holding `params.py`): its units
 per shank and label, their spike counts, rates, quality metrics, positions and
-waveforms. It reads the output as saved and changes nothing but the unit
-notes. Every cluster is shown, `noise` included. A folder
+waveforms. Any sorter's output reads, as long as it is in phy's files:
+Kilosort4's, a SpikeInterface sorter's (written in Kilosort4's layout, see
+[Sorting](Sorting-Tab#sorting)) or a phy-curated copy of either. It reads the output as
+saved and changes nothing but the unit notes. Every cluster is shown,
+`noise` included. A folder
 that belongs to the active dataset (under its folder or output folder, or its
 pinned sorting folder) is read with `EphysDataset.readSortedUnits`, so units
 carry their full labels (`su042_1255_260908T1039`, see
@@ -15,20 +18,46 @@ dataset whose name does not match `Project.NamePattern`, is read with
 
 ![The Review tab with a unit selected](images/app-review-tab.png)
 
-- **Dataset**: the active dataset. Its associated sorted output (else the
-  latest Kilosort4 run the `DatasetTracker` finds) loads when the tab opens
-  and whenever the active dataset changes while it is open. A dataset without
-  sorted output clears the tab, and so does one whose hand-picked
-  sorted-output folder is not there now: the tab says so, and no other sort
-  stands in for it. **Browse...** / **Load** accept any results
-  folder, a dataset folder or a `kilosort4` folder (the folder itself, else
-  its `kilosort4` subfolder). **Open folder in explorer**, **Open in phy**.
+- **Dataset**: the active dataset. Its own sorted output loads when the tab
+  opens and whenever the active dataset changes while it is open: the
+  folder pinned with **Use folder...** on the Sorting tab, else the run
+  folder of the config's **Sorter** (`kilosort4`, or `si_<sorter>`), else
+  its most recently changed sort. A dataset without sorted output clears
+  the tab, and so does one whose hand-picked sorted-output folder is not
+  there now: the tab says so, and no other sort stands in for it (the
+  folder field is emptied, or names the missing folder).
+- **Sort**: every sort the active dataset has, to review any of them. Its
+  own comes first, marked **in use** (the one Export and the analysis
+  read), then each other folder under its output folder that holds a sort
+  (`spike_clusters.npy`): `kilosort4`, `si_<sorter>` for each
+  SpikeInterface sorter run, a [sort sweep](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#unit-quality-metrics)'s variants, a
+  copy. Each item names the folder (relative to the output folder;
+  **pinned** and the full path for a pinned folder elsewhere), its sorter
+  (the run's `settings.json`, else the folder's name) and its number of
+  units. Choosing one loads it for review only: it changes nothing the
+  other steps read. With a pinned folder that is not there, the list still
+  offers the others.
+- **Use this sort** (beside Sort): makes the sort shown the active
+  dataset's sorted output, as **Use folder...** on the Sorting tab does,
+  so Export, the analysis, Visualize's units and phy from the Sorting tab
+  read it, and the list marks it **in use**. The folder is pinned to the
+  dataset (saved in its manifest), except the run folder of the config's
+  **Sorter**, which is the auto association: for it the pin is cleared, as
+  **Use auto** does. A folder from **Browse...** / **Load** that is not one
+  of the dataset's sorts is used only after you confirm. The button is off
+  while no sort is shown or the one shown is already in use.
+- **Browse...** / **Load** accept any sorted-output folder, a dataset
+  folder or a `kilosort4` folder (the folder itself, else its `kilosort4`
+  subfolder); one that is not among the dataset's sorts is added to
+  **Sort** as **other**. **Open folder in explorer**, **Open in phy**.
 - **Summary**: the dataset key and label form (or the folder and why labels
-  are short), Fs, the sorted time (**Sorted:** its length and span), channels,
-  shanks, unit counts by label, total spikes, mean rate over the sorted time,
-  units per shank.
+  are short), the sorter and where the groups come from (curated in phy,
+  Kilosort4's `KSLabel`, or a SpikeInterface sort's `SILabel`: good / mua by
+  the good-unit criteria), Fs, the sorted time (**Sorted:** its length and
+  span), channels, shanks, unit counts by label, total spikes, mean rate
+  over the sorted time, units per shank.
 - **Units table**: Unit, Group (phy's `cluster_group.tsv` when present, else
-  `cluster_KSLabel.tsv`), Shank, Ch (the peak channel's native name, else its
+  `cluster_KSLabel.tsv`, or a SpikeInterface sort's `cluster_SILabel.tsv`), Shank, Ch (the peak channel's native name, else its
   recording channel number), X / Y (µm, the template centre on the probe),
   #Spk, FR (Hz), Amp, Cont%, **QC** (meets the criteria: yes / no), the
   metrics it judges (ISIv: ISI violations ratio, Pres: presence ratio,

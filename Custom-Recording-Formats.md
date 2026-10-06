@@ -3,7 +3,7 @@ Nothing above the reader layer knows about any acquisition system. Three systems
 1. **Convert the recording to the universal binary format** — a flat binary file plus a `recording.json` descriptor. Nothing to program;
 2. **Write a reader class** for the format you already have, so no conversion is needed. See [Extending the pipeline](Extending-the-Pipeline#adding-an-acquisition-reader).
 
-Once a folder is recognized, everything works: scanning, artifacts, sorting with Kilosort4, derived signals, spike detection, exports and the GUI.
+Once a folder is recognized, everything works: scanning, artifacts, sorting with Kilosort4 or a SpikeInterface sorter, derived signals, spike detection, exports and the GUI.
 
 ## The universal binary format
 
@@ -109,7 +109,7 @@ Lines that are active low are handled by naming them in `Signals.InvertedLines` 
 | Scanning, metadata, manifests | yes |
 | Streaming, random access | yes (bounded sample windows) |
 | Artifacts, spike detection, derived signals, exports | yes |
-| Sorting with Kilosort4 | yes: the recording is written to a `.bin` first (`<Name>.bin`, or `<Name>_ks4.bin` next to a data file of that name), at the recording's own resolution when it can be |
+| Sorting with Kilosort4 or a SpikeInterface sorter | yes: the recording is written to a `.bin` first (`<Name>.bin`, or `<Name>_ks4.bin` next to a data file of that name), at the recording's own resolution when it can be |
 | Auxiliary (accelerometer) inputs, board ADC | no: the format has amplifier and digital channels only |
 
 ## Checking a converted recording

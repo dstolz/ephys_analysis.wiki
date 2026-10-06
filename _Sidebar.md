@@ -11,7 +11,7 @@
   - [Trials](Trials-Tab) · pair behavior trials
   - [Probe](Probe-Tab) · probe maps, rules, exclusions
   - [Artifacts](Artifacts-Tab) · detect, mark, common reference
-  - [Sorting](Sorting-Tab) · Kilosort4
+  - [Sorting](Sorting-Tab) · Kilosort4, SpikeInterface sorters
   - [Signals](Signals-Tab) · LFP / MUA / SPIKE
   - [Spikes](Spikes-Tab) · threshold detection
   - [Export](Export-Tab) · toolbox formats, NWB, kCSD

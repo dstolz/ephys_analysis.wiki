@@ -75,7 +75,8 @@ With many recordings, two shortcuts save most of this: tick **Auto approve when 
 2. Open the **Diagram** tab to see what the config will do to the data, step by step. Click any box to jump to its setting.
 3. Open the **Run** tab. The **Steps** list shows which steps the synthetic config enables:
    - behavior, artifacts, signals, spikes and export are on;
-   - sorting is off, because it needs Python.
+   - sorting is off, because it needs Python;
+   - analysis is off, because it needs an analysis config saved from the [analysis app](Analysis-App).
 4. Press **Validate config**. One warning appears (no output root, so outputs go next to each recording). Warnings don't block a run; errors do.
 5. Press **Plan (writes nothing)** to see what each step would do for each dataset.
 6. Tick **Show the run diagram** if you want to watch the steps go by, then press **Run pipeline**.

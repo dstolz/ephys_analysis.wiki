@@ -186,7 +186,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 
 | Method | Description |
 | --- | --- |
-| [`run = activeRun(obj, d)`](#ephyspipelineactiverun) | A Kilosort4 run for dataset D that is queued or still going, [] when none. |
+| [`run = activeRun(obj, d)`](#ephyspipelineactiverun) | A sort run for dataset D that is queued or still going, [] when none. |
 | [`addResult(obj, step, dataset, status, message, output, seconds)`](#ephyspipelineaddresult) | Append one row to Results. |
 | [`[acfg, msg] = analysisConfig(obj, idx)`](#ephyspipelineanalysisconfig) | The Analysis step's EphysAnalysisConfig, set to run on datasets IDX. |
 | [`T = analysisTargets(obj, acfg, idx)`](#ephyspipelineanalysistargets) | What the Analysis step draws and writes for datasets IDX. |
@@ -213,7 +213,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`runArtifacts(obj, opts)`](#ephyspipelinerunartifacts) | Compute (and cache) the artifact intervals of each dataset. |
 | [`runExport(obj, opts)`](#ephyspipelinerunexport) | Analysis-toolbox and epoch files per dataset, one per format |
 | [`runSignals(obj, opts)`](#ephyspipelinerunsignals) | Derived LFP / MUA / SPIKE / AUX .mat for each selected dataset (toMat). |
-| [`runSorting(obj, opts)`](#ephyspipelinerunsorting) | Kilosort4 for each selected dataset. |
+| [`runSorting(obj, opts)`](#ephyspipelinerunsorting) | Kilosort4, or a SpikeInterface sorter, for each selected dataset. |
 | [`runSpikeDetection(obj, opts)`](#ephyspipelinerunspikedetection) | Threshold-detected spikes .mat per dataset (spikesToMat). |
 | [`selectDatasets(obj)`](#ephyspipelineselectdatasets) | DatasetIdx from Project.Selection / Project.Datasets. |
 | [`ds = selected(obj, idx)`](#ephyspipelineselected) | The selected datasets (or the given indices). |
@@ -282,7 +282,8 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
                                   Behavior.Search), pair trials with the
                                   trial line (pairTrials), write the behavior file
     artifacts  runArtifacts       compute + cache artifact intervals
-    sorting    runSorting         Kilosort4 on a .bin (runKilosort)
+    sorting    runSorting         Kilosort4 on a .bin (runKilosort), or a
+                                  SpikeInterface sorter (runSpikeInterface)
     signals    runSignals         derived LFP/MUA/SPIKE/AUX .mat (toMat)
     spikes     runSpikeDetection  threshold-detected spikes .mat (spikesToMat)
     export     runExport          analysis-toolbox / epoch files (Export.Formats)
@@ -350,15 +351,17 @@ Constructor:
 run = activeRun(obj, d)
 ```
 
-A Kilosort4 run for dataset D that is queued or still going, [] when none.
+A sort run for dataset D that is queued or still going, [] when none.
 
 <details><summary>Help text</summary>
 
 ```text
   Looks through PriorRuns and LaunchedRuns for a run writing into
-  D's kilosort4 folder (resultsDir, whose .bin sits beside it)
-  that is not done: queued, or running by its status file
-  (EphysDataset.sortRunState). runSorting skips such a dataset.
+  one of D's sort run folders (resultsDir: kilosort4 or
+  si_<sorter>, in D's output folder, beside the .bin every
+  sorter reads) that is not done: queued, or running by its
+  status file (EphysDataset.sortRunState). runSorting skips such
+  a dataset, whichever sorter the config has now.
 ```
 
 </details>
@@ -465,7 +468,8 @@ Push the config's shared settings onto every dataset.
 <details><summary>Help text</summary>
 
 ```text
-  Sets PythonExe, CondaEnv, ArtifactConfig (the Artifacts and
+  Sets PythonExe, CondaEnv, Sorter (Sorting.Sorter: whose run
+  folder is the dataset's sorted output), ArtifactConfig (the Artifacts and
   Reference sections, EphysPipelineConfig.artifactConfig), TrialConfig,
   ReaderOptions (Acquisition), OutputDir (<OutputRoot>/<Name>, or
   "" - outputs next to the recording - without an output root),
@@ -1332,7 +1336,7 @@ Source: [pipeline/@EphysPipeline/runSignals.m](https://github.com/dstolz/ephys_a
 runSorting(obj, opts)
 ```
 
-Kilosort4 for each selected dataset.
+Kilosort4, or a SpikeInterface sorter, for each selected dataset.
 
 Source: [pipeline/@EphysPipeline/runSorting.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/runSorting.m)
 
@@ -1344,11 +1348,16 @@ Source: [pipeline/@EphysPipeline/runSorting.m](https://github.com/dstolz/ephys_a
 <details><summary>Help text</summary>
 
 ```text
-  EphysDataset.runKilosort writes the recording to a .bin and Kilosort4
-  runs on it, with the config's typed Kilosort4 settings
-  (EphysPipelineConfig.ks4Settings), the dataset's probe (probeFor: its
-  own, else Probe.DefaultProbeFile) and the artifact intervals (manual
-  periods always; the cached automatic detection when
+  With Sorting.Sorter "kilosort4", EphysDataset.runKilosort writes the
+  recording to a .bin and Kilosort4 runs on it, with the config's typed
+  Kilosort4 settings (EphysPipelineConfig.ks4Settings). With a
+  SpikeInterface sorter ("spykingcircus2", ...),
+  EphysDataset.runSpikeInterface writes the same .bin and runs that
+  sorter on it with its parameters (EphysPipelineConfig.siParams), the
+  units labelled by the good-unit criteria (Sorting.Quality), into
+  <output folder>\si_<sorter>. Either way with the dataset's probe
+  (probeFor: its own, else Probe.DefaultProbeFile) and the artifact
+  intervals (manual periods always; the cached automatic detection when
   Artifacts.ApplyToSorting) blanked in the .bin. The manifest is rewritten
   after each launch / completion.
 
@@ -1374,7 +1383,7 @@ Source: [pipeline/@EphysPipeline/runSorting.m](https://github.com/dstolz/ephys_a
   the fewest running runs use (sortingSlot), a blocking run the first.
 
   Skipped ("skipped" rows): a dataset without recording files, one with a
-  Kilosort4 run queued or still going (activeRun: PriorRuns or
+  sort run (of any sorter) queued or still going (activeRun: PriorRuns or
   LaunchedRuns), so its .bin is never rewritten under a running sort,
   one without a probe or whose probe file is not there, and with
   Sorting.SkipExisting one already sorted (also when its hand-picked

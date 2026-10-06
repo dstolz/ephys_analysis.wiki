@@ -1047,6 +1047,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `OutputDir` | `(1,1) string` = `""` |  | output dir for .bin / KS4 results (default = Folder) |
 | `ReaderOptions` | `struct` = `struct()` |  | Reader options: the pipeline config's Acquisition section (e.g. |
 | `SortingDir` | `(1,1) string` = `""` |  | Sorted-output association. |
+| `Sorter` | `(1,1) string` = `"kilosort4"` |  | The sorter whose run folder is the auto sorted output (sortRunDir, sortingResultsDir): |
 | `NamePattern` | `(1,1) string` = `EphysDataset.DefaultNamePattern` |  | Unit identity. |
 | `DatasetKey` | `(1,1) string` = `""` |  |  |
 | `BehaviorFile` | `(1,1) string` = `""` |  | Epsych2 behavioral session file (.mat with Data + Info) associated with this recording. |
@@ -1114,7 +1115,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`tf = isRecordingFile(obj, files)`](#ephysdatasetisrecordingfile) | True when any of FILES (full paths) is one of the recording's own files. |
 | [`p = kilosortDir(obj)`](#ephysdatasetkilosortdir) | Default Kilosort4 run folder (outputFolder/kilosort4). |
 | [`p = kilosortResultsDir(obj)`](#ephysdatasetkilosortresultsdir) | Folder that actually holds the KS4 phy output. |
-| [`result = launchSorting(obj, result, opts)`](#ephysdatasetlaunchsorting) | Start a Kilosort4 run that runKilosort prepared. |
+| [`result = launchSorting(obj, result, opts)`](#ephysdatasetlaunchsorting) | Start a sort run that runKilosort or runSpikeInterface prepared. |
 | [`[labelField, lineNames] = lineNaming(obj, labelField, lineNames)`](#ephysdatasetlinenaming) | LabelField / LineNames, falling back to TrialConfig ("" / []). |
 | [`f = manifestFile(obj)`](#ephysdatasetmanifestfile) | Path to this dataset's JSON manifest (in the folder). |
 | [`m = manifestStruct(obj)`](#ephysdatasetmanifeststruct) | Snapshot of this dataset (metadata, probe, channel |
@@ -1136,11 +1137,13 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`refreshMetadata(obj)`](#ephysdatasetrefreshmetadata) | Fill header metadata for the recording (no data read). |
 | [`requireReader(obj, what)`](#ephysdatasetrequirereader) |  |
 | [`result = runKilosort(obj, opts)`](#ephysdatasetrunkilosort) | Run Kilosort4 on the recording via system(). |
+| [`result = runSpikeInterface(obj, opts)`](#ephysdatasetrunspikeinterface) | Sort the recording with a SpikeInterface sorter via system(). |
 | [`setArtifactAdjustment(obj, detected, bounds)`](#ephysdatasetsetartifactadjustment) | Move a detected artifact's bounds by hand, or put them back. |
 | [`[file, saved] = setTrialPairing(obj, P, status, opts)`](#ephysdatasetsettrialpairing) | Record (or approve) a trial pairing in the manifest. |
 | [`tf = sortingMissing(obj)`](#ephysdatasetsortingmissing) | True when the hand-picked SortingDir holds no sorted output now. |
 | [`p = sortingResultsDir(obj)`](#ephysdatasetsortingresultsdir) | Folder holding the sorted units for this dataset. |
 | [`s = sortingStruct(obj)`](#ephysdatasetsortingstruct) | Manifest block describing the sorted-output association. |
+| [`p = sortRunDir(obj, sorter)`](#ephysdatasetsortrundir) | Run folder of a sorter: where its run files and phy output go. |
 | [`out = spikesToMat(obj, opts)`](#ephysdatasetspikestomat) | Threshold-detect spikes over this recording and save a .mat. |
 | [`plan = streamPlan(obj, opts)`](#ephysdatasetstreamplan) | Reader-agnostic list of streaming chunks (see EphysReader). |
 | [`[bad, info] = suggestReferenceExclude(obj, opts)`](#ephysdatasetsuggestreferenceexclude) | Channels to leave out of the common reference. |
@@ -1162,6 +1165,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`fmt = detectFormat(folder, opts)`](#ephysdatasetdetectformat) | RecordingFormat of the reader that claims FOLDER. |
 | [`s = formatChannelList(ch)`](#ephysdatasetformatchannellist) | Compact a channel vector to "1,3,5-8" form. |
 | [`rows = intervalRows(iv, Fs, nRows)`](#ephysdatasetintervalrows) | The rows of a signal at any rate that periods touch. |
+| [`tf = isSpikeInterfaceSorter(name)`](#ephysdatasetisspikeinterfacesorter) | True for a name runSpikeInterface can run. |
 | [`tf = isTorchDevice(s)`](#ephysdatasetistorchdevice) | Whether S names a torch device a Kilosort4 run can use. |
 | [`iv = mergeIntervals(iv)`](#ephysdatasetmergeintervals) | Sorted union of [k x 2] half-open second intervals. |
 | [`id = nameIdentity(name, pattern)`](#ephysdatasetnameidentity) | Subject and recording start encoded in a dataset name. |
@@ -1183,8 +1187,12 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`saveAtomically(outFile, S, matVersion)`](#ephysdatasetsaveatomically) | save() the fields of S to a temp file, verify, rename. |
 | [`files = signalFiles(file, types)`](#ephysdatasetsignalfiles) | Per-signal-type file names derived from one base file. |
 | [`[share, covered] = silencedFraction(iv, duration)`](#ephysdatasetsilencedfraction) | Share of a recording covered by artifact intervals. |
+| [`label = sorterLabel(sorter)`](#ephysdatasetsorterlabel) | How the logs name a sorter: "Kilosort4", or |
+| [`sorter = sorterOfRunDir(folder)`](#ephysdatasetsorterofrundir) | The sorter of a run folder by its name: "&lt;sorter&gt;" |
+| [`msg = sorterParamsProblem(text)`](#ephysdatasetsorterparamsproblem) | Why TEXT is not a SpikeInterface sorter's |
 | [`n = sortRunProcesses(statusFiles)`](#ephysdatasetsortrunprocesses) | How many processes each background Kilosort4 run has going. |
 | [`[state, message] = sortRunState(statusFile)`](#ephysdatasetsortrunstate) | How a background Kilosort4 run stands. |
+| [`[sorters, info] = spikeInterfaceSorters(opts)`](#ephysdatasetspikeinterfacesorters) | The SpikeInterface sorters installed in a Python. |
 | [`[stopped, message] = stopSortRun(statusFile)`](#ephysdatasetstopsortrun) | Stop a background Kilosort4 run that is going. |
 | [`[units, Q] = unitQualityOf(units, info, opts)`](#ephysdatasetunitqualityof) | Add quality metrics to sorted units, given the recording's length. |
 | [`file = writeUnitNotes(resultsDir, unitIds, notes)`](#ephysdatasetwriteunitnotes) | Save per-unit notes next to a sort (cluster_notes.tsv). |
@@ -1193,18 +1201,22 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 
 | Method | Access | Description |
 | --- | --- | --- |
+| `p = absPath(p)` | private folder | P as an absolute, canonical path (char). |
 | `r = artifactChunk(obj, chunk, chanOrder, filt, det, Fs)` | private folder | Detect artifacts in one streaming chunk (worker body). |
 | `[score, rmsWindowMs] = artifactScore(X, method, Fs, rmsWindowMs)` | private folder | The per-sample statistic an artifact detection method thresholds. |
 | `bg = backgroundCommand(command, logFile, exitFile, launcher, title)` | private folder | Wrap COMMAND to run detached with output redirected to LOG. |
 | `X = bridgeRuns(X, on, off, N, center, ctx, w)` | private folder | Fill each run of rows with a line between its edges (plus noise). |
+| `checkProbeChannels(probeFile, nChanBin, who)` | private folder | Warn when the probe's channel count differs from n_chan_bin. |
 | `[trials, info, meta] = epocBehavior(obj, store)` | private folder | Trials of a TDT block from its epocs, shaped like readEpsychSession's. |
 | `[iv, given] = explicitIntervals(v)` | private folder | Resolve an ArtifactIntervals option. |
 | `R = mapChunks(fcn, names, opts)` | private folder | R{i} = fcn(i) for every chunk, serially or on a process pool. |
 | `r = noiseChunk(obj, chunk, chanOrder, filt, Fs, reference)` | private folder | Per-channel noise level of one streaming chunk (worker body). |
 | `[pool, nWorkers] = parallelChunkPool(plan, nChan, maxWorkers, copies, who)` | private folder | Process pool and in-flight cap for mapping PLAN's chunks. |
 | `refuseRecordingFiles(obj, targets, who)` | private folder | Error before a writer would open one of the recording's files. |
+| `[nChanBin, fsVal, binScale, binRef] = resolveBinMeta(binFile, opts, obj, who)` | private folder | n_chan_bin, fs, units per uV and the common reference |
 | `in = resolveExportInputs(obj, opts, who)` | private folder | Shared input resolution for the export&lt;Format&gt; methods. |
 | `[M, units] = templateConversion(folder, nC)` | private folder | X * M puts [nS x nC] whitened Kilosort4 data in UNITS. |
+| `[derivedFile, nExcluded] = writeExcludedProbe(probeFile, excludeCh, resultsDir, nChanBin, who)` | private folder | Write a probe .json with excludeCh removed from the map. |
 
 #### Method details
 
@@ -2160,10 +2172,12 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
               zero-phase Butterworth band-limiting LFP_bpLoHi and notch
               filters LFP_NotchHz, designed and applied at LFP_Fs. With the
               defaults no filter beyond RESAMPLE's anti-aliasing is applied.
-      Y.MUA   zero-phase 4th-order Butterworth bandpass MUA_bpLoHi (designed
-              and applied at the original rate), rectified (ABS), resampled
-              to MUA_Fs, then moving-mean integrated on that grid with a
-              window of round(MUA_Fs/MUA_IntegrationHz) samples.
+      Y.MUA   zero-phase 4th-order Butterworth bandpass MUA_bpLoHi,
+              rectified (ABS), integrated by a zero-phase 4th-order
+              Butterworth low-pass at MUA_IntegrationHz (both designed and
+              applied at the original rate), then resampled to MUA_Fs
+              (Lakatos et al. 2005, J Neurophysiol 94:1904: 300-5000 Hz,
+              rectified, "integrated down to 1 kHz (sampled at 2 kHz)").
       Y.SPIKE optionally resampled to SPIKE_Fs (Inf = original rate), then a
               zero-phase 4th-order Butterworth bandpass SPIKE_bpLoHi
               designed at SPIKE_Fs.
@@ -2257,7 +2271,8 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
                        the -3 dB points of the designed filter (FILTFILT
                        applies it twice, so they are -6 dB in the output).
     MUA_Fs             Hz  2000
-    MUA_IntegrationHz  Hz  1000
+    MUA_IntegrationHz  Hz  1000  cutoff of the low-pass that integrates the
+                       rectified MUA (<= MUA_Fs/2, < original rate/2)
     MUA_bpLoHi         [low high] Hz  [300 5000]  (high < original rate/2)
     SPIKE_Fs           Hz  Inf (= original rate)
     SPIKE_bpLoHi       [low high] Hz  [300 5000]  (high < SPIKE_Fs/2)
@@ -3664,6 +3679,25 @@ True when any of FILES (full paths) is one of the recording's own files.
 
 </details>
 
+##### EphysDataset.isSpikeInterfaceSorter
+
+```matlab
+tf = isSpikeInterfaceSorter(name)
+```
+
+True for a name runSpikeInterface can run.
+
+<details><summary>Help text</summary>
+
+```text
+  A SpikeInterface sorter name ("spykingcircus2", "tridesclous2",
+  "mountainsort5", ...): a valid identifier, and not
+  "kilosort4", which runKilosort runs natively. Whether the
+  sorter is installed is not checked (spikeInterfaceSorters).
+```
+
+</details>
+
 ##### EphysDataset.isTorchDevice
 
 ```matlab
@@ -3724,7 +3758,7 @@ Folder that actually holds the KS4 phy output.
 result = launchSorting(obj, result, opts)
 ```
 
-Start a Kilosort4 run that runKilosort prepared.
+Start a sort run that runKilosort or runSpikeInterface prepared.
 
 Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/launchSorting.m)
 
@@ -3741,8 +3775,11 @@ Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys
 
 ```text
   RESULT = ds.launchSorting(RESULT) starts the run described by RESULT,
-  the struct ds.runKilosort(Launch=false) returned once every file of the
-  run (the .bin included) was written. Keeping the two apart lets a caller
+  the struct ds.runKilosort(Launch=false) (or runSpikeInterface) returned
+  once every file of the run (the .bin included) was written. RESULT.sorter
+  says which ("kilosort4", else a SpikeInterface sorter): it names the run
+  in the log and the launcher, and says which label files are the
+  sorter's own (below). Keeping the two apart lets a caller
   write a run's files, then start it later: EphysPipeline.runSorting
   waits for a free slot in between, and the app's monitor starts queued
   runs as slots free. runKilosort calls this itself unless
@@ -3764,18 +3801,21 @@ Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys
   they reflect this run only. A background run leaves an empty
   EphysDataset.SortExitMarker beside its status once its process exits
   (EphysDataset.sortRunState). On Windows it is started through a batch
-  file written to the run folder, ks4_launch.cmd, so that paths with & or
+  file written to the run folder, ks4_launch.cmd (si_launch.cmd for a
+  SpikeInterface sorter), so that paths with & or
   ^ in them survive; a launcher that does not start writes the exit marker
   and throws EphysDataset:launchSorting:LaunchFailed.
 
-  Kilosort4 overwrites its own output in the results folder but not the
-  curation of an earlier sort there, and its cluster ids start again at
-  0, so that sort's notes and phy labels would land on unrelated units.
-  They are moved first into <results folder>\previous_<yyyyMMdd_HHmmss>
-  (never deleted): cluster_notes.tsv, phy's cluster_group.tsv (header
-  "cluster_id<TAB>group"; Kilosort4's own copy of cluster_KSLabel.tsv
-  stays), cluster_info.tsv, any other cluster_*.tsv but Kilosort4's
-  cluster_KSLabel / ContamPct / Amplitude, and phy's .phy cache. Phy's
+  Kilosort4 (as run_si.py) overwrites its own output in the results
+  folder but not the curation of an earlier sort there, and its cluster
+  ids start again at 0, so that sort's notes and phy labels would land on
+  unrelated units. They are moved first into <results
+  folder>\previous_<yyyyMMdd_HHmmss> (never deleted): cluster_notes.tsv,
+  phy's cluster_group.tsv (header "cluster_id<TAB>group"; the sorter's own
+  copy of its labels stays), cluster_info.tsv, any other cluster_*.tsv but
+  the sorter's own, and phy's .phy cache. The sorter's own are Kilosort4's
+  cluster_KSLabel / ContamPct / Amplitude, or for a SpikeInterface sorter
+  run_si.py's cluster_SILabel / si_unit_ids / channel_group. Phy's
   merges and splits live in spike_clusters.npy, which the new sort
   replaces. When a file cannot be moved (phy has the folder open), the
   ones already moved go back and EphysDataset:launchSorting:SetAsideFailed
@@ -3785,7 +3825,8 @@ Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys
   wait, background, device, launched (true) and previousDir (the
   previous_* folder, "" when there was nothing to move) set.
 
-  See also EphysDataset.runKilosort, EphysDataset.sortRunState, waitForSortingSlot.
+  See also EphysDataset.runKilosort, EphysDataset.runSpikeInterface,
+  EphysDataset.sortRunState, waitForSortingSlot.
 ```
 
 </details>
@@ -3818,7 +3859,8 @@ Snapshot of this dataset (metadata, probe, channel
 
 ```text
   exclusions, .bin and Kilosort4 output state) ready for jsonencode.
-  The kilosort block describes the run in kilosortDir()
+  The kilosort block describes the run in sortRunDir() (the
+  dataset's Sorter: Kilosort4 or a SpikeInterface sorter)
   (DatasetTracker.kilosortRunAt, as the GUI tables do). The
   associations (probe, sorting, behavior) are written as recorded,
   with "exists" saying whether their file or folder is there now.
@@ -4646,7 +4688,9 @@ Source: [pipeline/@EphysDataset/readPhyUnits.m](https://github.com/dstolz/ephys_
   and per-run scalars: fs, resultsDir, groupSource ("phy" when phy wrote
   cluster_group.tsv, header "cluster_id<TAB>group"; "kilosort" for
   Kilosort's own call, which Kilosort4 also copies to cluster_group.tsv
-  with the header "cluster_id<TAB>KSLabel"; "none"), curated (groupSource
+  with the header "cluster_id<TAB>KSLabel"; "spikeinterface" for
+  runSpikeInterface's good / mua call by the good-unit criteria,
+  cluster_SILabel.tsv and its copy; "none"), curated (groupSource
   is "phy"), labelFile, durationSec (last spike), nChannelsSorted,
   channelMap ([nChanSorted x 1] 1-based recording channels),
   channelMapSource ("manual" | "channel_map.npy" | "identity"), readAt.
@@ -5160,6 +5204,112 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
 
 </details>
 
+##### EphysDataset.runSpikeInterface
+
+```matlab
+result = runSpikeInterface(obj, opts)
+```
+
+Sort the recording with a SpikeInterface sorter via system().
+
+Source: [pipeline/@EphysDataset/runSpikeInterface.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/runSpikeInterface.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Sorter` | `(1,1) string` | `""` |  |
+| `Params` | `(1,1) string` | `""` |  |
+| `Quality` | `(1,1) struct` | `unitQualityCriteria()` |  |
+| `NJobs` | `(1,1) double` | `NaN` |  |
+| `PythonExe` | `(1,1) string` | `""` |  |
+| `CondaEnv` | `(1,1) string` | `""` |  |
+| `ProbeFile` | `(1,1) string` | `""` |  |
+| `ExcludeChannels` | `(1,:) double` | `[]` |  |
+| `BinFile` | `(1,1) string` | `""` |  |
+| `ResultsDir` | `(1,1) string` | `""` |  |
+| `NChanBin` | `(1,1) double` | `NaN` |  |
+| `Fs` | `(1,1) double` | `NaN` |  |
+| `ArtifactIntervals` | `double` | `NaN` |  |
+| `DryRun` | `(1,1) logical` | `false` |  |
+| `Wait` | `(1,1) logical` | `true` |  |
+| `Device` | `(1,1) string` | `""` |  |
+| `Launch` | `(1,1) logical` | `true` |  |
+| `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
+
+<details><summary>Help text</summary>
+
+```text
+  RESULT = ds.runSpikeInterface(Sorter="spykingcircus2") is runKilosort
+  for the sorters SpikeInterface runs (spikeinterface.run_sorter): it
+  writes the same .bin (toBin: the artifact intervals blanked, the common
+  reference applied once), then a settings.json, the sorter's parameters
+  (si_params.json) and a copy of run_si.py into the run folder, and
+  launches run_si.py with a configurable python/conda executable through
+  SYSTEM (not MATLAB's pyenv). The Python needs spikeinterface (with
+  probeinterface) and the sorter. ds.ProbeFile must point to a Kilosort4
+  probe .json (probeMapProblems; refused with
+  EphysDataset:runSpikeInterface:BadProbe before anything is written):
+  run_si.py attaches it to the .bin, its chanMap indexing .bin rows, its
+  kcoords the shanks (channel groups).
+
+  run_si.py writes phy files straight into the run folder, in the layout
+  Kilosort4 leaves, so phy, readPhyUnits, the Review tab, the QC report
+  and the exports read them as they read a Kilosort4 sort:
+  channel_map.npy holds .bin rows, params.py names the .bin, templates.npy
+  is dense and not whitened (whitening_mat_inv.npy is the identity) with
+  the .bin's scale in settings.json (bin_scale), so templates come out in
+  uV, and spike_positions.npy holds each spike's centre of mass. The
+  templates, amplitudes and quality metrics come from a 300 Hz high-pass
+  of the .bin. Each unit is labelled "good" or "mua" by the good-unit
+  criteria (Quality, unitQualityPass's rules, with SpikeInterface's quality
+  metrics) in cluster_SILabel.tsv, copied to cluster_group.tsv with that
+  header (phy's own copy says "group"), as Kilosort4 does with its
+  cluster_KSLabel.tsv. The sorter's working folder (si_work) is deleted
+  once the phy files are written.
+
+  The recording is referenced once: when the .bin carries the common
+  reference (ArtifactConfig.Reference "car" / "cmr"; for a BinFile given,
+  the reference its sidecar records), run_si.py keeps the sorter from
+  adding its own: a do_CAR / car parameter is set false, and the
+  common_reference call of SpikeInterface's internal sorters
+  (spykingcircus2, tridesclous2, lupin, on 32 channels or more) leaves the
+  recording as it is. With Reference "none" the sorter's own is the one.
+
+  RESULT = ds.runSpikeInterface(opts) with name-value options:
+    Sorter         SpikeInterface sorter name (default ds.Sorter);
+                   "kilosort4" is refused: runKilosort runs Kilosort4
+    Params         the sorter's parameters as JSON text, an object
+                   ("" = its defaults). run_si.py merges them over
+                   SpikeInterface's defaults (nested objects key by key)
+                   and drops, with a note in the log, top-level names the
+                   sorter does not have. Written to si_params.json as
+                   given. Text that is not a JSON object is refused with
+                   EphysDataset:runSpikeInterface:BadParams.
+    Quality        good-unit criteria for the labels (default
+                   unitQualityCriteria())
+    NJobs          worker processes SpikeInterface uses (default: the
+                   computer's cores)
+    PythonExe, CondaEnv, ProbeFile, ExcludeChannels, BinFile,
+    ArtifactIntervals, NChanBin, Fs, DryRun, Wait, Device, Launch,
+    Provenance     as for runKilosort; Device is passed on as --device
+                   and not used by the SpikeInterface sorters run here
+    ResultsDir     run folder (default ds.sortRunDir(Sorter):
+                   <output folder>\si_<sorter>)
+
+  run_si.py writes si_status.json (state "done" with num_units and
+  num_good, or "error") in the run folder, its output goes to si_run.log,
+  and a background run is started through si_launch.cmd and leaves
+  EphysDataset.SortExitMarker on exit, so launchSorting, sortRunState,
+  stopSortRun and the app follow it as they follow a Kilosort4 run.
+
+  RESULT has the fields of runKilosort's (sorter is the SpikeInterface
+  sorter; trueProbeFile is probeFile and shankSpacing 0).
+
+  See also EphysDataset.runKilosort, EphysDataset.launchSorting,
+  EphysDataset.spikeInterfaceSorters, EphysDataset.sortRunDir.
+```
+
+</details>
+
 ##### EphysDataset.saveAtomically
 
 ```matlab
@@ -5316,6 +5466,55 @@ Share of a recording covered by artifact intervals.
 
 </details>
 
+##### EphysDataset.sorterLabel
+
+```matlab
+label = sorterLabel(sorter)
+```
+
+How the logs name a sorter: "Kilosort4", or
+
+<details><summary>Help text</summary>
+
+```text
+  "<sorter> (SpikeInterface)".
+```
+
+</details>
+
+##### EphysDataset.sorterOfRunDir
+
+```matlab
+sorter = sorterOfRunDir(folder)
+```
+
+The sorter of a run folder by its name: "&lt;sorter&gt;"
+
+<details><summary>Help text</summary>
+
+```text
+  for si_<sorter> (sortRunDir), else "kilosort4".
+```
+
+</details>
+
+##### EphysDataset.sorterParamsProblem
+
+```matlab
+msg = sorterParamsProblem(text)
+```
+
+Why TEXT is not a SpikeInterface sorter's
+
+<details><summary>Help text</summary>
+
+```text
+  parameters ("" when it is: blank, or a JSON object). NaN and
+  Infinity, which Python's json reads, are accepted.
+```
+
+</details>
+
 ##### EphysDataset.sortingMissing
 
 ```matlab
@@ -5347,7 +5546,8 @@ Folder holding the sorted units for this dataset.
 ```text
   Returns SortingDir when it is set (an explicit association, e.g.
   a phy-curated copy or results sorted on another machine), else
-  the auto-discovered kilosortResultsDir(). Every consumer of
+  the auto-discovered sortRunDir() of the dataset's Sorter (its
+  kilosort4 folder, or si_<sorter>). Every consumer of
   sorted output (Review tab, phy launch, readSortedUnits,
   ChronuxDataset.spikes) goes through this accessor. A SortingDir
   that is not there is still returned (see sortingMissing).
@@ -5367,7 +5567,8 @@ Manifest block describing the sorted-output association.
 
 ```text
   results_dir  SortingDir when set (as recorded, even while it is
-               not there), else the kilosort4 folder once it holds
+               not there), else the Sorter's run folder
+               (sortRunDir: kilosort4, or si_<sorter>) once it holds
                params.py ("" before)
   source       "manual" when SortingDir is set, else "auto"
   exists       true when results_dir holds params.py
@@ -5375,6 +5576,28 @@ Manifest block describing the sorted-output association.
                (EphysDataset.phyCurated)
   num_units    rows of the label table (NaN when none)
   updated      modification time of spike_clusters.npy ("" if none)
+```
+
+</details>
+
+##### EphysDataset.sortRunDir
+
+```matlab
+p = sortRunDir(obj, sorter)
+```
+
+Run folder of a sorter: where its run files and phy output go.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `sorter` | `(1,1) string` | `obj.Sorter` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  P = ds.sortRunDir() is the folder of the dataset's Sorter,
+  P = ds.sortRunDir(SORTER) that of SORTER: kilosortDir() for
+  "kilosort4", else outputFolder/si_<sorter> (runSpikeInterface).
 ```
 
 </details>
@@ -5435,6 +5658,46 @@ How a background Kilosort4 run stands.
   SortExitMarker beside the status file) without writing a
   status is an "error". MESSAGE is the driver's error
   message, or why the run counts as failed ("" otherwise).
+```
+
+</details>
+
+##### EphysDataset.spikeInterfaceSorters
+
+```matlab
+[sorters, info] = spikeInterfaceSorters(opts)
+```
+
+The SpikeInterface sorters installed in a Python.
+
+Source: [pipeline/@EphysDataset/spikeInterfaceSorters.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/spikeInterfaceSorters.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `PythonExe` | `(1,1) string` | `""` |  |
+| `CondaEnv` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [SORTERS, INFO] = EphysDataset.spikeInterfaceSorters(PythonExe=..., CondaEnv=...)
+  runs si_sorters.py (next to this file) with that Python through SYSTEM
+  and returns one element per installed sorter
+  (spikeinterface.sorters.installed_sorters), in name order:
+    name          "spykingcircus2", ...
+    version       the sorter's version ("" when SpikeInterface cannot say)
+    params        its default parameters as indented JSON text, as
+                  SpikeInterface gives them (nested objects and nulls kept)
+    descriptions  table Parameter / Default (JSON text) / Description,
+                  one row per top-level parameter
+  INFO has spikeinterface (its version), python and when (datetime).
+  "kilosort4" is listed when installed; the pipeline runs Kilosort4
+  itself (runKilosort), so the Sorting tab leaves it out.
+
+  Throws EphysDataset:spikeInterfaceSorters:Failed with Python's output
+  when the script does not run (no Python, no spikeinterface).
+
+  See also EphysDataset.runSpikeInterface.
 ```
 
 </details>

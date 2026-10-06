@@ -213,6 +213,7 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | [`v = parseOrderedList(txt, what)`](#ephyspipelineconfigparseorderedlist) | "1-4, 8, 12-10" -&gt; [1 2 3 4 8 12 11 10]. |
 | [`names = parseTokenColumns(txt)`](#ephyspipelineconfigparsetokencolumns) | Project.TokenColumns list text -&gt; string row of token names. |
 | [`s = signalOptions(cfg, opts)`](#ephyspipelineconfigsignaloptions) | Signals section -&gt; EphysDataset.deriveSignals / toMat options. |
+| [`txt = siParams(sorting, sorter)`](#ephyspipelineconfigsiparams) | A SpikeInterface sorter's parameters as JSON text. |
 | [`ch = spikeChannels(sp, ds)`](#ephyspipelineconfigspikechannels) | 1-based channels to detect on for dataset DS ([] = all). |
 | [`tc = trialConfig(cfg)`](#ephyspipelineconfigtrialconfig) | EphysDataset.TrialConfig from the Behavior section |
 | [`validateSuffix(sfx)`](#ephyspipelineconfigvalidatesuffix) | Error (EphysPipelineConfig:SignalsBadSuffix) on file-name characters. |
@@ -841,7 +842,9 @@ Source: [pipeline/@EphysPipelineConfig/normalizeSection.m](https://github.com/ds
   Nullable Kilosort4 parameters (default []) stay [] when empty. The
   fields of RowFields have a scalar default but take a row too
   (Artifacts.FilterCutoff: 300, or [lo hi] for a band-pass), so they are
-  kept as a row.
+  kept as a row. The fields of MapFields (Sorting.SIParams) are maps:
+  every field whose name is a valid identifier is kept, its value a
+  string (one per SpikeInterface sorter).
 
   See also EphysPipelineConfig.defaults, writeJsonFile.
 ```
@@ -1034,6 +1037,29 @@ Source: [pipeline/@EphysPipelineConfig/signalOptions.m](https://github.com/dstol
   FreqList, BadSuffix, ExcludeHandling.
 
   See also EphysDataset.deriveSignals, EphysDataset.toMat.
+```
+
+</details>
+
+##### EphysPipelineConfig.siParams
+
+```matlab
+txt = siParams(sorting, sorter)
+```
+
+A SpikeInterface sorter's parameters as JSON text.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `sorting` | `(1,1) struct` | *(required)* |  |
+| `sorter` | `(1,1) string` | `sorting.Sorter` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  TXT = EphysPipelineConfig.siParams(S) is S.SIParams.<S.Sorter>,
+  SORTER names another sorter; "" (its defaults) when the
+  section has none for it. S is a Sorting section.
 ```
 
 </details>

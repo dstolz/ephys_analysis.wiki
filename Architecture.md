@@ -15,8 +15,8 @@ flowchart TD
     DS["EphysDataset<br/>all processing for one recording"]
     RD["EphysReader<br/>IntanReader · OpenEphysReader · TDTReader · BinaryReader · yours"]
     FILES[("recording files")]
-    OUTS[("outputs: .mat, .npz, .nwb, .json, .bin, kilosort4/")]
-    PY["Python drivers<br/>run_ks4.py · nwb_export.py · probe_tool.py"]
+    OUTS[("outputs: .mat, .npz, .nwb, .json, .bin, kilosort4/, si_*/")]
+    PY["Python drivers<br/>run_ks4.py · run_si.py · si_sorters.py · nwb_export.py · probe_tool.py"]
     EXP["export formats (ExportFormats)<br/>ChronuxDataset · FieldTripExport · eventEpochs · KCSDExport · exportNWB"]
     OUT2["DatasetOutputs · DatasetTracker<br/>find and load what exists"]
     ANA["analysis/<br/>EphysAnalysisApp · Runner · Script"]
@@ -67,7 +67,7 @@ These are deliberate constraints. Keep them when you change the code.
 6. **No backwards compatibility.** Config keys, output shapes and method options change cleanly, with callers, tests and docs updated in the same change. There are no shims or migrations.
 7. **Outputs are written atomically**, so an interrupted or failed run never leaves a complete-looking file.
 8. **`analysis/` depends on `pipeline/`, never the reverse.** The pipeline app's only link to it is **File → Open analysis app...**, which says so when the folder is not on the path.
-9. **Every step reads the recording the same way.** The common reference (the `Reference` section: none, CAR or CMR) is subtracted once as each step reads the recording: artifact detection, the `.bin` (Kilosort4's own `do_CAR` is then off), threshold detection and the derived signals ticked for it (MUA and SPIKE by default). The artifact periods reach every signal derived from the recording: Sorting erases them in the `.bin`, Signals before it filters, Spikes rejects the events in them or erases them first, and the epochs and the analysis drop the epochs that touch one.
+9. **Every step reads the recording the same way.** The common reference (the `Reference` section: none, CAR or CMR) is subtracted once as each step reads the recording: artifact detection, the `.bin` (Kilosort4's own `do_CAR`, or a SpikeInterface sorter's own reference, is then off), threshold detection and the derived signals ticked for it (MUA and SPIKE by default). The artifact periods reach every signal derived from the recording: Sorting erases them in the `.bin`, Signals before it filters, Spikes rejects the events in them or erases them first, and the epochs and the analysis drop the epochs that touch one.
 
 ## Repository layout
 
@@ -82,7 +82,7 @@ These are deliberate constraints. Keep them when you change the code.
 | `pipeline/icons/tabs/` | the pipeline app's tab-strip icons, one `<title>.svg` per tab |
 | `pipeline/pipeline_configs/` | starting-point configs |
 | `pipeline/test_*.m`, `pipeline/testdata/` | the pipeline's test suites ([Testing](Testing)) and their golden values |
-| `pipeline/@EphysDataset/run_ks4.py`, `pipeline/@EphysDataset/nwb_export.py`, `pipeline/@EphysPipelineApp/probe_tool.py` | the Python drivers ([Python drivers](Python-Drivers)) |
+| `pipeline/@EphysDataset/run_ks4.py`, `pipeline/@EphysDataset/run_si.py`, `pipeline/@EphysDataset/si_sorters.py`, `pipeline/@EphysDataset/nwb_export.py`, `pipeline/@EphysPipelineApp/probe_tool.py` | the Python drivers ([Python drivers](Python-Drivers)) |
 | `analysis/` | the analysis module: `@EphysAnalysisConfig`, `@EphysAnalysisRunner`, `@EphysAnalysisScript`, `@EphysAnalysisApp`, the compute / statistics / render / report functions, `PlotAesthetics` and `PlotAestheticsDialog`, and `analysis/test_*.m` |
 | `vendor/` | snapshots of general-purpose utilities from another repository (`Manifest`, `parfor_progress`, `ternary`) |
 | `toolboxes/chronux/` | a bundled copy of Chronux |
@@ -91,7 +91,7 @@ These are deliberate constraints. Keep them when you change the code.
 | `tools/golden/` | Python scripts that produce the tests' golden values from SpikeInterface and statsmodels |
 | repository root | `README.md`, `CHANGELOG.md`, `VERSION` (read by `ephysVersion`), `LICENSE`, `THIRD_PARTY_NOTICES.md`, `CITATION.cff`, `CLAUDE.md`, `addpath_nogit.m`, `matrix2kilosort.m`, `extract_trials.m` and `S_ExampleAnalysis.m` (a walkthrough on a synthetic project) |
 
-A class's methods are declared by signature in the classdef and defined in their own files. `EphysPipelineApp` follows the same pattern with about 320 method files, `EphysAnalysisApp` with about 80. A declaration must match its file's `function` line (the number of inputs and outputs): MATLAB only notices a mismatch when the method is called, so `test_ClassdefDeclarations` compares every declaration in `pipeline/` and `analysis/` with its file.
+A class's methods are declared by signature in the classdef and defined in their own files. `EphysPipelineApp` follows the same pattern with about 340 method files, `EphysAnalysisApp` with about 80. A declaration must match its file's `function` line (the number of inputs and outputs): MATLAB only notices a mismatch when the method is called, so `test_ClassdefDeclarations` compares every declaration in `pipeline/` and `analysis/` with its file.
 
 A design proposal for running the pipeline as queued jobs on a remote machine (`documentation/remote-jobs.md`) is **not implemented**; nothing on these pages depends on it.
 
@@ -114,7 +114,7 @@ sequenceDiagram
     loop each enabled step
         P-->>U: progress event (dataset "", index 0, "starting")
         loop each selected dataset
-            P->>D: the step's method (runKilosort, toMat, spikesToMat, export<Format>, ...), Provenance=
+            P->>D: the step's method (runKilosort / runSpikeInterface, toMat, spikesToMat, export<Format>, ...), Provenance=
             D-->>P: result struct
             P->>P: addResult + progress events
         end
@@ -123,7 +123,7 @@ sequenceDiagram
     P-->>U: Results table
 ```
 
-Steps run in a fixed order: `probe`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export`. Each has a config section, a plan case, a `run<Step>` method and (for most) a GUI tab. Every step sends a `"starting"` event and then reports each dataset as it begins it, so a listener (the Run tab's bars and run diagram) sees every step, even one that reports nothing else.
+Steps run in a fixed order: `probe`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export`, `analysis`. Each has a config section, a plan case, a `run<Step>` method and (for most) a GUI tab. Every step sends a `"starting"` event and then reports each dataset as it begins it, so a listener (the Run tab's bars and run diagram) sees every step, even one that reports nothing else.
 
 **Provenance and run records.** Every file a run writes records the release, git commit and whether the checkout was dirty, MATLAB, host, user, the config and the run id (`ephysProvenance`; `conversion.provenance` / `export.provenance` in a `.mat`, an object in the JSON outputs). The run ends, finished, cancelled or failed, with a record in `<OutputRoot or Root>/pipeline_runs/<runId>_<name>.json`; `EphysAnalysisRunner.run` writes `analysis_runs/<runId>_<name>.json` in its report folder. A pipeline dry run writes no record and no script ([File formats](File-Formats#run-records)).
 
@@ -172,7 +172,7 @@ A step that uses them keeps its per-chunk body in its own private file and retur
 | **Tab strip** | `buildUI` hides the tab group's own headers and draws a strip of buttons, one per tab in `TabList` order (15 tabs, each with an icon `pipeline/icons/tabs/<title>.svg`), coloured by `syncTabStrip`; `Tabs.SelectedTab` stays the source of truth. `styleButtons` gives the main actions their colour roles |
 | **Help** | `helpURL` maps the selected tab to its wiki page (`Run-and-Flow-Tabs#diagram` and `#run` for the Diagram and Run tabs). Those pages are generated from `documentation/EphysPipelineApp.md`, and `tools/wiki/test_gen_pages.py` checks every page and anchor it opens |
 | **Runs** | `runPipeline` builds an `EphysPipeline` over the app's project, sets `ProgressFcn`/`LogFcn`, and runs synchronously; `onPipelineProgress` updates the Run tab's bars, the results table (a row shows as soon as the pipeline adds it) and, when it is shown, the run diagram (`resetRunDiagram` / `updateRunDiagram` / `refreshRunDiagram` feed an HTML page, `runDiagramHTML`). `drawnow limitrate` in the progress handler is what lets **Cancel** be clicked |
-| **Background sorting** | the pipeline starts at most `Sorting.MaxConcurrent` runs at once (`sortingSlot` / `waitForSortingSlot`, each run on the least-used of `Sorting.Devices`) and hands each launched run to the app (`LaunchFcn`), which appends it to `KSRuns`. With **Queue the waiting runs**, the pipeline only writes the run files and hands the prepared runs over (`QueueFcn` → `KSQueue`). A 3 s timer (`pollKSRuns`) tails each log (`readNewLines`), reads `ks4_status.json` (`EphysDataset.sortRunState`, with the `ks4_exit.txt` marker), rewrites the manifest, restates the run's result row (`markKSResult`), starts queued runs as slots free (`launchSorting`) and refreshes the table. **Stop runs...** ends a running run through `EphysDataset.stopSortRun` (its processes killed, its status written as `cancelled`). At close, a queue can be kept for the next session (preference `KeptSortingQueue`, per project root; `restoreKSQueue`), and runs still going are followed again at the next launch (`KeptSortingRuns`) |
+| **Background sorting** | the pipeline starts at most `Sorting.MaxConcurrent` runs at once (`sortingSlot` / `waitForSortingSlot`, each run on the least-used of `Sorting.Devices`) and hands each launched run to the app (`LaunchFcn`), which appends it to `KSRuns`. With **Queue the waiting runs**, the pipeline only writes the run files and hands the prepared runs over (`QueueFcn` → `KSQueue`). A 3 s timer (`pollKSRuns`) tails each log (`readNewLines`), reads `ks4_status.json` or a SpikeInterface run's `si_status.json` (`EphysDataset.sortRunState`, with the `ks4_exit.txt` marker), rewrites the manifest, restates the run's result row (`markKSResult`), starts queued runs as slots free (`launchSorting`) and refreshes the table. **Stop runs...** ends a running run through `EphysDataset.stopSortRun` (its processes killed, its status written as `cancelled`). At close, a queue can be kept for the next session (preference `KeptSortingQueue`, per project root; `restoreKSQueue`), and runs still going are followed again at the next launch (`KeptSortingRuns`) |
 | **Diagram** | `flowChartHTML` / `flowOverviewHTML` call `PipelineDiagram.detail` / `overview`, which need no app. Each box names the app controls behind it, and a click goes to `onFlowNavigate`, which opens that control's tab |
 | **Visualize** | an `EphysTraceViewer` in the tab draws what an `EphysTraceSource` reads (the recording, the Sorting `.bin` or a derived signal, a window at a time); views wider than one read come from an `EphysTraceEnvelope`, built in the background |
 | **Background copy** | `copySessions(..., Background=true)` starts `copy_engine.ps1` detached and returns a job; a timer (`pollCopyJob`) calls `copySessions(job)` to read what the engine reported, and `finishCopyRun` takes over at the end. Scheduled copies run the same function from Windows Task Scheduler (`CopySchedule`) |
@@ -215,7 +215,7 @@ The same rules apply: the app holds no logic the runner lacks, the config round-
 | reading a format | `@IntanReader`, `@OpenEphysReader`, `@TDTReader`, `@BinaryReader`, and `@EphysReader` for the contract |
 | an export format | `EphysPipelineConfig.ExportFormats`, `@EphysDataset/export<Format>.m`, `@EphysPipeline/runExport.m` |
 | a file's contents | the writer in `@EphysDataset` and [File formats](File-Formats) |
-| the sorting pipeline | `@EphysDataset/toBin.m`, `runKilosort.m`, `launchSorting.m` and `run_ks4.py` |
+| the sorting pipeline | `@EphysDataset/toBin.m`, `runKilosort.m`, `launchSorting.m` and `run_ks4.py`; for the SpikeInterface sorters `runSpikeInterface.m`, `run_si.py` and `si_sorters.py` |
 | the common reference, artifact periods | the `Reference` and `Artifacts` sections, `EphysPipelineConfig.artifactConfig(A, R)`, and the `EphysDataset` reference and artifact methods ([EphysDataset](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#common-reference-car--cmr)) |
 | a GUI control | `@EphysPipelineApp/build<Tab>Tab.m` and its `on*` callback |
 | the Diagram tab | `@PipelineDiagram/detail.m` and `overview.m` |

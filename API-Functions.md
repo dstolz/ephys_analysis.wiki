@@ -1065,11 +1065,13 @@ Source: [pipeline/planLocalCleanup.m](https://github.com/dstolz/ephys_analysis/b
                    being written, here or in another MATLAB, and is kept.
   Everything one preprocessing step wrote (the step names of
   EphysPipelineConfig.StepNames), to run the step again or drop it:
-    "sorting"      the dataset's kilosort4 folder (kilosortDir: the sorted
-                   units with their phy curation and unit notes, the run
-                   files and logs, Kilosort4's copy of the recording) and the
+    "sorting"      the dataset's sort run folders: kilosort4 (kilosortDir)
+                   and si_<sorter> of each SpikeInterface sorter it was
+                   sorted with (sortRunDir), holding the sorted units with
+                   their phy curation and unit notes, the run files and
+                   logs, Kilosort4's copy of the recording; and the
                    .bin + .json of toBin. A sorted-output folder associated
-                   by hand (SortingDir, outside kilosort4) was not written by
+                   by hand (SortingDir, outside those) was not written by
                    the step and is kept.
     "signals"      the derived-signal .mat files (toMat)
     "spikes"       the spikes .mat (spikesToMat)
@@ -1822,10 +1824,11 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
               Multiunit envelope derived from the amplifier data using a
               zero-phase 4th-order Butterworth bandpass defined by
               options.MUA_bpLoHi (Hz, designed and applied at origFs),
-              followed by rectification (ABS), resampling of the rectified
-              signal to the MUA sampling grid options.MUA_Fs, and
-              moving-mean integration on that grid with window length
-              round(options.MUA_Fs/options.MUA_IntegrationHz) samples.
+              followed by rectification (ABS), integration by a
+              zero-phase 4th-order Butterworth low-pass at
+              options.MUA_IntegrationHz (also at origFs), and resampling
+              to the MUA sampling grid options.MUA_Fs (Lakatos et al.
+              2005, J Neurophysiol 94:1904).
 
           Y.SPIKE nSamplesSPIKE×nChan single
               Spike-band signal obtained by optional resampling to
@@ -1932,8 +1935,8 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
       Target MUA sampling rate for Y.MUA.
 
   options.MUA_IntegrationHz  scalar Hz      1000
-      Integration rate used to form the MUA envelope. The moving-mean
-      window length is round(options.MUA_Fs/options.MUA_IntegrationHz).
+      Cutoff of the zero-phase low-pass that integrates the rectified
+      MUA. Must be at most options.MUA_Fs/2 and below origFs/2.
 
   options.MUA_bpLoHi         1×2 double Hz  [300 5000]
       Bandpass edges [low high] for MUA extraction at origFs. Must satisfy
@@ -3690,10 +3693,12 @@ Source: [pipeline/findTestSuites.m](https://github.com/dstolz/ephys_analysis/blo
 
 | Helper | Folder | Description |
 | --- | --- | --- |
+| `p = absPath(p)` | `pipeline/@EphysDataset/private` | P as an absolute, canonical path (char). |
 | `r = artifactChunk(obj, chunk, chanOrder, filt, det, Fs)` | `pipeline/@EphysDataset/private` | Detect artifacts in one streaming chunk (worker body). |
 | `[score, rmsWindowMs] = artifactScore(X, method, Fs, rmsWindowMs)` | `pipeline/@EphysDataset/private` | The per-sample statistic an artifact detection method thresholds. |
 | `bg = backgroundCommand(command, logFile, exitFile, launcher, title)` | `pipeline/@EphysDataset/private` | Wrap COMMAND to run detached with output redirected to LOG. |
 | `X = bridgeRuns(X, on, off, N, center, ctx, w)` | `pipeline/@EphysDataset/private` | Fill each run of rows with a line between its edges (plus noise). |
+| `checkProbeChannels(probeFile, nChanBin, who)` | `pipeline/@EphysDataset/private` | Warn when the probe's channel count differs from n_chan_bin. |
 | `[trials, info, meta] = epocBehavior(obj, store)` | `pipeline/@EphysDataset/private` | Trials of a TDT block from its epocs, shaped like readEpsychSession's. |
 | `[iv, given] = explicitIntervals(v)` | `pipeline/@EphysDataset/private` | Resolve an ArtifactIntervals option. |
 | `X = injectSpikes(X, idx, chan, tmpl, peakPos)` | `pipeline/private` | Add tmpl to column chan of X, tmpl(peakPos) landing on each idx. |
@@ -3702,10 +3707,12 @@ Source: [pipeline/findTestSuites.m](https://github.com/dstolz/ephys_analysis/blo
 | `r = noiseChunk(obj, chunk, chanOrder, filt, Fs, reference)` | `pipeline/@EphysDataset/private` | Per-channel noise level of one streaming chunk (worker body). |
 | `[pool, nWorkers] = parallelChunkPool(plan, nChan, maxWorkers, copies, who)` | `pipeline/@EphysDataset/private` | Process pool and in-flight cap for mapping PLAN's chunks. |
 | `refuseRecordingFiles(obj, targets, who)` | `pipeline/@EphysDataset/private` | Error before a writer would open one of the recording's files. |
+| `[nChanBin, fsVal, binScale, binRef] = resolveBinMeta(binFile, opts, obj, who)` | `pipeline/@EphysDataset/private` | n_chan_bin, fs, units per uV and the common reference |
 | `in = resolveExportInputs(obj, opts, who)` | `pipeline/@EphysDataset/private` | Shared input resolution for the export&lt;Format&gt; methods. |
 | `ok = setFileModifiedTime(file, t)` | `pipeline/private` | Set a file's modification time (best effort, via Java). |
 | `[M, units] = templateConversion(folder, nC)` | `pipeline/@EphysDataset/private` | X * M puts [nS x nC] whitened Kilosort4 data in UNITS. |
 | `writeDat(ffn, data, prec)` | `pipeline/private` | Write a flat little-endian binary .dat file (split-format fixture). |
+| `[derivedFile, nExcluded] = writeExcludedProbe(probeFile, excludeCh, resultsDir, nChanBin, who)` | `pipeline/@EphysDataset/private` | Write a probe .json with excludeCh removed from the map. |
 | `writeInfoRHD(ffn, numAmp, Fs, numAux, opts)` | `pipeline/private` | Write a header-only info.rhd for the split layouts (test fixture). |
 | `W = writeOpenEphysBinary(session, meta)` | `pipeline/private` | Streaming writer of an Open Ephys GUI Binary session (test data). |
 | `W = writeOpenEphysLegacy(session, meta)` | `pipeline/private` | Streaming writer of an Open Ephys format session (test data). |

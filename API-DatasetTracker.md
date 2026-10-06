@@ -198,7 +198,7 @@ Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blo
 | `NumBinFiles` |  | Dependent | number of \*.bin files found |
 | `NumKilosortRuns` |  | Dependent | number of kilosort4 output folders found |
 | `NumRecordingFiles` |  | Dependent | total recording files across all recordings |
-| `KilosortMarkers` | = `["spike_clusters.npy", "params.py", "run_ks4.py", "settings.json", "ks4_status.json"]` | Constant | Files whose presence makes a folder a Kilosort4 run folder. |
+| `KilosortMarkers` | = `["spike_clusters.npy", "params.py", "run_ks4.py", "settings.json", "ks4_status.json", "run_si.py", "si_status.json"]` | Constant | Files whose presence makes a folder a sort run folder: |
 
 #### Constructor
 

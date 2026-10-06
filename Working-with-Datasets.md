@@ -37,7 +37,7 @@ ds.PerFile                % per-file header summary
 ds.outputFolder()         % where outputs go (OutputDir, or the recording folder)
 ```
 
-Useful properties to set: `ProbeFile`, `ExcludeChannels`, `ReferenceExclude`, `OutputDir`, `PythonExe`, `CondaEnv`, `Scale` (`.bin` units per µV; `NaN`, the default, keeps the recording's own resolution when it can), `ManualArtifacts`, `ArtifactConfig` (artifact detection, the fill and the common reference), `BehaviorFile`, `TrialConfig`, `NamePattern`, `ReaderOptions`. `ds.writeManifest()` saves the per-recording ones. `EphysDataset(folder, ReaderOptions=cfg.Acquisition)` passes the reader options at construction; assigning a different `ReaderOptions` later drops the reader, so the next access rebuilds it.
+Useful properties to set: `ProbeFile`, `ExcludeChannels`, `ReferenceExclude`, `OutputDir`, `PythonExe`, `CondaEnv`, `Sorter` (`"kilosort4"`, or the SpikeInterface sorter whose run folder is the sorted output), `Scale` (`.bin` units per µV; `NaN`, the default, keeps the recording's own resolution when it can), `ManualArtifacts`, `ArtifactConfig` (artifact detection, the fill and the common reference), `BehaviorFile`, `TrialConfig`, `NamePattern`, `ReaderOptions`. `ds.writeManifest()` saves the per-recording ones. `EphysDataset(folder, ReaderOptions=cfg.Acquisition)` passes the reader options at construction; assigning a different `ReaderOptions` later drops the reader, so the next access rebuilds it.
 
 ### Reading data
 
@@ -151,6 +151,17 @@ EphysDataset.stopSortRun(launched(2).statusFile);                   % end a run 
 ```
 
 Give each run its own GPU, or keep to one at a time: two Kilosort4 runs on one small GPU can run out of its memory.
+
+A sorter that [SpikeInterface](https://spikeinterface.readthedocs.io) runs sorts the same `.bin` through `runSpikeInterface`, which takes `runKilosort`'s options plus `Sorter`, `Params` (JSON text merged over SpikeInterface's defaults), `Quality` (the good-unit criteria its `good` / `mua` labels follow) and `NJobs`. It needs `spikeinterface[full]` in the Python env ([Installation](Installation#optional-spikeinterface-sorters)):
+
+```matlab
+sorters = EphysDataset.spikeInterfaceSorters(PythonExe=ds.PythonExe);   % the installed sorters, with their defaults
+res = ds.runSpikeInterface(Sorter="tridesclous2", DryRun=true);       % settings.json, si_params.json, run_si.py into si_tridesclous2\dryrun
+res = ds.runSpikeInterface(Sorter="spykingcircus2", Params='{"general": {"radius_um": 60}}', Wait=false);
+ds.Sorter = "spykingcircus2";   % sortRunDir() is now si_spykingcircus2, the dataset's sorted output unless SortingDir is set
+```
+
+The run writes phy files in Kilosort4's layout into `ds.sortRunDir(sorter)`, `<output folder>/si_<sorter>/`, with `cluster_SILabel.tsv` for the labels, so `readSortedUnits`, the Review tab and the exports read it as they read a Kilosort4 sort ([Python drivers](Python-Drivers#run_sipy)).
 
 Then read the units from the sorting folder, with their quality metrics:
 

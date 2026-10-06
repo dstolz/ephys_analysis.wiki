@@ -40,10 +40,10 @@ flowchart TD
 | [`EphysPipelineConfig`](API-EphysPipelineConfig) | value | every setting of every step, saved as JSON |
 | [`EphysPipeline`](API-EphysPipeline) | handle | running a config over a project: `plan`, `run`, per-step methods, progress, cancel, run records |
 | [`EphysProject`](API-EphysProject) | handle | finding recordings under a root, refreshing metadata and manifests, dataset keys |
-| [`EphysDataset`](API-EphysDataset) | handle | one recording: reading, the common reference, filtering, artifacts, spike detection, Kilosort4 sorting, unit quality, derived signals, exports, its manifest |
+| [`EphysDataset`](API-EphysDataset) | handle | one recording: reading, the common reference, filtering, artifacts, spike detection, sorting (Kilosort4, or a SpikeInterface sorter), unit quality, derived signals, exports, its manifest |
 | [`EphysReader`](API-Readers) and its subclasses | handle | the acquisition layer: Intan RHD, Open Ephys GUI sessions (Binary, Open Ephys and NWB formats), TDT Synapse blocks, the universal binary format, or your own |
 | [`DatasetOutputs`](API-DatasetOutputs) | handle | finding and loading a dataset's processed files |
-| [`DatasetTracker`](API-DatasetTracker) | handle | a read-only inventory of a folder: recordings, probes, `.bin` files, Kilosort4 runs |
+| [`DatasetTracker`](API-DatasetTracker) | handle | a read-only inventory of a folder: recordings, probes, `.bin` files, sort runs (Kilosort4 and SpikeInterface) |
 | [`ChronuxDataset`](API-ChronuxDataset) | handle | handing data to Chronux functions |
 | [`FieldTripExport`](API-FieldTripExport) | static | building FieldTrip structures |
 | [`KCSDExport`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@KCSDExport/KCSDExport.m) | static | building kCSD-python inputs (electrode positions and LFP) |

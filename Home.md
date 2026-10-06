@@ -7,7 +7,7 @@ A config-driven preprocessing pipeline for extracellular electrophysiology, writ
 - assigns probe maps, by hand or by subject-pattern rules, maps probe sites through the probe package and headstage to recording rows ([channel mapper](API-ChannelMapperApp)), and keeps per-recording channel exclusions;
 - pairs **Epsych2** behavior trials with the trial digital line, with a review-and-approve step (or automatic approval when the counts match);
 - detects artifacts automatically and lets you mark them by hand; every step derived from the recording erases or drops them, and an optional common reference (CAR / CMR) is subtracted once as each step reads the recording;
-- sorts spikes natively with **Kilosort4** (optional; runs in a separate Python environment), with **phy** for curation, and measures each unit's quality (SpikeInterface's metric definitions, with good-unit criteria);
+- sorts spikes natively with **Kilosort4**, or with a sorter that [SpikeInterface](https://spikeinterface.readthedocs.io) runs (optional; runs in a separate Python environment), with **phy** for curation, and measures each unit's quality (SpikeInterface's metric definitions, with good-unit criteria);
 - derives LFP, MUA, spike-band and accelerometer (AUX) signals;
 - detects spikes by threshold, and labels every sorted unit with its subject and recording;
 - exports files shaped for external analysis tools, one file per format: [Chronux](http://chronux.org), [FieldTrip](https://www.fieldtriptoolbox.org/), an event-organized epoch file, [kCSD-python](https://github.com/Neuroinflab/kCSD-python) and [NWB 2](https://www.nwb.org/);
@@ -29,7 +29,7 @@ One JSON config drives the pipeline app (`EphysPipelineApp`), the headless runne
 
 ## The pipeline at a glance
 
-A run executes the enabled **steps** in a fixed order over the selected **datasets** (one dataset = one recording folder): `probe` → `behavior` → `artifacts` → `sorting` → `signals` → `spikes` → `export`. Each step reads the recording or an earlier step's output and writes its own files.
+A run executes the enabled **steps** in a fixed order over the selected **datasets** (one dataset = one recording folder): `probe` → `behavior` → `artifacts` → `sorting` → `signals` → `spikes` → `export` → `analysis`. Each step reads the recording or an earlier step's output and writes its own files.
 
 Every step except `probe` can be switched off. `sorting` needs Python (and the NWB export a Python with pynwb); everything else runs in MATLAB alone.
 
@@ -54,7 +54,7 @@ Every step except `probe` can be switched off. `sorting` needs Python (and the N
 | Everything | MATLAB R2023a or later (developed on R2025a, on Windows; [Platforms](Platforms) says what runs on macOS and Linux) with the **Signal Processing Toolbox** |
 | Response statistics, auROC, automatic bad-channel detection (optional) | Statistics and Machine Learning Toolbox |
 | Parallel chunk processing (optional) | Parallel Computing Toolbox |
-| Spike sorting and the probe designer | A conda environment with Kilosort4, probeinterface and PyTorch (GPU recommended) |
+| Spike sorting and the probe designer | A conda environment with Kilosort4, probeinterface and PyTorch (GPU recommended); `spikeinterface[full]` in it for the SpikeInterface sorters |
 | Manual curation (optional) | A separate `phy` conda environment |
 | NWB export (optional) | A Python with pynwb and nwbinspector |
 | Analysis of the exports (optional) | the tool for each format you export: [Chronux](http://chronux.org) (bundled in `toolboxes/chronux`), [FieldTrip](https://www.fieldtriptoolbox.org/), kCSD-python |

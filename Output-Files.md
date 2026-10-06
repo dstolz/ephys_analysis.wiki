@@ -35,21 +35,28 @@ The Signals, Spikes and Export steps can each send their files to their own **Ou
 ├─ <Name>_kcsd.npz                       export step, kCSD-python (a NumPy archive)
 ├─ <Name>.nwb, <Name>_nwbinspector.json  export step, NWB 2, and nwbinspector's findings
 ├─ <Name>_envelope_<what>.dat            the Visualize tab's min / max envelope of one signal
-├─ <Name>.bin, <Name>.json               sorting step: the recording Kilosort4 sorts, and its sidecar
+├─ <Name>.bin, <Name>.json               sorting step: the recording the sorter sorts, and its sidecar
 │                                        (<Name>_ks4.bin / _ks4.json when <Name>.bin is the recording's own)
-└─ kilosort4/                            sorting step: the sorted output
-   ├─ settings.json, run_ks4.py          what the run used, and a copy of the driver
-   ├─ ks4_launch.cmd                     the batch file a background run starts through (Windows)
-   ├─ ks4_run.log, ks4_status.json       its log and final state
-   ├─ ks4_exit.txt                       left by a background run once its process has exited
-   ├─ <probe>_excluded.json,             the probe Kilosort4 sorted with, when channels were excluded
-   │  <probe>_spaced.json                  or the shanks moved apart (shank_spacing)
-   ├─ dryrun/                            a dry run's settings.json and run_ks4.py
-   ├─ previous_<yyyyMMdd_HHmmss>/        an earlier sort's curation, moved aside by a new sort
-   ├─ params.py, spike_*.npy,            Kilosort4 / phy output (cluster_notes.tsv for unit notes,
-   │  templates.npy, cluster_*.tsv, ...    temp_wh.dat: Kilosort4's filtered copy of the recording)
-   └─ quality_metrics.json,              unit quality metrics (a cache) and the Review tab's QC page
-      quality_report.html
+├─ kilosort4/                            sorting step: the sorted output of Kilosort4
+│  ├─ settings.json, run_ks4.py          what the run used, and a copy of the driver
+│  ├─ ks4_launch.cmd                     the batch file a background run starts through (Windows)
+│  ├─ ks4_run.log, ks4_status.json       its log and final state
+│  ├─ ks4_exit.txt                       left by a background run once its process has exited
+│  ├─ <probe>_excluded.json,             the probe Kilosort4 sorted with, when channels were excluded
+│  │  <probe>_spaced.json                  or the shanks moved apart (shank_spacing)
+│  ├─ dryrun/                            a dry run's settings.json and run_ks4.py
+│  ├─ previous_<yyyyMMdd_HHmmss>/        an earlier sort's curation, moved aside by a new sort
+│  ├─ params.py, spike_*.npy,            Kilosort4 / phy output (cluster_notes.tsv for unit notes,
+│  │  templates.npy, cluster_*.tsv, ...    temp_wh.dat: Kilosort4's filtered copy of the recording)
+│  └─ quality_metrics.json,              unit quality metrics (a cache) and the Review tab's QC page
+│     quality_report.html
+└─ si_<sorter>/                          sorting step with a SpikeInterface sorter (Sorting.Sorter)
+   ├─ settings.json, si_params.json,     what the run used, the sorter's parameters as edited,
+   │  run_si.py                            and a copy of the driver
+   ├─ si_launch.cmd, si_run.log,         as in kilosort4/ (the same ks4_exit.txt marker,
+   │  si_status.json, ks4_exit.txt         dryrun/, previous_*/ and excluded-channel probe)
+   └─ params.py, spike_*.npy, ...        phy output in Kilosort4's layout; cluster_SILabel.tsv
+                                           labels each unit good or mua by the good-unit criteria
 
 <Output root, else Project root>/
 └─ pipeline_runs/<runId>_<name>.json     a record of each pipeline run
@@ -134,11 +141,11 @@ Sorted units are not in it: they stay in the sort folder (below), and everything
 
 ## Sorted units
 
-Kilosort4 writes its phy-format output into `kilosort4/`, or the dataset is associated with a sort folder of your choice ([Sorted output](Sorting-Tab#sorted-output)). Units are read from that folder each time they are needed, so phy curation and unit notes reach the Review tab, the analysis and the next export without any other step: `ds.readSortedUnits()`, or `out.Units` from [`DatasetOutputs`](Loading-Outputs). They come as one struct with one row per unit in each field:
+Kilosort4 writes its phy-format output into `kilosort4/`, and a [SpikeInterface sorter](Sorting-Tab#spikeinterface-sorters) (`Sorting.Sorter`) into `si_<sorter>/`, in the same layout; the dataset's sorted output is the folder of the config's sorter, or a sort folder of your choice ([Sorted output](Sorting-Tab#sorted-output)). Units are read from that folder each time they are needed, so phy curation and unit notes reach the Review tab, the analysis and the next export without any other step: `ds.readSortedUnits()`, or `out.Units` from [`DatasetOutputs`](Loading-Outputs). They come as one struct with one row per unit in each field:
 
 | Field | Contents |
 | --- | --- |
-| `unitId`, `label`, `class`, `group`, `notes` | cluster id; label such as `su042_1255_260908T1039`; class (`su`, `mua`, `noise`, `uns`, `other`); the phy / Kilosort4 label; your note |
+| `unitId`, `label`, `class`, `group`, `notes` | cluster id; label such as `su042_1255_260908T1039`; class (`su`, `mua`, `noise`, `uns`, `other`); the phy / Kilosort4 (or `SILabel`) label; your note |
 | `subject`, `recordingStart`, `datasetKey` | the recording the unit came from |
 | `channel`, `channelName`, `channelNumber`, `ksChannel`, `shank` | peak channel (1-based recording channel, its name, its hardware number, its index among sorted channels) and shank |
 | `peakX`, `peakY`, `x`, `y` | peak site position and template centre (µm) |
@@ -174,7 +181,7 @@ Every output records the code and the run that wrote it: the release, the git co
 | `<Name>_artifacts.json` | the automatic artifact periods, reused while the detection settings, the common reference, the excluded channels and the recording files are unchanged. Manual periods and moved bounds are applied on top each time, so they need no new detection |
 | `<Name>_envelope_<what>.dat` | the Visualize tab's min / max envelope of one signal (`<what>`: `recording`, `recording_car` / `_cmr`, `bin`, `LFP`, `MUA`, `SPIKE` or `AUX`), built in the background and rebuilt when stale ([format](File-Formats#signal-envelope-name_envelope_whatdat)) |
 | `kilosort4/settings.json` | exactly what the sorting run used: the `.bin`, the probe, the Kilosort4 settings, `bin_scale` and the provenance |
-| `kilosort4/ks4_status.json` | `{"state": "done", ...}`, `{"state": "error", "message": ..., "traceback": ...}`, or `cancelled` for a run stopped with **Stop runs...** |
+| `kilosort4/ks4_status.json` | `{"state": "done", ...}`, `{"state": "error", "message": ..., "traceback": ...}`, or `cancelled` for a run stopped with **Stop runs...**. A SpikeInterface sorter's run writes `si_<sorter>/si_status.json`, the same with `num_good` and `sorter` added |
 | `kilosort4/ks4_exit.txt` | empty; a background run's process has exited. Without `ks4_status.json` beside it, the run failed before the driver could report (a missing Python or conda env, a crash) ([File formats](File-Formats#ks4_exittxt)) |
 | `kilosort4/quality_metrics.json` | the unit quality metrics of every cluster, reused while the sort's files are unchanged |
 | `<Name>.bin`, `<Name>.json` | the sorting step's copy of the recording (artifact periods erased, the common reference subtracted when one is set) and its sidecar, which records both ([format](File-Formats#bin-json-sidecar)). After sorting, only phy's trace view and the spike waveforms on the Review tab and the analysis plots need it; the [Clean up tab](Clean-Up-Tab) removes it |

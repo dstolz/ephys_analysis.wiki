@@ -51,12 +51,13 @@ issues = cfg.validate(CheckPaths=false);    % skip file/folder existence checks
 - Severity `"error"` stops `run()`; `"warning"` does not.
 - Probe: `DefaultProbeFile` and each rule's probe file must exist, and `RuleSubjects` and `RuleProbes` need one entry each per rule (errors).
 - Reference: `Mode` is `"none"`, `"car"` or `"cmr"`, and `0 <= BadLow < BadHigh` (errors).
-- Sorting: `PythonExe` is required; `MaxConcurrent` must be a whole number of at least 1, each of `Devices` a torch device (`cpu`, `mps`, `cuda` or `cuda:N`), `KS4.nt` a positive odd integer and `KS4.shank_spacing` 0 or more; all are errors otherwise. Warnings: more `Devices` than `MaxConcurrent` (the extra devices stay idle), several `Devices` with blocking runs (only the first is used), `Devices` next to a `torch_device` in `KS4ExtraJSON` (`Devices` wins), and two or more background runs at once (`MaxConcurrent` ≥ 2) with no more than one device listed: they all go on one GPU (that device, else the `torch_device` of `KS4ExtraJSON`, else Kilosort4's first GPU) and together can run out of its memory. A single device of `cpu` raises no warning.
+- Sorting: `Sorter` must be `"kilosort4"` or the name of a SpikeInterface sorter (an identifier), `PythonExe` is required, `MaxConcurrent` must be a whole number of at least 1, and each of `Devices` a torch device (`cpu`, `mps`, `cuda` or `cuda:N`); all are errors otherwise. With a SpikeInterface sorter, its `SIParams` must be blank or a JSON object (error), the Kilosort4 checks below do not apply, and any `Devices` are a warning (they are Kilosort4's). With Kilosort4, `KS4.nt` must be a positive odd integer and `KS4.shank_spacing` 0 or more (errors). Warnings: more `Devices` than `MaxConcurrent` (the extra devices stay idle), several `Devices` with blocking runs (only the first is used), `Devices` next to a `torch_device` in `KS4ExtraJSON` (`Devices` wins), and two or more background runs at once (`MaxConcurrent` ≥ 2) with no more than one device listed: they all go on one GPU (that device, else the `torch_device` of `KS4ExtraJSON`, else Kilosort4's first GPU) and together can run out of its memory. A single device of `cpu` raises no warning.
 - Spikes: `ThresholdScope` is `"chunk"` or `"recording"`, `ArtifactMode` `"reject"`, `"erase"` or `"none"`.
 - Export: the `kcsd` format writes the LFP, so `Export.Signals` must not leave it out (error), and a Signals step that derives no LFP is a warning. The `nwb` format needs a Python (`Export.NWB.PythonExe`, else `Sorting.PythonExe`), a valid `NWB.Sex` (`F`, `M`, `U`, `O`), `NWB.Age` (an ISO 8601 duration such as `P90D`), `NWB.TimeZone` (an IANA name) and `NWB.SessionStartTime` (`yyyy-MM-dd HH:mm:ss`); it warns while `Species`, `Sex` or `Age` is not set, which nwbinspector reports.
+- Analysis: `ConfigFile` is required, and (with `CheckPaths`) must be an analysis config that loads; its own `validate()` issues, its `Source` aside, come back as rows of step `analysis` (`Field` such as `Plots.psth_1.window`). Writing neither the figures nor the report is a warning.
 - Cross-step rules:
-  - when Export (`IncludeUnits`) will read sorted units, `Project.NamePattern` must be able to label units (a `SubjectID` token plus `Date` and `Time` tokens with date/time formats);
-  - sorting in the background cannot feed that consumer in the same run (unless `Sorting.DryRun` is on): set `Sorting.Execution = "blocking"` or run it afterwards;
+  - when Export (`IncludeUnits`) or a sorted-unit plot of the Analysis step's config will read sorted units, `Project.NamePattern` must be able to label units (a `SubjectID` token plus `Date` and `Time` tokens with date/time formats);
+  - sorting in the background cannot feed those consumers in the same run (unless `Sorting.DryRun` is on): set `Sorting.Execution = "blocking"` or run them afterwards;
   - the `epochs` export format needs a valid `EpochWindow` (`tPre < tPost`), valid `Epoch*` choices, the digital events (`IncludeEvents`) when `EpochSource = "line"`, and warns when `EpochSource = "behavior"` but the behavior step does not pair trials.
 
 ## Choosing datasets
@@ -105,7 +106,7 @@ cfg.Behavior.TrialLine = "InTrial";                                    % uses th
 
 ## The common reference (`Reference`)
 
-The `Reference` section sets one common reference for every step that reads the recording. It is subtracted once, sample by sample, as each step reads: artifact detection, the sorting `.bin` (Kilosort4's own `do_CAR` is then turned off, so the recording is never referenced twice), threshold spike detection, and the derived signals ticked for it (`Signals.LFP_Reference` false, `MUA_Reference` and `SPIKE_Reference` true by default: the reference would take out the LFP every channel shares).
+The `Reference` section sets one common reference for every step that reads the recording. It is subtracted once, sample by sample, as each step reads: artifact detection, the sorting `.bin` (Kilosort4's own `do_CAR`, or a SpikeInterface sorter's own reference, is then turned off, so the recording is never referenced twice), threshold spike detection, and the derived signals ticked for it (`Signals.LFP_Reference` false, `MUA_Reference` and `SPIKE_Reference` true by default: the reference would take out the LFP every channel shares).
 
 ```matlab
 cfg.Reference.Mode    = "cmr";   % "none" (default) | "car" (mean) | "cmr" (median)
@@ -129,6 +130,7 @@ The config also builds the name-value options its steps pass to `EphysDataset` m
 | `exportOptions(cfg.Export, fmt)` | the options of `export<Format>` for one format: the shared ones (`UnitQuality` among them), plus `Validate` for `"fieldtrip"`, the `Epoch*` settings under the exporter's own names (`EventSource`, `EventLine`, `Window`, `Artifacts`, …) for `"epochs"`, only `Events` and `Overwrite` for `"kcsd"`, and `Trials`, `Inspect`, `PythonExe`, `CondaEnv` and `Metadata` (the rest of `Export.NWB`) for `"nwb"`; the caller adds the dataset's probe for the last two |
 | `parallelOptions(cfg.Parallel)` | `UseParallel` / `MaxWorkers` |
 | `ks4Settings(cfg.Sorting)` | the Kilosort4 settings struct (blank and `Inf` fields left out, `KS4ExtraJSON` merged last) |
+| `siParams(cfg.Sorting)`, `siParams(cfg.Sorting, sorter)` | a SpikeInterface sorter's parameters as JSON text (`Sorting.SIParams.<sorter>`, the config's `Sorter` by default; `""` = its defaults) |
 | `trialConfig(cfg)` | the trial-pairing and line-naming settings for a dataset (`TrialLine`, `InvertedLines`, `LabelField`, `LineNames`, the derived-signal rates) |
 
 ```matlab
@@ -164,6 +166,19 @@ cfg.Sorting = S;  disp(report.Changes)
 ```
 
 The parameter list, with kinds and defaults, is on the [Sorting tab](Sorting-Tab#all-kilosort4-parameters) page. The rules behind `ks4ProbeDefaults` are [there too](Sorting-Tab#optimize-for-probe).
+
+## SpikeInterface sorters
+
+`Sorting.Sorter` is `"kilosort4"` by default. Set it to the name of a sorter that SpikeInterface runs (`"spykingcircus2"`, `"tridesclous2"`, `"lupin"`, `"simple"`, or any other installed in the Python env) and the Sorting step runs `EphysDataset.runSpikeInterface` (`run_si.py`) on the same `.bin` instead, writing phy files in Kilosort4's layout to `<output folder>/si_<sorter>/`. Every dataset's sorted output follows the sorter. The `KS4` settings and `Devices` are not used; the sorter's parameters are JSON text kept per sorter in `Sorting.SIParams.<sorter>`, merged over SpikeInterface's defaults (`""` = the defaults). The environment needs `spikeinterface[full]` ([Installation](Installation#optional-spikeinterface-sorters)).
+
+```matlab
+cfg.Sorting.Sorter = "spykingcircus2";
+cfg.Sorting.SIParams.spykingcircus2 = '{"general": {"radius_um": 60}}';   % nested objects merge key by key
+txt = EphysPipelineConfig.siParams(cfg.Sorting);     % what the run will merge over the defaults
+[sorters, info] = EphysDataset.spikeInterfaceSorters(PythonExe=cfg.Sorting.PythonExe);   % the installed sorters
+```
+
+How the run keeps the reference single and labels the units: [SpikeInterface sorters](Sorting-Tab#spikeinterface-sorters) on the Sorting tab page and [`run_si.py`](Python-Drivers#run_sipy).
 
 ## Drawing a config
 
@@ -319,15 +334,17 @@ Defaults as a new config holds them (`EphysPipelineConfig.defaults(section)` is 
 | Field | Default | Notes |
 | --- | --- | --- |
 | `Enabled` | `false` |  |
-| `PythonExe` | `""` | the Python of the Kilosort4 environment |
+| `Sorter` | `"kilosort4"` | "kilosort4" (native, the KS4 settings below) \| a SpikeInterface sorter ("spykingcircus2", "tridesclous2", ...), run into si_&lt;sorter&gt;/ |
+| `PythonExe` | `""` | the Python of the sorting environment |
 | `CondaEnv` | `""` |  |
 | `Execution` | `"background"` | "background" \| "blocking" |
 | `MaxConcurrent` | `1` | background runs at once; the rest wait for a free slot |
-| `Devices` | `string.empty(1,0)` | torch devices shared out ("cuda:0" "cuda:1"); none = Kilosort4's choice |
+| `Devices` | `string.empty(1,0)` | Kilosort4's torch devices, shared out ("cuda:0" "cuda:1"); none = Kilosort4's choice |
 | `DryRun` | `false` |  |
 | `SkipExisting` | `false` | skip datasets that already have results |
 | `KS4` | struct | one typed field per Kilosort4 parameter |
 | `KS4ExtraJSON` | `""` |  |
+| `SIParams` | `struct()` | per SpikeInterface sorter: SIParams.&lt;sorter&gt; = its parameters as JSON text ("" = defaults) |
 | `Quality` | struct (see below) | good-unit criteria: the Review tab and the QC report (unitQualityPass) |
 
 ### `Signals`
@@ -357,7 +374,7 @@ Defaults as a new config holds them (`EphysPipelineConfig.defaults(section)` is 
 | `LFP_NotchHz` | `"60"` | list text, e.g. "60, 120, 180" |
 | `LFP_NotchBW` | `2` |  |
 | `MUA_Fs` | `2000` |  |
-| `MUA_IntegrationHz` | `1000` |  |
+| `MUA_IntegrationHz` | `1000` | low-pass cutoff of the rectified MUA (Lakatos et al. 2005); at most MUA_Fs / 2 |
 | `MUA_bpLoHi` | `[300 5000]` |  |
 | `SPIKE_KeepOriginal` | `true` |  |
 | `SPIKE_Fs` | `20000` | used only when KeepOriginal is off |
@@ -432,6 +449,17 @@ The Spikes step writes threshold detections only; sorted units stay in the sorti
 | `Overwrite` | `false` |  |
 
 `kcsd` writes `<Name>_kcsd.npz` for kCSD-python (the LFP and the positions of its channels on the dataset's probe), `nwb` writes `<Name>.nwb` through Python (pynwb, checked by nwbinspector); see the [Export tab](Export-Tab#export) and [File formats](File-Formats#kcsd-export-ephysdatasetexportkcsd-the-export-step).
+
+### `Analysis`
+
+The step runs an analysis config over the pipeline's selected datasets; the analysis config's own `Source` is not used, and where the figures and the report go is its `Export` / `Report` sections ([Analysis tab](Analysis-Tab)).
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `Enabled` | `false` |  |
+| `ConfigFile` | `""` | the analysis config (.json), read when the step runs |
+| `Figures` | `true` | write the figure files |
+| `Report` | `true` | write the report |
 
 ### `Sorting.Quality` (good-unit criteria)
 

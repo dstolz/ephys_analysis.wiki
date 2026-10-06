@@ -19,10 +19,10 @@ out = DatasetOutputs("D:\EPHYS\out\SUBJ-ID-1255_260908_103949");   % or from a f
 | `Epochs` | event-organized data (`<Name>_epochs.mat`) | the Export step's `epochs` format |
 | `KCSD` | the kCSD-python archive (`<Name>_kcsd.npz`) | the Export step's `kcsd` format |
 | `NWB` | the NWB 2 file (`<Name>.nwb`) | the Export step's `nwb` format |
-| `Units` | sorted units, read from the sort folder | Kilosort4 / phy |
+| `Units` | sorted units, read from the sort folder | Kilosort4 or a SpikeInterface sorter / phy |
 | `Manifest`, `Artifacts` | the dataset manifest and the artifact cache | scanning, the artifacts step |
 
-The sort folder is the one associated with the dataset (`kilosort4/` in its output folder, or a folder chosen with **Use folder...** on the [Sorting tab](Sorting-Tab#sorted-output)). Files whose provenance names another dataset are ignored, so `rec1` and `rec1_b` in one folder do not mix. When a kind has several files, the newest wins. Partial files (`~*`) are skipped.
+The sort folder is the one associated with the dataset (the run folder of the config's sorter in its output folder, `kilosort4/` or `si_<sorter>/`, or a folder chosen with **Use folder...** on the [Sorting tab](Sorting-Tab#sorted-output) or **Use this sort** on the [Review tab](Review-Tab)). When that folder holds no sort (or there is no dataset behind `out`), the manifest's `sorting` folder is used, else a `kilosort4/` layout found under the search folders. Files whose provenance names another dataset are ignored, so `rec1` and `rec1_b` in one folder do not mix. When a kind has several files, the newest wins. Partial files (`~*`) are skipped.
 
 ```matlab
 out.inventory()          % table: Kind, Property, Path, Source, Exists, Bytes, Modified, NumCandidates

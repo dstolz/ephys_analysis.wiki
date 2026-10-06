@@ -311,11 +311,16 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Sorting tab**
 
-`SortEnableCheckBox`, `SortSkipExistingCheckBox`, `PythonExeField`, `BrowsePythonButton`, `CondaEnvField`, `PhyCmdField`, `ExecModeDropDown`, `DryRunCheckBox`, `KSOptimizeButton`, `KSResetButton`, `ExtraSettingsArea`, `KSDocsLink`, `SortDatasetDropDown`, `SortResultsLabel`, `SortUseFolderButton`, `SortUseAutoButton`, `SortPhyButton`, `RunStepSortingButton`, `KSProgressLabel`, `KSLogArea`
+`SortEnableCheckBox`, `SortSkipExistingCheckBox`, `PythonExeField`, `BrowsePythonButton`, `CondaEnvField`, `PhyCmdField`, `ExecModeDropDown`, `DryRunCheckBox`, `KSOptimizeButton`, `KSResetButton`, `ExtraSettingsArea`, `KSDocsLink`, `SortDatasetDropDown`, `SortResultsLabel`, `SortUseFolderButton`, `SortUseAutoButton`, `SortPhyButton`, `RunStepSortingButton`, `KSProgressLabel`, `KSLogArea`, `KSLogPanel`, `SortNoteLabel`, `SIFindSortersButton`, `SIPanel`, `SIParamsTitle`, `SIResetButton`, `SIInfoLabel`, `SIParamsArea`, `SIParamsHelpArea`, `SIDocsLink`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
 | `ParamControls` | `struct` = `struct()` | Kilosort4 parameter controls keyed by settings name (kilosortParamSpec). |
+| `SortSorterDropDown` | `matlab.ui.control.DropDown` | Sorting.Sorter: |
+| `KS4ParamWidgets` | = `gobjects(0)` | The Kilosort4 parameter rows, hidden for a SpikeInterface sorter, whose parameters (SIPanel) then take their place. |
+| `SISorters` | `struct` = `struct('name', {}, 'version', {}, 'params', {}, 'descriptions', {})` | SpikeInterface sorters found in the Python env (EphysDataset.spikeInterfaceSorters; cached in the preference SISorters), and the version of SpikeInterface they came with. |
+| `SIVersion` | `(1,1) string` = `""` |  |
+| `SIParamsShown` | `(1,1) string` = `""` | The sorter whose parameters SIParamsArea shows ("" for Kilosort4). |
 
 **Review tab**
 
@@ -323,6 +328,8 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 | Property | Type / default | Description |
 | --- | --- | --- |
+| `ReviewSortDropDown` | `matlab.ui.control.DropDown` | the active dataset's sorts (ReviewSorts), and a browsed folder |
+| `ReviewUseSortButton` | `matlab.ui.control.Button` | make the sort shown the dataset's own (onReviewUseSort) |
 | `ReviewQCButton` | `matlab.ui.control.Button` | the loaded sort's QC report (writeUnitQualityReport) |
 | `ReviewCriteriaFields` | `struct` = `struct()` | Sorting.Quality: one text field per threshold |
 | `ReviewISIAxes` | `matlab.ui.control.UIAxes` | the selected unit's inter-spike intervals |
@@ -417,7 +424,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Run tab**
 
-`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunAnalysisCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunSelectionLabel`, `RunValidateButton`, `RunPlanButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`, `RunDiagramPanel`, `RunMonitorNote`
+`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunKSAtOnceLabel`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunAnalysisCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunSelectionLabel`, `RunValidateButton`, `RunPlanButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`, `RunDiagramPanel`, `RunMonitorNote`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
@@ -526,13 +533,14 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `CopyScheduler` | `CopySchedule` = `CopySchedule()` | this user's scheduled copy (a test points it elsewhere) |
 | `CopyScheduleTimer` | = `[]` | refreshes its state while a scheduled run is under way |
 
-**Review (Kilosort4 output) state**
+**Review (sorted output) state**
 
 | Property | Type / default | Description |
 | --- | --- | --- |
 | `ReviewData` | = `struct([])` |  |
 | `ReviewSelectedUnit` | `(1,1) double` = `0` |  |
 | `ReviewDatasetIdx` | `(1,1) double` = `0` | dataset the tab last showed (-1 = reload; syncReviewDataset) |
+| `ReviewSorts` | `struct` = `struct('dir', {}, 'label', {})` | that dataset's sorted-output folders (syncReviewDataset) |
 | `ReviewSpikeWaves` | = `struct([])` | the last unit's spikes read for the shank plot (renderReviewUnitShank) |
 | `EpsychMetaCache` | = `[]` | Epsych2 session summaries for the Project table's Behavior column, by file (epsychSessionMeta, read again when the file changes; refreshDatasetsTable). |
 
@@ -588,7 +596,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`buildTrialsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildTrialsTab.m) | Review the pairing of the trials with the trial digital line. |
 | [`buildProbeTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildProbeTab.m) | Pick a probe .json, channel-count check, assign to datasets, |
 | [`buildArtifactsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildArtifactsTab.m) | Artifacts step: automatic detection settings + preview, |
-| [`buildSortingTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSortingTab.m) | Sorting step: Kilosort4 on a .bin of the recording. |
+| [`buildSortingTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSortingTab.m) | Sorting step: Kilosort4, or a SpikeInterface sorter, on a .bin of the recording. |
 | [`buildSignalsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSignalsTab.m) | Signals step: derived LFP / MUA / SPIKE / AUX -&gt; .mat (toMat). |
 | [`buildSpikesTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSpikesTab.m) | Spikes step: threshold detection -&gt; .mat. |
 | [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildExportTab.m) | Export step: files for external analysis toolboxes, and |
@@ -596,7 +604,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`buildRunTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildRunTab.m) | Run the whole pipeline: step checklist (with how many |
 | [`buildFlowTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildFlowTab.m) | Flow tab: a flow chart of the processing the working config does. |
 | [`buildVisualizeTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildVisualizeTab.m) | Controls, toolbar, plot and overview strip of the Visualize tab. |
-| [`buildReviewTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildReviewTab.m) | Summary stats + plots for a Kilosort4 results folder. |
+| [`buildReviewTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildReviewTab.m) | Summary stats + plots for a sorted-output folder. |
 | [`buildSyntheticTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSyntheticTab.m) | Design, preview and write a synthetic dataset (makeSyntheticRecording). |
 | [`buildCleanupTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildCleanupTab.m) | Clean up tab: free local disk space, or remove what preprocessing steps wrote. |
 
@@ -865,15 +873,21 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onUseSortingFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onUseSortingFolder.m) | Pin a Kilosort4 / phy results folder to the active dataset. |
 | [`onUseAutoSorting(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onUseAutoSorting.m) | Back to the auto-discovered run under the output folder. |
 | [`refreshSortingLabel(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshSortingLabel.m) | Describe the active dataset's sorted-output association. |
+| [`onSorterChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSorterChanged.m) | The Sorter drop-down changed: Kilosort4 &lt;-&gt; a SpikeInterface sorter. |
+| [`showSorterControls(obj, S)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showSorterControls.m) | Show the parameters of the sorter the Sorter drop-down names. |
+| [`refreshSorterItems(obj, want)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshSorterItems.m) | Fill the Sorter drop-down: Kilosort4, then the SpikeInterface sorters. |
+| [`onFindSorters(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onFindSorters.m) | List the SpikeInterface sorters installed in the Python env. |
+| [`onResetSIParams(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onResetSIParams.m) | Put the SpikeInterface sorter's parameters back to its defaults. |
+| [`txt = siDefaultParams(obj, sorter)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/siDefaultParams.m) | SORTER's default parameters as JSON text, as SpikeInterface gives them. |
 | [`onLaunchPhy(obj, idx)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onLaunchPhy.m) | Open phy's template-gui on datasets' KS4 results. |
 | [`launchPhy(obj, resultsDir, label)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/launchPhy.m) | Run `phy template-gui params.py` detached in RESULTSDIR. |
 | [`startKSMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/startKSMonitor.m) | Start (or leave running) the timer that polls background KS4 runs. |
 | [`stopKSMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/stopKSMonitor.m) | Stop and delete the polling timer if present. |
-| [`pollKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/pollKSRuns.m) | Timer callback: stream each background Kilosort4 run's log, |
+| [`pollKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/pollKSRuns.m) | Timer callback: stream each background sort run's log, |
 | [`queueKSRun(obj, d, res)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/queueKSRun.m) | The pipeline's QueueFcn: hold a prepared Kilosort4 run for the monitor. |
 | [`onStopKSQueue(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onStopKSQueue.m) | Drop the queued Kilosort4 runs that have not started. |
 | [`onStopKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onStopKSRuns.m) | Ask which running Kilosort4 runs to stop, then stop them. |
-| [`stopKSRuns(obj, names)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/stopKSRuns.m) | Stop background Kilosort4 runs that are going. |
+| [`stopKSRuns(obj, names)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/stopKSRuns.m) | Stop background sort runs (Kilosort4, SpikeInterface) that are going. |
 | [`markKSResult(obj, name, output, status, message, addSeconds)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/markKSResult.m) | Restate the Run tab's result row of a background Kilosort4 run. |
 | [`keepKSRuns(obj, withQueue)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/keepKSRuns.m) | Keep the background Kilosort4 runs for the app's next launch. |
 | [`followKeptKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/followKeptKSRuns.m) | Follow again the Kilosort4 runs going when the app last closed. |
@@ -931,14 +945,17 @@ Every method is public unless marked. The constructor is defined in the class fi
 
 | Method | Description |
 | --- | --- |
-| [`loadReviewResults(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/loadReviewResults.m) | Parse a Kilosort4 results folder and populate the Review tab. |
+| [`loadReviewResults(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/loadReviewResults.m) | Parse a sorted-output folder and populate the Review tab. |
 | [`renderReviewPlots(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/renderReviewPlots.m) | Draw the Review-tab axes from cached ReviewData. |
 | [`renderReviewUnitShank(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/renderReviewUnitShank.m) | Draw the selected unit's spikes on the shank it was detected on. |
 | [`C = reviewSpikeWaves(obj, chans)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/reviewSpikeWaves.m) | The selected unit's spikes on CHANS, read once and kept. |
-| [`onBrowseReviewFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseReviewFolder.m) | Prompt for a Kilosort4 results folder to review. |
+| [`onBrowseReviewFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseReviewFolder.m) | Prompt for a sorted-output folder to review (any sorter's phy files). |
 | [`onOpenReviewFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onOpenReviewFolder.m) | Open the current results folder in the system file browser. |
 | [`onReviewOpenPhy(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewOpenPhy.m) | Open the Review tab's results folder in phy's template-gui. |
 | [`syncReviewDataset(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncReviewDataset.m) | Show the active dataset's sorted output on the Review tab. |
+| [`showReviewSorts(obj, folder)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showReviewSorts.m) | List the dataset's sorts (ReviewSorts) in the Review tab's Sort dropdown. |
+| [`onReviewSortChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewSortChanged.m) | Load the sort chosen in the Review tab's Sort dropdown. |
+| [`onReviewUseSort(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewUseSort.m) | Make the sort the Review tab shows the active dataset's sorted output. |
 | [`onReviewUnitSelected(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewUnitSelected.m) | Table row click -&gt; focus the plots on that single unit. |
 | [`onReviewNoteEdited(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewNoteEdited.m) | Save a Notes cell of the Review units table. |
 | [`onReviewAllUnits(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewAllUnits.m) | Clear the unit selection and show all units again. |

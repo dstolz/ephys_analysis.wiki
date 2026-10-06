@@ -15,14 +15,14 @@ pipe = EphysPipeline(cfg, Project=P);               % reuse a project you alread
 pipe = EphysPipeline(cfg, Project=P, Refresh=false) % ... and skip the refresh
 ```
 
-Construction scans `Project.Root` (every sub-folder, or only one level with `Project.Recursive = false`, using the `Acquisition` reader options), pushes the config's shared settings onto every dataset (Python, the artifact settings and the common reference of the `Reference` section, trial-pairing and line-naming settings, the reader options, the output folder, the name pattern and the dataset key), works out the selected datasets and refreshes them (headers and manifests). It never touches per-recording state from the manifest: probe, excluded channels, manual artifact periods, sorted-output folder or behavior file. Assigning `pipe.Config = cfg2` redoes the push and the selection, but not the scan: a changed `Acquisition` section can change which folders are datasets (Open Ephys recording modes), so build a new pipeline after changing it.
+Construction scans `Project.Root` (every sub-folder, or only one level with `Project.Recursive = false`, using the `Acquisition` reader options), pushes the config's shared settings onto every dataset (Python, the sorter (`Sorting.Sorter`, whose run folder is the dataset's sorted output), the artifact settings and the common reference of the `Reference` section, trial-pairing and line-naming settings, the reader options, the output folder, the name pattern and the dataset key), works out the selected datasets and refreshes them (headers and manifests). It never touches per-recording state from the manifest: probe, excluded channels, manual artifact periods, sorted-output folder or behavior file. Assigning `pipe.Config = cfg2` redoes the push and the selection, but not the scan: a changed `Acquisition` section can change which folders are datasets (Open Ephys recording modes), so build a new pipeline after changing it.
 
 | Property | Contents |
 | --- | --- |
 | `Config`, `Project` | the config and the project it runs on |
 | `DatasetIdx` | indices of the selected datasets |
 | `Results` | table of results: `Step`, `Dataset`, `Status`, `Message`, `Output`, `Seconds` |
-| `LaunchedRuns` | background Kilosort4 runs started by this pipeline (`Name`, `statusFile`, `resultsDir`, `logFile`, `logPos`, `done`, `device`, `started`, `queued`) |
+| `LaunchedRuns` | background sorting runs (Kilosort4 or a SpikeInterface sorter) started by this pipeline (`Name`, `statusFile`, `resultsDir`, `logFile`, `logPos`, `done`, `device`, `started`, `queued`) |
 | `LaunchFcn` | called as `LaunchFcn(run)` with each background run as it starts |
 | `PriorRuns` | background runs started elsewhere (same shape as `LaunchedRuns`, queued ones included); while they are going they take slots of `Sorting.MaxConcurrent`, and a dataset with a run there that is queued or going is not sorted again |
 | `QueueFcn` | when set, background runs are not started by the sorting step but handed over prepared, as `QueueFcn(d, res)` ([below](#batch-recipes)) |
@@ -48,9 +48,9 @@ R = pipe.run(Steps=["signals" "spikes"]);         % only these, even if disabled
 R = pipe.run(DryRun=true);                        % see below
 ```
 
-`run` validates, plans and then runs each step in order: `probe`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export`. An error on one dataset is recorded in `Results` and the run continues with the next.
+`run` validates, plans and then runs each step in order: `probe`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export`, `analysis`. An error on one dataset is recorded in `Results` and the run continues with the next.
 
-`DryRun=true` runs every step with `DryRun`: nothing is written (no manifest, artifact cache, behavior or output file, no run record or script), no artifact detection reads the recording, and each step records `dry run` rows saying what it would do. The sorting step writes only its `settings.json` and `run_ks4.py`, into `kilosort4\dryrun`, never over the files of a run already there.
+`DryRun=true` runs every step with `DryRun`: nothing is written (no manifest, artifact cache, behavior or output file, no run record or script), no artifact detection reads the recording, and each step records `dry run` rows saying what it would do. The sorting step writes only its `settings.json` and `run_ks4.py`, into `kilosort4\dryrun` (with a SpikeInterface sorter, `settings.json`, `si_params.json` and `run_si.py` into `si_<sorter>\dryrun`), never over the files of a run already there.
 
 Each step is also a method, which runs even when the step is disabled in the config. Call `checkRun()` first for the checks `run()` makes:
 
@@ -63,6 +63,7 @@ pipe.runSorting();
 pipe.runSignals();
 pipe.runSpikeDetection();
 pipe.runExport();
+pipe.runAnalysis();
 pipe.runSignals(Datasets=[1 3], DryRun=true);   % a subset of the selected datasets
 ```
 
@@ -77,14 +78,14 @@ failed = R(R.Status == "error", :);
 disp(failed(:, ["Step" "Dataset" "Message"]))
 ```
 
-Statuses are `done`, `skipped`, `dry run`, `launched`, `queued`, `error` and `cancelled`, plus the step-specific ones for `probe`, `behavior` and `behavior:pairing` listed on the [Run tab](Run-and-Flow-Tabs#progress-and-results) page (`behavior` rows can also be `behavior file missing`, or `no session` with `Behavior.Search` off; `behavior:pairing` rows are `approved`, `auto-approved`, `needs review`, `count mismatch` or `no trial line`). A cancelled dataset's message says `not run` when the cancel came before it started. Signals gives one row per file written, Behavior up to three (`behavior`, `behavior:pairing`, `behavior:file`), Export one per format (`export:chronux`, `export:fieldtrip`, `export:epochs`, `export:kcsd`, `export:nwb`).
+Statuses are `done`, `skipped`, `dry run`, `launched`, `queued`, `error` and `cancelled`, plus the step-specific ones for `probe`, `behavior` and `behavior:pairing` listed on the [Run tab](Run-and-Flow-Tabs#progress-and-results) page (`behavior` rows can also be `behavior file missing`, or `no session` with `Behavior.Search` off; `behavior:pairing` rows are `approved`, `auto-approved`, `needs review`, `count mismatch` or `no trial line`). A cancelled dataset's message says `not run` when the cancel came before it started. Signals gives one row per file written, Behavior up to three (`behavior`, `behavior:pairing`, `behavior:file`), Export one per format (`export:chronux`, `export:fieldtrip`, `export:epochs`, `export:kcsd`, `export:nwb`), Analysis one per dataset and plot (`analysis:<plot id>`) plus one `analysis:report` row per report.
 
 Where a step writes for a dataset:
 
 ```matlab
 d = pipe.Project.Datasets(1);
 pipe.outputPathFor("signals", d)          % one path per output file
-pipe.outputPathFor("sorting", d)          % the dataset's kilosort4 folder
+pipe.outputPathFor("sorting", d)          % the run folder of the config's sorter: kilosort4, or si_<sorter>
 pipe.outputPathFor("export:chronux", d)
 pipe.outputPathFor("export:epochs", d)
 pipe.outputPathFor("export:kcsd", d)      % <Name>_kcsd.npz
@@ -104,7 +105,7 @@ The progress event has `step`, `dataset`, `index`, `count`, `done`, `total` and 
 
 | Field | Meaning |
 | --- | --- |
-| `step` | the step name, `probe` … `export` |
+| `step` | the step name, `probe` … `analysis` |
 | `dataset`, `index`, `count` | the dataset and its place in the step's selection; `dataset = ""` and `index = 0` when the step is starting |
 | `done`, `total` | how far that dataset is, as a fraction `done / total` |
 | `message` | what is being done (`starting`, `detecting: <file>`, `fieldtrip: exporting`, …) |
@@ -154,7 +155,7 @@ end
 writetable(allResults, "D:\EPHYS\run_log.csv");
 ```
 
-**Sort in the background, then finish later.** Sorted units cannot be used in the same run as a background sorting launch: `validate` refuses a config that sorts in the background and exports units (`Export.IncludeUnits`), whichever `Steps` a run is given. Sort first:
+**Sort in the background, then finish later.** Sorted units cannot be used in the same run as a background sorting launch: `validate` refuses a config that sorts in the background and exports units (`Export.IncludeUnits`) or plots them in the Analysis step, whichever `Steps` a run is given. Sort first:
 
 ```matlab
 cfg.Sorting.Enabled = true;  cfg.Sorting.Execution = "background";
@@ -166,7 +167,7 @@ pipe.run(Steps="sorting");     % returns once the last dataset has started
 disp(pipe.LaunchedRuns)        % Name, statusFile, resultsDir, logFile, device, ...
 ```
 
-The sorting step writes each dataset's run files first (the `.bin` in its output folder, `settings.json` and `run_ks4.py` in its `kilosort4` folder), then waits for one of the `MaxConcurrent` slots: a slot frees when a run's `ks4_status.json` says it is done or failed, or its process exited without one (`ks4_exit.txt`). Each run gets the listed GPU that the fewest running runs use. With two or more runs at once and no more than one device listed, every run goes on the same GPU, where together they can run out of its memory; `validate` warns (not for `cpu`). `EphysDataset.sortRunState(statusFile)` tells how a run stands, `EphysDataset.stopSortRun(statusFile)` stops one, and the pipeline's `updateResult` restates a row once a run has ended. To have something else start the runs (as the app's **Queue the waiting runs** does), set `pipe.QueueFcn = @(d, res) ...`: the step then only writes the run files and hands each prepared `res` over, with the row `queued`; start it with `d.launchSorting(res, Wait=false, Device=...)` when a slot is free ([`sortingSlot`](API-Functions#sortingslot) checks without waiting). The app keeps such a queue, and follows the runs still going, across a restart ([Queued Kilosort4 runs](Run-and-Flow-Tabs#queued-kilosort4-runs)); a script passes runs it did not start as `pipe.PriorRuns` so they count against the slots.
+The sorting step writes each dataset's run files first (the `.bin` in its output folder, `settings.json` and `run_ks4.py` in its `kilosort4` folder, or `settings.json`, `si_params.json` and `run_si.py` in `si_<sorter>` for a SpikeInterface sorter), then waits for one of the `MaxConcurrent` slots: a slot frees when a run's `ks4_status.json` (`si_status.json`) says it is done or failed, or its process exited without one (`ks4_exit.txt`). Runs of either sorter take the same slots, and a dataset with a run of either kind queued or going is skipped. A SpikeInterface run gets the cores divided among the runs at once instead of a GPU; a Kilosort4 run gets the listed GPU that the fewest running runs use. With two or more runs at once and no more than one device listed, every run goes on the same GPU, where together they can run out of its memory; `validate` warns (not for `cpu`). `EphysDataset.sortRunState(statusFile)` tells how a run stands, `EphysDataset.stopSortRun(statusFile)` stops one, and the pipeline's `updateResult` restates a row once a run has ended. To have something else start the runs (as the app's **Queue the waiting runs** does), set `pipe.QueueFcn = @(d, res) ...`: the step then only writes the run files and hands each prepared `res` over, with the row `queued`; start it with `d.launchSorting(res, Wait=false, Device=...)` when a slot is free ([`sortingSlot`](API-Functions#sortingslot) checks without waiting). The app keeps such a queue, and follows the runs still going, across a restart ([Queued Kilosort4 runs](Run-and-Flow-Tabs#queued-kilosort4-runs)); a script passes runs it did not start as `pipe.PriorRuns` so they count against the slots.
 
 Then, once the status files report `done`, run the steps after it, Export reading the units:
 
@@ -199,7 +200,7 @@ txt = EphysPipelineScript.standalone(cfg, File="run_1255_standalone.m");
 | Form | What it contains | Use it when |
 | --- | --- | --- |
 | **compact** | loads the JSON config, builds an `EphysPipeline`, calls `checkRun()` (a config error or a blocking plan row stops the script) and prints the plan, then one `pipe.<step>()` call per step (disabled steps commented out), with override hints | you want a runnable record of a run and keep the config file next to it |
-| **standalone** | every parameter written out as MATLAB literals, in `%%` sections; builds the project (with the config's `Recursive` and reader options), selects datasets by key, pushes the artifact settings with the common reference and the trial settings onto them, and calls `EphysDataset` methods directly (the probe rules through `EphysPipeline.assignProbeRules` when `Probe.AutoAssign` is on; the behavior step's matching, trial pairing and auto-approval as `checkBehavior` does them; `runKilosort`, with background runs going `Sorting.MaxConcurrent` at a time over `Sorting.Devices` with `Launch=false`, `waitForSortingSlot` and `launchSorting`; one `export<Format>` call per format, on inputs read once per dataset). Apart from the probe rules it never calls `EphysPipeline`, and the config JSON is embedded in the header comment | you want to see exactly what a run does, or a starting point to edit |
+| **standalone** | every parameter written out as MATLAB literals, in `%%` sections; builds the project (with the config's `Recursive` and reader options), selects datasets by key, pushes the artifact settings with the common reference and the trial settings onto them, and calls `EphysDataset` methods directly (the probe rules through `EphysPipeline.assignProbeRules` when `Probe.AutoAssign` is on; the behavior step's matching, trial pairing and auto-approval as `checkBehavior` does them; `runKilosort` or, with a SpikeInterface sorter, `runSpikeInterface`, with background runs going `Sorting.MaxConcurrent` at a time over `Sorting.Devices` with `Launch=false`, `waitForSortingSlot` and `launchSorting`; one `export<Format>` call per format, on inputs read once per dataset; the Analysis step's config carried as its JSON and run with `EphysAnalysisRunner`). Apart from the probe rules it never calls `EphysPipeline`, and the config JSON is embedded in the header comment | you want to see exactly what a run does, or a starting point to edit |
 
 Both produce the same output files. Things to know about the standalone form: it still calls `EphysPipelineConfig` helpers to turn settings into method options; it leaves out the runner's plan checks and its cache of artifact detections, so each step that needs the automatic detection runs it again; and its outputs record the code version but not the config or a run id.
 
