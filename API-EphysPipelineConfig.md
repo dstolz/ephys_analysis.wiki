@@ -151,13 +151,14 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | `Signals` | `struct` = `EphysPipelineConfig.defaults("Signals")` |  |  |
 | `Spikes` | `struct` = `EphysPipelineConfig.defaults("Spikes")` |  |  |
 | `Export` | `struct` = `EphysPipelineConfig.defaults("Export")` |  |  |
+| `Analysis` | `struct` = `EphysPipelineConfig.defaults("Analysis")` |  |  |
 | `File` | `(1,1) string` = `""` | Transient | where it was loaded from / saved to |
 | `LoadWarnings` | `(1,:) string` = `string.empty(1,0)` | Transient |  |
 | `Schema` | = `"ephys-pipeline-config"` | Constant |  |
 | `Version` | = `1` | Constant |  |
-| `Sections` | = `["Project" "Acquisition" "Parallel" "Probe" "Reference" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export"]` | Constant |  |
-| `StepNames` | = `["probe" "behavior" "artifacts" "sorting" "signals" "spikes" "export"]` | Constant | Execution order of the steps (Project, Acquisition, Parallel and Reference are not steps; |
-| `StepSections` | = `["Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export"]` | Constant | Section that holds each step's settings. |
+| `Sections` | = `["Project" "Acquisition" "Parallel" "Probe" "Reference" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export" "An …` | Constant |  |
+| `StepNames` | = `["probe" "behavior" "artifacts" "sorting" "signals" "spikes" "export" "analysis"]` | Constant | Execution order of the steps (Project, Acquisition, Parallel and Reference are not steps; |
+| `StepSections` | = `["Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export" "Analysis"]` | Constant | Section that holds each step's settings. |
 | `ExportFormats` | = `["chronux" "fieldtrip" "epochs" "kcsd" "nwb"]` | Constant | Export formats the Export step can write: one per analysis toolbox (kcsd: the LFP and probe positions for kCSD-python, a .npz), plus "epochs", the same data organized by event. |
 | `KS4ProbeParams` | = `["nblocks" "dmin" "dminx" "nearest_chans" "nearest_templates" "min_template_size" "x_centers"]` | Constant | Kilosort4 parameters that depend on the probe layout: what ks4ProbeDefaults derives and what a probe's parameter file holds when it is created from the Sorting tab. |
 | `KS4ParamsSuffix` | = `".ks4.json"` | Constant | A probe map &lt;name&gt;.json keeps its Kilosort4 parameters in &lt;name&gt;.ks4.json. |
@@ -187,6 +188,7 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 
 | Method | Description |
 | --- | --- |
+| [`S = analysisSource(cfg, keys)`](#ephyspipelineconfiganalysissource) | An analysis config's Source over this pipeline's project. |
 | [`cfg = artifactConfig(a, r)`](#ephyspipelineconfigartifactconfig) | The Artifacts and Reference sections as an EphysDataset.ArtifactConfig. |
 | [`h = artifactHandling(cfg)`](#ephyspipelineconfigartifacthandling) | How each step treats the artifact periods, for the manifest. |
 | [`key = datasetKey(root, folder)`](#ephyspipelineconfigdatasetkey) | Root-relative key used in Project.Datasets (see EphysProject.relativeKey). |
@@ -202,8 +204,10 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | [`[values, report] = ks4ProbeDefaults(probe, opts)`](#ephyspipelineconfigks4probedefaults) | Good defaults for the probe-dependent Kilosort4 parameters. |
 | [`[ks4, errMsg] = ks4Settings(sorting)`](#ephyspipelineconfigks4settings) | Kilosort4 settings struct from the Sorting section. |
 | [`obj = load(file)`](#ephyspipelineconfigload) | Read a config JSON; errors on a wrong schema or version. |
+| [`[acfg, msg] = loadAnalysisConfig(file)`](#ephyspipelineconfigloadanalysisconfig) | The Analysis step's EphysAnalysisConfig, or why there is none. |
 | [`[s, unknown] = normalizeSection(section, in)`](#ephyspipelineconfignormalizesection) | Coerce a section struct to the type/shape of its defaults. |
 | [`t = numberText(v)`](#ephyspipelineconfignumbertext) | A number as the shortest text that reads back as that number. |
+| [`dirs = outputSearchDirs(cfg)`](#ephyspipelineconfigoutputsearchdirs) | The step output folders set apart from the datasets' own. |
 | [`p = parallelOptions(par)`](#ephyspipelineconfigparalleloptions) | The Parallel section as UseParallel / MaxWorkers options. |
 | [`v = parseFreqList(txt, what)`](#ephyspipelineconfigparsefreqlist) | "60, 120 180" -&gt; [60 120 180]. Positive finite numbers only; |
 | [`v = parseOrderedList(txt, what)`](#ephyspipelineconfigparseorderedlist) | "1-4, 8, 12-10" -&gt; [1 2 3 4 8 12 11 10]. |
@@ -287,6 +291,13 @@ Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com
                (UnitQuality: the units carry their quality metrics),
                the Epoch* settings of the epoch format, NWB (the NWB
                file's metadata and the Python that writes it)
+    Analysis   Enabled, ConfigFile (an EphysAnalysisApp config, read
+               when the step runs and run over the pipeline's
+               selected datasets: analysisSource), Figures (write the
+               figure files), Report (write the report); where and how
+               both are written is the analysis config's own Export and
+               Report sections. Needs the repository's analysis folder
+               on the path (loadAnalysisConfig)
 
   Usage
     cfg = EphysPipelineConfig();                 % defaults
@@ -307,6 +318,33 @@ Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com
 
 Constructor:
   Defaults, or from a struct (see fromStruct).
+```
+
+</details>
+
+##### EphysPipelineConfig.analysisSource
+
+```matlab
+S = analysisSource(cfg, keys)
+```
+
+An analysis config's Source over this pipeline's project.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `cfg` | `(1,1) EphysPipelineConfig` | *(required)* |  |
+| `keys` | `(1,:) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  S = EphysPipelineConfig.analysisSource(CFG, KEYS) is the
+  Source section (EphysAnalysisConfig) the Analysis step runs
+  with: Mode "project" on CFG's Root, OutputRoot, NamePattern
+  and Open Ephys recording mode, Selection "list" of the
+  root-relative dataset KEYS (the pipeline's selection, in its
+  order). The analysis config's own Source is never used by
+  the step.
 ```
 
 </details>
@@ -749,6 +787,32 @@ Read a config JSON; errors on a wrong schema or version.
 | --- | --- | --- | --- |
 | `file` | `(1,1) string` | *(required)* |  |
 
+##### EphysPipelineConfig.loadAnalysisConfig
+
+```matlab
+[acfg, msg] = loadAnalysisConfig(file)
+```
+
+The Analysis step's EphysAnalysisConfig, or why there is none.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `file` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [ACFG, MSG] = EphysPipelineConfig.loadAnalysisConfig(FILE)
+  loads FILE (EphysAnalysisConfig.load; its LoadWarnings stay
+  on ACFG instead of a warning). ACFG is [] and MSG says why
+  when FILE is blank or not there, when the analysis module
+  (the repository's analysis folder) is not on the path, or
+  when FILE is not an analysis config. The pipeline needs the
+  module for this step only.
+```
+
+</details>
+
 ##### EphysPipelineConfig.normalizeSection
 
 ```matlab
@@ -805,6 +869,30 @@ Source: [pipeline/@EphysPipelineConfig/numberText.m](https://github.com/dstolz/e
   "Inf" / "NaN". T is a string.
 
   See also EphysPipelineConfig.ks4ParamText, STR2DOUBLE.
+```
+
+</details>
+
+##### EphysPipelineConfig.outputSearchDirs
+
+```matlab
+dirs = outputSearchDirs(cfg)
+```
+
+The step output folders set apart from the datasets' own.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `cfg` | `(1,1) EphysPipelineConfig` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  DIRS = EphysPipelineConfig.outputSearchDirs(CFG): the
+  Signals, Spikes and Export OutputDir settings that are not
+  blank, where those steps write instead of each dataset's
+  output folder. Whatever reads their files searches them too
+  (EphysPipeline.outputsFor, the Analysis step).
 ```
 
 </details>
@@ -1025,8 +1113,12 @@ Source: [pipeline/@EphysPipelineConfig/validate.m](https://github.com/dstolz/eph
   sections only when Enabled.
   Cross-step rules are checked too (e.g. a background sorting run cannot
   feed the sorted-unit consumers in the same run). An empty table means clean.
+  The Analysis step's config (Analysis.ConfigFile) is loaded and checked
+  too, its own Source aside (the step replaces it): its issues are rows
+  of step "analysis", Field <Section>.<Field> of the analysis config.
 
-  Options: CheckPaths (default true) also checks that Root / files exist.
+  Options: CheckPaths (default true) also checks that Root / files exist,
+  and reads the analysis config; without it nothing on disk is read.
 
   See also EphysPipelineConfig, EphysPipeline.plan.
 ```

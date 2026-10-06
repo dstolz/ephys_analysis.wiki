@@ -190,7 +190,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Global status bar**
 
-`StatusBar`, `StatusHint`, `TabCopy`, `TabProject`, `TabTrials`, `TabProbe`, `TabArtifacts`, `TabSorting`, `TabSignals`, `TabSpikes`, `TabExport`, `TabRun`, `TabFlow`, `TabVisualize`, `TabReview`, `TabSynthetic`, `TabCleanup`
+`StatusBar`, `StatusHint`, `TabCopy`, `TabProject`, `TabTrials`, `TabProbe`, `TabArtifacts`, `TabSorting`, `TabSignals`, `TabSpikes`, `TabExport`, `TabAnalysis`, `TabRun`, `TabFlow`, `TabVisualize`, `TabReview`, `TabSynthetic`, `TabCleanup`
 
 **Copy tab (settings are preferences; findCopySessions / copySessions)**
 
@@ -388,6 +388,23 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 `ExpEnableCheckBox`, `ExpChronuxCheckBox`, `ExpFieldTripCheckBox`, `ExpEpochsCheckBox`, `ExpKCSDCheckBox`, `ExpNWBCheckBox`, `ExpNWBLocationField`, `ExpNWBSpeciesField`, `ExpNWBSexDropDown`, `ExpNWBAgeField`, `ExpNWBTimeZoneField`, `ExpNWBExperimenterField`, `ExpNWBLabField`, `ExpNWBInstitutionField`, `ExpNWBPythonField`, `ExpNWBCondaField`, `ExpNWBInspectCheckBox`, `ExpSignalsField`, `ExpUnitsCheckBox`, `ExpGroupsField`, `ExpDetectedCheckBox`, `ExpEventsCheckBox`, `ExpValidateCheckBox`, `ExpEpochSourceDropDown`, `ExpEpochLineField`, `ExpEpochPreField`, `ExpEpochPostField`, `ExpEpochOnsetRuleDropDown`, `ExpEpochIncompleteDropDown`, `ExpEpochNonFiniteDropDown`, `ExpEpochArtifactsDropDown`, `ExpEpochSpikeBaseDropDown`, `ExpEpochClassDropDown`, `ExpEpochsToWorkspaceButton`, `ExpOutputDirField`, `ExpBrowseOutputButton`, `ExpOverwriteCheckBox`, `ExpMatVersionDropDown`, `ExpTargetsTable`, `RunStepExportButton`, `ExpRefreshButton`
 
+**Analysis tab (config Analysis; the analysis config is read from its file)**
+
+`AnaEnableCheckBox`, `AnaBrowseButton`, `RunStepAnalysisButton`, `AnaRefreshButton`
+
+| Property | Type / default | Description |
+| --- | --- | --- |
+| `AnaConfigField` | `matlab.ui.control.EditField` | Analysis.ConfigFile |
+| `AnaOpenAppButton` | `matlab.ui.control.Button` | open it in EphysAnalysisApp (onOpenAnalysisConfig) |
+| `AnaReloadButton` | `matlab.ui.control.Button` | read the file again (refreshAnalysisSummary) |
+| `AnaSummaryLabel` | `matlab.ui.control.Label` | name, alignment, figures, report, checks |
+| `AnaPlotsTable` | `matlab.ui.control.Table` | its plots: id, kind, source, enabled |
+| `AnaFiguresCheckBox` | `matlab.ui.control.CheckBox` | Analysis.Figures |
+| `AnaReportCheckBox` | `matlab.ui.control.CheckBox` | Analysis.Report |
+| `AnaTargetsTable` | `matlab.ui.control.Table` | the step's plan |
+| `AnaOpenReportButton` | `matlab.ui.control.Button` | onOpenAnalysisOutput("report") |
+| `AnaOpenFiguresButton` | `matlab.ui.control.Button` | onOpenAnalysisOutput("figures") |
+
 **Flow tab**
 
 `FlowRefreshButton`, `FlowSaveButton`, `FlowOpenButton`, `FlowLayoutDropDown`, `FlowSummaryLabel`, `FlowHTML`
@@ -400,7 +417,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Run tab**
 
-`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunSelectionLabel`, `RunValidateButton`, `RunPlanButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`, `RunDiagramPanel`, `RunMonitorNote`
+`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunAnalysisCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunSelectionLabel`, `RunValidateButton`, `RunPlanButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`, `RunDiagramPanel`, `RunMonitorNote`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
@@ -575,6 +592,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`buildSignalsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSignalsTab.m) | Signals step: derived LFP / MUA / SPIKE / AUX -&gt; .mat (toMat). |
 | [`buildSpikesTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSpikesTab.m) | Spikes step: threshold detection -&gt; .mat. |
 | [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildExportTab.m) | Export step: files for external analysis toolboxes, and |
+| [`buildAnalysisTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildAnalysisTab.m) | Analysis step: an EphysAnalysisApp config's figures and report. |
 | [`buildRunTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildRunTab.m) | Run the whole pipeline: step checklist (with how many |
 | [`buildFlowTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildFlowTab.m) | Flow tab: a flow chart of the processing the working config does. |
 | [`buildVisualizeTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildVisualizeTab.m) | Controls, toolbar, plot and overview strip of the Visualize tab. |
@@ -618,6 +636,8 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`applyParallelSection(obj, P)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applyParallelSection.m) | Parallel section -&gt; Run tab controls. |
 | [`E = gatherExportSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherExportSection.m) | Export section from the Export tab. |
 | [`applyExportSection(obj, E)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applyExportSection.m) | Export section -&gt; Export tab. |
+| [`A = gatherAnalysisSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherAnalysisSection.m) | Analysis section from the Analysis tab. |
+| [`applyAnalysisSection(obj, A)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applyAnalysisSection.m) | Analysis section -&gt; Analysis tab (and the summary of its config file). |
 | [`onNewConfig(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onNewConfig.m) | Start from a default config (asks to save unsaved changes). |
 | [`onOpenConfig(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onOpenConfig.m) | Pick a config JSON and open it. |
 | [`ok = openConfigFile(obj, file)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/openConfigFile.m) | Load a config JSON into the app (no save prompt). |
@@ -881,6 +901,16 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onBrowseSpikesOutput(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseSpikesOutput.m) | Pick the folder for the spikes .mat files. |
 | [`onBrowseExportOutput(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseExportOutput.m) | Pick the folder for the export files. |
 | [`onExportEpochsToWorkspace(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onExportEpochsToWorkspace.m) | Put the active dataset's event-organized data in the |
+
+**Analysis tab**
+
+| Method | Description |
+| --- | --- |
+| [`onAnalysisControlsChanged(obj, what)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onAnalysisControlsChanged.m) | An Analysis-tab control changed. |
+| [`onBrowseAnalysisConfig(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseAnalysisConfig.m) | Choose the analysis config (Analysis.ConfigFile). |
+| [`a = onOpenAnalysisConfig(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onOpenAnalysisConfig.m) | Open the Analysis step's config in the analysis app (EphysAnalysisApp). |
+| [`refreshAnalysisSummary(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshAnalysisSummary.m) | Show what the Analysis step's config holds (Analysis tab). |
+| [`onOpenAnalysisOutput(obj, what)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onOpenAnalysisOutput.m) | Open what the Analysis step writes: its report or a figure folder. |
 
 **Flow tab**
 

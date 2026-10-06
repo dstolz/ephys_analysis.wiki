@@ -75,11 +75,12 @@ step box to the files it writes:
   reference)*); the AUX and digital-event branches hang from the read
   beside the channel selection, since neither is referenced or
   channel-selected. The amplifier branches end with bad-channel
-  interpolation, the channel remap and the output file. Export hangs from the
-  first signal file (from the digital events when no amplifier signal is
-  computed): its inputs, then one branch per format; the *Event epochs* box
-  says whether epochs touching an artifact period are dropped or kept,
-  flagged.
+  interpolation, the channel remap and the output file. Export and Analysis
+  hang from the first signal file (from the digital events when no amplifier
+  signal is computed). Export shows its inputs, then one branch per format;
+  the *Event epochs* box says whether epochs touching an artifact period are
+  dropped or kept, flagged. Analysis shows what it reads, the analysis
+  config's plots and alignment, and its figure files and report.
 - **Spikes**: chunking, channels, the erased artifact periods (with
   `ArtifactMode` `"erase"`: *NaN: out of the thresholds, a line across each
   for the filter*), bandpass, threshold, alignment, minimum period, amplitude
@@ -94,7 +95,7 @@ detection off), and artifact periods feeding another step are marked orange.
 Spikes (Spikes only while it does not erase the periods, and Signals too
 while `Signals.BlankArtifacts` is off), each from the recording box and its
 common reference, then the steps hung from another step's output (Sorting,
-Signals and Spikes from the artifact periods, Export) under
+Signals and Spikes from the artifact periods, Export and Analysis) under
 **Downstream**, each under a box for what it reads (*Artifact periods, from
 Artifacts*). The choice is kept as a preference. In either layout the tab's
 summary line (`N of 4 raw-data step(s) enabled`) counts Artifacts, Sorting,
@@ -138,13 +139,14 @@ it:
 | Signals | the recording; the artifact periods (`BlankArtifacts`) | the signal files, `<Name>_extract_<TYPE>.mat` |
 | Spikes | the recording and the artifact periods (threshold detection; the periods rejected or erased first, unless `ArtifactMode` is none) | `<Name>_spikes.mat` |
 | Export | the signal files; the sorted units (`IncludeUnits`); the spikes file (`IncludeDetected`); the behavior file (epochs around the paired trials) | one file per format |
+| Analysis | the signal files; the behavior file; the sorted units and the spikes file (dashed when no enabled plot of the analysis config reads them) | the figure files (`Figures`), the report (`Report`) |
 
 A read the config leaves off is drawn dashed and grey, and a file the config
 does not write is a dashed box. A disabled step and the arrows into it are
 faded. The arrows out of its files keep their colour, since a file written
 by an earlier run still feeds the steps after it. The artifact periods never
 fade, because the manual ones apply with detection off. The summary line
-counts all seven steps (`N of 7 steps enabled`).
+counts all eight steps (`N of 8 steps enabled`).
 
 The arrows run at right angles through the gaps between the boxes, never
 through one. The arrows from one source share their first stretch, like the

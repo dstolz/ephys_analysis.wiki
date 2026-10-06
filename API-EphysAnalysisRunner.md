@@ -92,6 +92,7 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | `Config` | `EphysAnalysisConfig` = `EphysAnalysisConfig()` |  |  |
 | `ProgressFcn` | = `[]` |  |  |
 | `LogFcn` | = `@(msg) fprintf('%s\n', msg)` |  |  |
+| `SearchDirs` | `(1,:) string` = `string.empty(1, 0)` |  |  |
 | `CancelRequested` | `(1,1) logical` = `false` | SetAccess=protected |  |
 | `Outputs` | = `DatasetOutputs.empty(1, 0)` | SetAccess=protected |  |
 | `Keys` | `(1,:) string` = `string.empty(1, 0)` | SetAccess=protected |  |
@@ -133,6 +134,7 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | Method | Description |
 | --- | --- |
 | [`T = emptyResults()`](#ephysanalysisrunneremptyresults) |  |
+| [`files = reportFiles(cfg, tokens)`](#ephysanalysisrunnerreportfiles) | The report file(s) a run writes, for one dataset's folder tokens. |
 
 #### Method details
 
@@ -154,6 +156,7 @@ Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com
 | --- | --- | --- | --- |
 | `ProgressFcn` |  | `[]` |  |
 | `LogFcn` |  | `@(msg) fprintf('%s\n', msg)` |  |
+| `SearchDirs` | `(1,:) string` | `string.empty(1, 0)` |  |
 | `Scan` | `(1,1) logical` | `true` |  |
 
 <details><summary>Help text</summary>
@@ -188,9 +191,14 @@ Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com
   Properties
     Config        the EphysAnalysisConfig
     ProgressFcn   ProgressFcn(fraction, message), called before each
-                  plot; cancel() makes the next call throw
+                  dataset and plot; FRACTION is how far the whole run
+                  is (dataset j of n spans [(j-1)/n, j/n], its plots
+                  share it). cancel() makes the next call throw
                   EphysAnalysisRunner:Cancelled
     LogFcn        LogFcn(message) per line (default: print); [] = quiet
+    SearchDirs    further folders each dataset's outputs are searched in
+                  (DatasetOutputs SearchDirs), e.g. a pipeline's
+                  Signals / Spikes OutputDir; set before datasets()
     Outputs       DatasetOutputs per dataset (CacheData=true)
     Keys, Names   dataset keys (root-relative, or the folder) and names
     Sources       containers.Map key -> loadAnalysisSource struct
@@ -317,7 +325,8 @@ Source: [analysis/@EphysAnalysisRunner/datasets.m](https://github.com/dstolz/eph
     "folders"  DatasetOutputs(folder) for each of Folders; the key is the
                folder, the name its last part
   Every DatasetOutputs has CacheData=true: a plot's spikes and signals
-  are read once per dataset; runDataset clears them afterwards.
+  are read once per dataset; runDataset clears them afterwards. Each also
+  searches r.SearchDirs (a pipeline's step output folders).
 
   See also EphysAnalysisRunner.source, DatasetOutputs, EphysProject.
 ```
@@ -452,6 +461,32 @@ Source: [analysis/@EphysAnalysisRunner/renderPlotFigures.m](https://github.com/d
 
 </details>
 
+##### EphysAnalysisRunner.reportFiles
+
+```matlab
+files = reportFiles(cfg, tokens)
+```
+
+The report file(s) a run writes, for one dataset's folder tokens.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `cfg` | `(1,1) EphysAnalysisConfig` | *(required)* |  |
+| `tokens` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  FILES = EphysAnalysisRunner.reportFiles(CFG, TOKENS):
+  Report.Folder filled with TOKENS (OutputFolder, OutputRoot,
+  Root, Name; figureFileName Kind "folder"), Report.FileName,
+  "_<Name>" with Report.PerDataset, then ".html" and / or ".pdf"
+  as Report.Format says. TOKENS are those of the first dataset
+  for a report over all of them (run).
+```
+
+</details>
+
 ##### EphysAnalysisRunner.run
 
 ```matlab
@@ -479,9 +514,10 @@ Source: [analysis/@EphysAnalysisRunner/run.m](https://github.com/dstolz/ephys_an
   (newAnalysisReport) and writes it (Report.Format: html, pdf or both)
   to Report.Folder / Report.FileName -- one report over all datasets, or
   one per dataset with Report.PerDataset. The written files are in
-  r.ReportFiles. cancel() stops before the next plot; the rest are
-  "cancelled". Every run that reaches a dataset ends by writing a run
-  record (config, code version, machine, Results) to
+  r.ReportFiles. ProgressFcn hears how far the whole run is: dataset j of
+  n starts at (j-1)/n and its plots share its 1/n. cancel() stops before
+  the next plot; the rest are "cancelled". Every run that reaches a
+  dataset ends by writing a run record (config, code version, machine, Results) to
   <report folder>/analysis_runs (r.RunRecordFile).
 
   Options
@@ -515,6 +551,7 @@ Source: [analysis/@EphysAnalysisRunner/runDataset.m](https://github.com/dstolz/e
 | `Plots` | `(1,:) string` | `string.empty(1, 0)` |  |
 | `Export` | `(1,1) logical` | `true` |  |
 | `Report` | `(1,1) logical` | `false` |  |
+| `Span` | `(1,2) double` | `[0 1]` |  |
 
 <details><summary>Help text</summary>
 
@@ -541,7 +578,9 @@ Source: [analysis/@EphysAnalysisRunner/runDataset.m](https://github.com/dstolz/e
   Without Export the report draws its own (addReportFigure). A
   plot that fails is an "error" row (its open page is closed); the
   others still run. Afterwards the dataset's cached data is cleared.
-  The report (Report) is r.Report, started by run().
+  The report (Report) is r.Report, started by run(). Span=[a b] is the
+  share of a longer run this dataset covers (run passes it): plot j of m
+  reports progress a + (b - a) * (j-1)/m (default [0 1]).
 
   See also EphysAnalysisRunner.run, EphysAnalysisRunner.computePlot.
 ```

@@ -69,6 +69,7 @@ Tested by [`test_EphysPipelineScript.m`](https://github.com/dstolz/ephys_analysi
 
 | Method | Access | Description |
 | --- | --- | --- |
+| `L = analysisLines(cfg)` | private, Static | The standalone script's Analysis step. |
 | `s = inlineStruct(v)` | private, Static |  |
 | `e = outDirExpr(setting)` | private, Static | Expression for a step's output folder for dataset d. |
 | `L = stepFooter(enabled)` | private, Static |  |
@@ -106,7 +107,10 @@ Source: [pipeline/@EphysPipelineScript/EphysPipelineScript.m](https://github.com
                                 the runner's does (the behavior step's
                                 trial pairing and approval included); the
                                 runner's cache of artifact detections and
-                                its plan checks are left out.
+                                its plan checks are left out. The
+                                Analysis step runs EphysAnalysisRunner on
+                                the analysis config, written out as its
+                                JSON as it was when the script was made.
   Both return the script text; pass File= to write it (write()).
   standalone(cfg, Note=) adds comment lines to its header (a pipeline
   run's saved script names the run there; EphysPipeline.writeScript).

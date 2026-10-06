@@ -15,11 +15,15 @@ It is for quick looks. Spectra, coherence and other analyses belong in
 [Chronux](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ChronuxDataset.md) or [FieldTrip](https://github.com/dstolz/ephys_analysis/blob/main/documentation/FieldTripExport.md).
 
 `analysis` depends on `pipeline`: it reads the outputs through
-[`DatasetOutputs`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetOutputs.md). `pipeline` never depends on
-`analysis`; its only links are the pipeline app's **File → Open analysis
-app...** and the Project tab's **Tools** panel (**Analysis app**), which open
-[`EphysAnalysisApp`](Analysis-App). `addpath_nogit('C:\src\ephys_analysis')`
-puts both on the path.
+[`DatasetOutputs`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetOutputs.md). `pipeline` needs `analysis` only for
+its Analysis step, which runs an analysis config over the pipeline's
+selected datasets ([EphysPipeline → Analysis step](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#analysis-step);
+the pipeline app's **Analysis** tab), and for the links that open
+[`EphysAnalysisApp`](Analysis-App): the pipeline app's **File → Open
+analysis app...**, the Project tab's **Tools** panel (**Analysis app**) and
+the Analysis tab's **Open in the analysis app**. Without `analysis` on the
+path, everything else in the pipeline still runs.
+`addpath_nogit('C:\src\ephys_analysis')` puts both on the path.
 
 More on `DatasetOutputs` in [Loading outputs](Loading-Outputs).
 
@@ -845,7 +849,7 @@ R(R.Status ~= "done", :)           % what was skipped or failed, and why
 r.ReportFiles                      % the report(s) written
 ```
 
-`EphysAnalysisRunner(cfg, ProgressFcn=, LogFcn=, Scan=)` finds the datasets
+`EphysAnalysisRunner(cfg, ProgressFcn=, LogFcn=, SearchDirs=, Scan=)` finds the datasets
 from `cfg.Source` (`datasets()`; `Scan=false` leaves that to a later call):
 in project mode `EphysProject(Root, OutputRoot=, NamePattern=,
 ReaderOptions=)` only lists the recording folders (no header is read;
@@ -854,7 +858,16 @@ recordings is one dataset or one per recording; `Selection="list"` keeps
 the `Datasets` keys) and each dataset's `outputs(CacheData=true)` finds its
 files; in folders mode each folder is a `DatasetOutputs(folder,
 CacheData=true)`. So a dataset's spikes and signals are read once, and
-cleared after its plots.
+cleared after its plots. `SearchDirs` are further folders every dataset's
+outputs are looked for in (the pipeline's Analysis step passes its Signals /
+Spikes / Export `OutputDir`).
+`EphysAnalysisRunner.reportFiles(cfg, tokens)` is where a run writes the
+report for one dataset's folder tokens (`Report.Folder`, `FileName`,
+`_<Name>` with `PerDataset`, `.html` / `.pdf` as `Format` says).
+
+The pipeline runs a saved config as its **Analysis** step, over the
+pipeline's selected datasets instead of `cfg.Source`
+([EphysPipeline → Analysis step](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#analysis-step)).
 
 | Member | Meaning |
 | --- | --- |
@@ -868,7 +881,7 @@ cleared after its plots.
 | `clearSources()` | forgets the loaded sources and every dataset's cached data |
 | `cancel()` | the plot being drawn finishes; the next `progress()` call throws `EphysAnalysisRunner:Cancelled`, and what is left is `cancelled` |
 | `Results`, `Report`, `ReportFiles`, `RunRecordFile` | the last run's results, report struct, report files and run record |
-| `ProgressFcn`, `LogFcn` | `ProgressFcn(fraction, message)` before each plot (it may call `cancel()` itself); `LogFcn(message)` per line (default: print; `[]` = quiet) |
+| `ProgressFcn`, `LogFcn` | `ProgressFcn(fraction, message)` before each dataset and plot, `fraction` how far the whole run is (dataset j of n starts at (j−1)/n and its plots share its 1/n); it may call `cancel()` itself. `LogFcn(message)` per line (default: print; `[]` = quiet) |
 
 - `computePlot(src, spec)` is the one compute path: `epochTable` (with the
   plot's baseline, so the artifact test covers it, and a raster's sort
@@ -1010,6 +1023,7 @@ session with the repository on the path.
 | `test_EphysAnalysisConfig` | see [EphysAnalysisConfig](Analysis-Configs#tests) |
 | `test_EphysAnalysisRunner` | the fixture: `plan` skip reasons, `run` exports and paged names (no figure left open), HTML and PDF reports (percent-encoded and `file://` links; a `"both"` report holds the image and the PDF page of every exported page and no result; one figure per page, so each is drawn once; the PDF's title, summary and plot pages in order), `Overwrite` off, rendering real results (a stack of real `epochTable` groups labelled by the `groupBy` parameter, a raster showing every epoch and an evoked stack whatever `Style.YLim`, `rasterSort` copied onto the epochs, a tuning caption counting its curve's epochs), a failing export closing its page (runner and standalone script), cancel, driven units, compact vs standalone script equivalence (figures, HTML and PDF pages), unit waveforms (templates without the sorted `.bin` and the warning; the spikes cut from a planted one, at most `maxSpikes`, and kept in the cache; detections drawn from the spikes file's waveforms (`maxSpikes` of them, the mean over all); none with the mode off or for an overlay; the script's `unitWaveforms` line) |
 | `test_EphysAnalysisApp` | see [EphysAnalysisApp](Analysis-App#tests) |
+| `test_PipelineAnalysisStep` | the fixture: the pipeline's Analysis step running a saved analysis config, see [EphysPipeline](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#tests) |
 
 The fixture (`analysis/private/makeAnalysisFixture.m`) writes
 `makeSyntheticProject(Preset="small")` with the clean and late-start

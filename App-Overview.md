@@ -75,6 +75,7 @@ The tabs, in workflow order:
 | [Signals](Signals-Tab#signals) | derive LFP / MUA / SPIKE / AUX signals |
 | [Spikes](Spikes-Tab#spikes) | detect spikes by threshold |
 | [Export](Export-Tab#export) | write files for other tools (Chronux, FieldTrip, event epochs, kCSD-python, NWB) |
+| [Analysis](Analysis-Tab#analysis) | run an analysis config from the analysis app over the selected datasets: its figures and report |
 | [Diagram](Run-and-Flow-Tabs#diagram) | see a diagram of what the config does; click a box to open its settings |
 | [Run](Run-and-Flow-Tabs#run) | validate, plan and run; watch progress, results and the computer's load |
 | [Visualize](Visualize-Tab#visualize) | plot the recording, the sorting `.bin` or a derived signal, with sorted units and detected spikes over it; open the Artifacts tab's plot to mark periods by hand |
@@ -88,7 +89,7 @@ by the tab's state. Its tooltip says why.
 
 | Colour | State | When |
 | --- | --- | --- |
-| grey | disabled | Artifacts, Sorting, Signals, Spikes, Export: the step is switched off. The Artifacts tab still turns amber or red for the common reference's (`Reference` section's) problems, since every step reads it |
+| grey | disabled | Artifacts, Sorting, Signals, Spikes, Export, Analysis: the step is switched off. The Artifacts tab still turns amber or red for the common reference's (`Reference` section's) problems, since every step reads it |
 | green | ready | the step is enabled and its settings raise no issue. Project: datasets are scanned. Trials: every selected pairing is approved. Probe: every selected dataset has a probe, its own or the default |
 | amber | needs attention | config warnings for the tab. Project: no datasets scanned. Trials: some selected pairings are not approved. Probe: selected datasets without a probe, or whose probe file is not there |
 | red | error | config errors for the tab; a run refuses to start |
@@ -117,7 +118,7 @@ that folder is not on the path, an alert says so.
 
 ## The config model
 
-Every control on the Project through Export tabs is bound to a section of
+Every control on the Project through Analysis tabs is bound to a section of
 `app.Config`. Editing a control re-gathers the config
 (`gatherConfig`), pushes the new settings into the scanned datasets, syncs the
 enable states (tab strip colours and the Run tab's checklist) and updates the
@@ -190,8 +191,8 @@ that recording again by its folder.
 
 | Action | Target |
 | --- | --- |
-| Trials: every control but Prefetch ticked; Probe: Exclude channels, the channel-count check; Artifacts: Detect / Preview, manual periods table; Sorting: Use folder / Use auto / Open in phy, Optimize for probe (the default probe when the dataset has none); Spikes: Preview; Export: Epochs to workspace; Visualize; Review; Project: Associate file / Clear, the Tools panel set to **Active dataset** | the **active dataset** |
-| Run pipeline, Dry run, Run this step, Plan, Signals / Export target tables; Project: Find sessions for selected, the Tools panel set to **Ticked datasets**; Clean up: Preview and the files it lists | the rows **ticked** in the Project table (`Project.Selection = "list"`), or **all** datasets when none are ticked (`"all"`) |
+| Trials: every control but Prefetch ticked; Probe: Exclude channels, the channel-count check; Artifacts: Detect / Preview, manual periods table; Sorting: Use folder / Use auto / Open in phy, Optimize for probe (the default probe when the dataset has none); Spikes: Preview; Export: Epochs to workspace; Analysis: Open report / Open figures folder (the active dataset's first); Visualize; Review; Project: Associate file / Clear, the Tools panel set to **Active dataset** | the **active dataset** |
+| Run pipeline, Dry run, Run this step, Plan, Signals / Export / Analysis target tables; Project: Find sessions for selected, the Tools panel set to **Ticked datasets**; Clean up: Preview and the files it lists | the rows **ticked** in the Project table (`Project.Selection = "list"`), or **all** datasets when none are ticked (`"all"`) |
 | Trials: Prefetch ticked | the rows **ticked** in the Project table; with none ticked it asks you to tick some |
 | Probe: Assign to selected datasets | the rows **ticked** in the Project table, or the **active dataset** when none are ticked |
 | Probe: Assign to all datasets | every dataset |
@@ -219,9 +220,11 @@ that recording again by its folder.
 5. **Artifacts** (optional): set the common reference; tune and preview the
    detector; mark manual periods on its plot.
 6. Enable the steps you want on their tabs (**Sorting**, **Signals**,
-   **Spikes**, **Export**) and set their options. Each tab has **Run this
-   step** for a single step over the selected datasets. The **Diagram** tab
-   shows what the config does.
+   **Spikes**, **Export**, **Analysis**) and set their options. Each tab has **Run this
+   step** for a single step over the selected datasets. For **Analysis**,
+   make an analysis config in the analysis app first (**Open in the
+   analysis app**) and choose it. The **Diagram** tab shows what the config
+   does.
 7. **Run**: **Validate**, **Plan**, then **Run** (or **Dry run**).
 8. **File → Save config**. Each run has already saved its standalone script
    in the project root (**Save the pipeline script on each run**, Project
@@ -343,6 +346,7 @@ preference: its settings live in its own file, which its Windows task reads.
 | `<outputFolder>/<Name>_artifacts.json` | Artifacts (cache) |
 | `<outputFolder>/<Name>_envelope_<what>.dat` (a `.partial` file while it is built) | Visualize, in the background, the first time it shows a signal: the min / max that wide views and the overview strip draw ([format](File-Formats#signal-envelope-name_envelope_whatdat)) |
 | `<Name>_extract_<TYPE>.mat` (or `<Name>_extract.mat`), `<Name>_spikes.mat`, `<Name>_chronux.mat`, `<Name>_fieldtrip.mat`, `<Name>_epochs.mat`, `<Name>_kcsd.npz`, `<Name>.nwb` (+ `<Name>_nwbinspector.json`) | Signals, Spikes, Export |
+| the analysis config's figure files (by default `<outputFolder>/analysis/<Name>_<Plot>.png` / `.svg`), its report (by default `<output root, else project root>/analysis/analysis_report.html`) and `<report folder>/analysis_runs/<runId>_<name>.json` | Analysis (a dry run writes nothing) |
 | `cluster_notes.tsv`, `quality_metrics.json`, `quality_report.html` in the sorted-output folder | a Review **Notes** edit; loading a sort on the Review tab (the metrics' cache); Review **QC report** |
 | probe `.json` in the probe folder | Import, Designer save, Notes edit |
 | `<probe>.ks4.json` next to a probe map | **Optimize for probe**, when it generates the file |

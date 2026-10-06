@@ -188,6 +188,9 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | --- | --- |
 | [`run = activeRun(obj, d)`](#ephyspipelineactiverun) | A Kilosort4 run for dataset D that is queued or still going, [] when none. |
 | [`addResult(obj, step, dataset, status, message, output, seconds)`](#ephyspipelineaddresult) | Append one row to Results. |
+| [`[acfg, msg] = analysisConfig(obj, idx)`](#ephyspipelineanalysisconfig) | The Analysis step's EphysAnalysisConfig, set to run on datasets IDX. |
+| [`T = analysisTargets(obj, acfg, idx)`](#ephyspipelineanalysistargets) | What the Analysis step draws and writes for datasets IDX. |
+| [`t = analysisTokens(obj, d)`](#ephyspipelineanalysistokens) | Dataset D's tokens for an analysis config's folder patterns. |
 | [`[iv, source] = artifactIntervalsFor(obj, d, report)`](#ephyspipelineartifactintervalsfor) | Artifact intervals for D: the manual periods plus the automatic detection. |
 | [`[iv, source] = artifactIntervalsForStep(obj, d, applyAuto, report)`](#ephyspipelineartifactintervalsforstep) | Manual + (optionally cached auto) intervals. |
 | [`cancel(obj)`](#ephyspipelinecancel) | Stop at the next progress notification. |
@@ -206,6 +209,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`p = provenance(obj)`](#ephyspipelineprovenance) | What the outputs of this pipeline record (ephysProvenance). |
 | [`reset(obj)`](#ephyspipelinereset) | Clear Results, LaunchedRuns, this run's artifact detections and the cancel flag. |
 | [`R = run(obj, opts)`](#ephyspipelinerun) | Validate, plan, then execute the enabled steps in order. |
+| [`runAnalysis(obj, opts)`](#ephyspipelinerunanalysis) | Run the analysis config's plots on the selected datasets: figures and report. |
 | [`runArtifacts(obj, opts)`](#ephyspipelinerunartifacts) | Compute (and cache) the artifact intervals of each dataset. |
 | [`runExport(obj, opts)`](#ephyspipelinerunexport) | Analysis-toolbox and epoch files per dataset, one per format |
 | [`runSignals(obj, opts)`](#ephyspipelinerunsignals) | Derived LFP / MUA / SPIKE / AUX .mat for each selected dataset (toMat). |
@@ -282,6 +286,8 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
     signals    runSignals         derived LFP/MUA/SPIKE/AUX .mat (toMat)
     spikes     runSpikeDetection  threshold-detected spikes .mat (spikesToMat)
     export     runExport          analysis-toolbox / epoch files (Export.Formats)
+    analysis   runAnalysis        an EphysAnalysisApp config's figures and report
+                                  (Analysis.ConfigFile; needs the analysis folder)
   Each step method can be called directly (it then runs even if the
   step is disabled in the config); call checkRun() first for the checks
   run() makes before any step (config errors, blocking plan rows). Each
@@ -364,6 +370,84 @@ addResult(obj, step, dataset, status, message, output, seconds)
 ```
 
 Append one row to Results.
+
+##### EphysPipeline.analysisConfig
+
+```matlab
+[acfg, msg] = analysisConfig(obj, idx)
+```
+
+The Analysis step's EphysAnalysisConfig, set to run on datasets IDX.
+
+<details><summary>Help text</summary>
+
+```text
+  [ACFG, MSG] = pipe.analysisConfig(IDX) loads
+  Analysis.ConfigFile (EphysPipelineConfig.loadAnalysisConfig)
+  and replaces its Source by this project and the keys of
+  datasets IDX (indices into Project.Datasets; default the
+  selected ones), in that order (analysisSource). ACFG is []
+  and MSG says why when it cannot be loaded.
+```
+
+</details>
+
+##### EphysPipeline.analysisTargets
+
+```matlab
+T = analysisTargets(obj, acfg, idx)
+```
+
+What the Analysis step draws and writes for datasets IDX.
+
+Source: [pipeline/@EphysPipeline/analysisTargets.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/analysisTargets.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `acfg` | `(1,1)` | *(required)* | an EphysAnalysisConfig (the analysis module is needed only when the step is used) |
+| `idx` | `(1,:) double` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  T = pipe.analysisTargets(ACFG, IDX), ACFG the analysis config
+  (analysisConfig) and IDX indices into Project.Datasets, has one row per
+  dataset and enabled plot -- Step "analysis:<plot id>", Output the
+  dataset's figure folder (the analysis config's Export.Folder; "" when
+  Analysis.Figures is off) -- and, with Analysis.Report, one row per
+  report: Step "analysis:report", Output its file(s) joined by "; ",
+  Dataset "" and Index 0 for one report over every dataset, else the
+  dataset (Report.PerDataset). Columns: Step, Dataset, Index (into
+  Project.Datasets), Output, Status ("ready", or "error: figure folder" /
+  "error: report folder" when a folder pattern cannot be filled, Note then
+  saying why) and Note (the plot's kind and source and what is written).
+  Made from names alone: nothing is read. plan() lists these rows, and
+  runAnalysis with DryRun.
+
+  See also EphysPipeline.runAnalysis, EphysPipeline.analysisTokens,
+  figureFileName, EphysAnalysisRunner.reportFiles.
+```
+
+</details>
+
+##### EphysPipeline.analysisTokens
+
+```matlab
+t = analysisTokens(obj, d)
+```
+
+Dataset D's tokens for an analysis config's folder patterns.
+
+<details><summary>Help text</summary>
+
+```text
+  The figureFileName (Kind "folder") tokens EphysAnalysisRunner
+  fills for D when it runs over this project: OutputFolder (D's
+  output folder), OutputRoot (Project.OutputRoot, else Root),
+  Root and Name.
+```
+
+</details>
 
 ##### EphysPipeline.applyConfigToDatasets
 
@@ -893,6 +977,16 @@ Source: [pipeline/@EphysPipeline/plan.m](https://github.com/dstolz/ephys_analysi
                                  so their unit labels would be the same
     error: ...                   a setting cannot apply to this dataset
                                  (e.g. LFP_Fs above the recording rate)
+    error: analysis config       the Analysis step's config cannot be
+                                 loaded (Note: why)
+    error: figure folder / report folder
+                                 an analysis config's folder pattern
+                                 cannot be filled for this dataset
+  The Analysis step has a row per dataset and enabled plot
+  ("analysis:<plot id>", Output its figure folder) and per report
+  ("analysis:report"; Dataset "" for one report over every dataset): see
+  analysisTargets. What each dataset can draw is known only when it runs
+  (a plot it cannot have is a "skipped" result row).
   Rows whose Status starts with "duplicate" or "error" stop run()
   (checkRun). Only the selected datasets are planned; their output folders
   and files are compared with those of every dataset in the project, from
@@ -1058,7 +1152,8 @@ Source: [pipeline/@EphysPipeline/run.m](https://github.com/dstolz/ephys_analysis
              or script)
              and no artifact detection streams the recording; each step
              records "dry run" rows saying what it would do. Sorting
-             writes its config / script only (runKilosort DryRun).
+             writes its config / script only (runKilosort DryRun);
+             Analysis draws nothing.
 
   Provenance: every output of the run records the code version, MATLAB,
   host, user, the config and the run's id (pipe.provenance(), stored in
@@ -1073,6 +1168,56 @@ Source: [pipeline/@EphysPipeline/run.m](https://github.com/dstolz/ephys_analysis
   one the previous run saved; the run record names it.
 
   See also EphysPipeline.checkRun, EphysPipeline.plan, EphysPipelineConfig.validate.
+```
+
+</details>
+
+##### EphysPipeline.runAnalysis
+
+```matlab
+runAnalysis(obj, opts)
+```
+
+Run the analysis config's plots on the selected datasets: figures and report.
+
+Source: [pipeline/@EphysPipeline/runAnalysis.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/runAnalysis.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Datasets` | `(1,:) double` | `[]` |  |
+| `DryRun` | `(1,1) logical` | `false` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  Loads Analysis.ConfigFile, an EphysAnalysisApp config, when the step
+  runs (EphysPipelineConfig.loadAnalysisConfig), so what is saved in the
+  analysis app applies to the next run, and runs it with
+  EphysAnalysisRunner over the selected datasets: its Source is replaced
+  by this project and their keys (analysisConfig), and each dataset's
+  outputs are also looked for in the Signals / Spikes / Export OutputDir
+  folders (EphysPipelineConfig.outputSearchDirs). The figure files are
+  written with Analysis.Figures and the report with Analysis.Report,
+  where and as the analysis config's Export and Report sections say; the
+  runner also writes its own run record (<report folder>/analysis_runs).
+
+  Results: one row per dataset and enabled plot, step "analysis:<plot
+  id>": done (Output: the files written), skipped (Message: why the
+  dataset cannot have that plot, plotSkipReason), error or cancelled; and
+  one "analysis:report" row per report: Dataset "" for one report over
+  every dataset, else the dataset's name (Report.PerDataset). A config
+  that cannot be loaded, and a dataset whose outputs cannot be read or
+  that the analysis does not find, are "error" rows (step "analysis");
+  the other datasets still run. Progress goes out as the "analysis" step,
+  dataset by dataset; cancel() stops before the next plot, and a report
+  over every dataset is then not written.
+
+  Options: Datasets (indices), DryRun (writes nothing: "dry run" rows say
+  what each plot and report would write; see analysisTargets).
+
+  Needs the analysis module (the repository's analysis folder) on the path.
+
+  See also EphysAnalysisRunner, EphysAnalysisConfig, EphysPipeline.analysisTargets.
 ```
 
 </details>

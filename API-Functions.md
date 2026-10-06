@@ -114,7 +114,7 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | [`unitQualityMetrics`](#unitqualitymetrics) | Quality metrics of sorted units, as SpikeInterface defines them. |
 | [`unitQualityCriteria`](#unitqualitycriteria) | Default good-unit criteria on the quality metrics (unitQualityPass). |
 | [`unitQualityPass`](#unitqualitypass) | Which units meet the good-unit criteria on their quality metrics. |
-| [`writeUnitQualityReport`](#writeunitqualityreport) | One HTML page of a sort's unit quality: summary, histograms, table. |
+| [`writeUnitQualityReport`](#writeunitqualityreport) | One HTML page of a sort's unit quality: summary, histograms, table, waveforms. |
 | [`sortSweep`](#sortsweep) | Sort one dataset with several Kilosort4 settings, and compare the sorts' unit quality. |
 | **Units and names** | |
 | [`unitTable`](#unittable) | One row per sorted unit: label, recording, location and notes. |
@@ -1503,7 +1503,7 @@ Source: [pipeline/unitQualityPass.m](https://github.com/dstolz/ephys_analysis/bl
 file = writeUnitQualityReport(units, file, opts)
 ```
 
-One HTML page of a sort's unit quality: summary, histograms, table.
+One HTML page of a sort's unit quality: summary, histograms, table, waveforms.
 
 Source: [pipeline/writeUnitQualityReport.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/writeUnitQualityReport.m)
 
@@ -1516,12 +1516,13 @@ Source: [pipeline/writeUnitQualityReport.m](https://github.com/dstolz/ephys_anal
 | --- | --- | --- | --- |
 | `Criteria` | `(1,1) struct` | `unitQualityCriteria()` |  |
 | `Title` | `(1,1) string` | `""` |  |
+| `WaveformSpikes` | `(1,1) double` | `100` | `mustBeNonnegative, mustBeInteger` |
 
 <details><summary>Help text</summary>
 
 ```text
   FILE = writeUnitQualityReport(UNITS, FILE) writes a self-contained HTML
-  page (no scripts, no external files) for units that carry quality
+  page (one file, no external files) for units that carry quality
   metrics (EphysDataset.unitQuality, readSortedUnits(Quality=true)):
     - the sort: results folder, recording length and where it came from,
       units per class, units meeting the criteria
@@ -1529,15 +1530,29 @@ Source: [pipeline/writeUnitQualityReport.m](https://github.com/dstolz/ephys_anal
     - one histogram per metric (inline SVG) with its threshold
     - one row per unit: label, class, group, channel, spikes, the
       metrics, pass / fail, the criteria it fails and those unknown;
-      failed metrics are marked, unknown ones greyed
+      failed metrics are marked, unknown ones greyed. The units labelled
+      good come first (those meeting the criteria first among them),
+      then the rest the same way, each in unit order. A header click
+      sorts the table by that column (again: reversed, a third time: back
+      to this order), by the page's one inline script; a good unit's
+      label links to its waveform
+    - each good unit's mean waveform on its peak channel (inline SVG):
+      the mean and SD of up to WaveformSpikes of its spikes, cut from the
+      data the sort read and prepared as Kilosort4 saw it
+      (EphysDataset.readPhyWaveforms); its template (templateWaveform)
+      when they cannot be read (the .bin is gone), and the page says why
     - the code version that wrote the page (ephysProvenance)
   FILE "" writes <resultsDir>/quality_report.html.
 
   Options
-    Criteria   unitQualityPass criteria (default unitQualityCriteria())
-    Title      page title (default "Unit quality: <resultsDir's folder>")
+    Criteria        unitQualityPass criteria (default unitQualityCriteria())
+    Title           page title (default "Unit quality: <resultsDir's folder>")
+    WaveformSpikes  spikes per good unit to average, picked at random (the
+                    same ones each time) (default 100; 0 = the templates,
+                    no spikes read)
 
-  See also EphysDataset.unitQuality, unitQualityPass, unitQualityMetrics.
+  See also EphysDataset.unitQuality, unitQualityPass, unitQualityMetrics,
+  EphysDataset.readPhyWaveforms.
 ```
 
 </details>

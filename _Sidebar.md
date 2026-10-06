@@ -15,6 +15,7 @@
   - [Signals](Signals-Tab) · LFP / MUA / SPIKE
   - [Spikes](Spikes-Tab) · threshold detection
   - [Export](Export-Tab) · toolbox formats, NWB, kCSD
+  - [Analysis](Analysis-Tab) · run an analysis config as a step
   - [Diagram and Run](Run-and-Flow-Tabs)
   - [Visualize](Visualize-Tab) · traces
   - [Review](Review-Tab) · sorted units, quality
