@@ -1,6 +1,6 @@
 `ProbeDesignerApp` is a small handle-class window for building a Kilosort4 probe `.json`: fetch a manufactured probe from the [probeinterface library](https://github.com/SpikeInterface/probeinterface_library) or generate a standard geometry, wire each contact to an amplifier channel, and save the map into the app's probe folder.
 
-probeinterface is only the front door. The designer shells out to [`probe_tool.py`](Python-Drivers#probe_toolpy) and writes a **plain Kilosort4 probe `.json`**, so nothing downstream depends on probeinterface.
+probeinterface is only the front door. The designer shells out to [`probe_tool.py`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#probe_toolpy) and writes a **plain Kilosort4 probe `.json`**, so nothing downstream depends on probeinterface.
 
 The user-facing walkthrough is on the [Probe tab](Probe-Tab#the-probe-designer) page. To map sites through a probe package and headstage instead of wiring them by hand, use the [channel mapper](API-ChannelMapperApp).
 

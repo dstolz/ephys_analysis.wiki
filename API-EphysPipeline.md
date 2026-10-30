@@ -25,7 +25,7 @@ Only the selected datasets are then refreshed (`EphysProject.refresh(Datasets=Da
 | --- | --- |
 | `Config`, `Project` | the config and the project it runs on |
 | `DatasetIdx` | indices of the selected datasets (all when `Selection = "all"`) |
-| `ProgressFcn` | called with an event struct: `step`, `dataset`, `index`, `count`, `done`, `total`, `message` (see [Progress, logging and cancelling](#progress-logging-and-cancelling)) |
+| `ProgressFcn` | called with an event struct: `step`, `dataset`, `index`, `count`, `done`, `total`, `message` (see [Progress, logging and canceling](#progress-logging-and-canceling)) |
 | `LogFcn` | one line per event; default `fprintf`. Set to `[]` to silence |
 | `LaunchFcn`, `QueueFcn`, `PriorRuns` | hooks for background Kilosort4 runs (see [Background Kilosort4 runs](#background-kilosort4-runs)) |
 | `CancelRequested` | set by `cancel()` |
@@ -34,6 +34,7 @@ Only the selected datasets are then refreshed (`EphysProject.refresh(Datasets=Da
 | `SortingWaiting` | how many datasets the sorting step has still to start (or, with `QueueFcn`, to hand over) |
 | `Provenance` | what this pipeline's outputs record (`provenance()`); `[]` until made and after the config changes |
 | `RunRecordFile`, `ScriptFile` | the run record and the pipeline script the last `run()` wrote (`""` when none) |
+| `Transfer`, `TransferFcn`, `TransferWait` | the [`OutputTransfer`](API-OutputTransfer) copying the last `run()`'s outputs elsewhere (`[]` when `Transfer.Enabled` is off, for a dry run, and until the run has an output to copy); `TransferFcn(X)` is called with it as it is made, so a caller can follow it; `TransferWait` (default `true`) makes `run()` wait for the copies at the end |
 
 Constants: `ScriptMarker` (`"Saved by EphysPipeline"`, the header line that marks a saved script) and `ArtifactsSchema` (`"ephys-artifacts/3"`, the artifact cache's schema).
 
@@ -43,7 +44,7 @@ Constants: `ScriptMarker` (`"Saved by EphysPipeline"`, the header line that mark
 
 Notes worth knowing:
 
-- **signals** produces one row per output file; **export** produces `export:<fmt>` rows, one per format. An `export:epochs` row's note gives the window and the events it is cut around (the paired trials, `EpochLine`, or the trial line / only dig-in line), and flags a missing or unapproved pairing. An `export:kcsd` row needs a probe (`error: no probe`, `error: probe file missing`).
+- **signals** produces one row per output file; **export** produces one `export:nwb` row per dataset; **analysis** produces one row per enabled figure of each dataset (`analysis:<figure id>`) and one per report (`analysis:report`).
 - The probe row's note says whether a probe rule or the default probe applies, and whether it will be saved to the manifest. The behavior note says when matching counts will be approved (`Behavior.AutoApprove`); with `Behavior.Search` off a dataset without a session is `no session`.
 - A sorting row is `skip: Kilosort4 queued` / `skip: Kilosort4 running` while a run for that dataset is in `PriorRuns` or `LaunchedRuns`.
 - `no extract file` is only reported when the Signals step is not part of the same run.
@@ -65,7 +66,7 @@ Errors on one dataset are recorded as an `error` row and the run continues with 
 
 ### Provenance, run records and the saved script
 
-Every file a run writes records the code version, MATLAB, host, user, the config and the run's id: `pipe.provenance()` (`ephysProvenance`), passed to each writer as `Provenance=` and stored in the file's `conversion` / `export` struct or JSON. When the run ends — finished, cancelled or failed; not a dry run — `pipe.writeRunRecord(...)` writes `<OutputRoot or Root>/pipeline_runs/<runId>_<name>.json` (schema `ephys-pipeline-run/1`: the outcome, the steps, the datasets, the background runs, the script, the provenance, the config and every `Results` row) and `RunRecordFile` names it. A record that cannot be written warns `EphysPipeline:RunRecord`. A step method called on its own records the config but no run id, and writes no record. See [Run records](File-Formats#run-records).
+Every file a run writes records the code version, MATLAB, host, user, the config and the run's id: `pipe.provenance()` (`ephysProvenance`), passed to each writer as `Provenance=` and stored in the file's `conversion` / `export` struct or JSON. When the run ends — finished, canceled or failed; not a dry run — `pipe.writeRunRecord(...)` writes `<OutputRoot or Root>/pipeline_runs/<runId>_<name>.json` (schema `ephys-pipeline-run/1`: the outcome, the steps, the datasets, the background runs, the script, the provenance, the config and every `Results` row) and `RunRecordFile` names it. A record that cannot be written warns `EphysPipeline:RunRecord`. A step method called on its own records the config but no run id, and writes no record. See [Run records](File-Formats#run-records).
 
 With `Project.SaveScript` on (the default), `run` first calls `pipe.writeScript(steps)`, which saves the config's standalone script ([`EphysPipelineScript.standalone`](API-EphysPipelineScript), every setting written out) as `<Root>/pipeline_<name>.m` (`EphysPipeline.scriptFileFor(root, name)`). Its header names the run and, when the run ran only some steps, which. Each run replaces the script the previous run saved (`EphysPipeline.isSavedScript` finds the `ScriptMarker` line); a file of that name no run saved is left alone with the warning `EphysPipeline:ScriptExists`, and a script that cannot be written warns `EphysPipeline:Script`. `ScriptFile` names the file.
 
@@ -77,17 +78,20 @@ Each step is a method, and can be called directly even when the step is disabled
 | --- | --- | --- | --- |
 | `checkProbes` | `probe` | `probeFor(d)` per dataset: its own probe, else (with `Probe.AutoAssign`) the first matching probe rule, assigned and saved to the manifest, else `Probe.DefaultProbeFile`, used and saved only with `WriteDefaultToManifest`; then checks the channel count (`EphysPipeline.probeStatus`) | `ok`, `no probe`, `probe file missing`, `probe-channel mismatch` |
 | `checkBehavior` | `behavior` | `findEpsychSessions` + `matchEpsychSession` (not with `Behavior.Search` off: only the sessions already associated); then `pairTrialsFor` when `Behavior.PairTrials` (with `Behavior.AutoApprove`, `d.autoApproveTrialPairing` approves a pairing whose counts match without cuts); then `behaviorToMat` when `Behavior.WriteFile`. A TDT block without a session whose `TrialLine` is one of its epoc stores is paired and written from its epocs | `associated`, `matched (prefix)`, `matched (time)`, `ambiguous`, `unmatched`, `no session`, `behavior file missing`; plus `behavior:pairing` (`approved`, `auto-approved`, `needs review`, `count mismatch`, `no trial line`, `error`) and `behavior:file` |
-| `runArtifacts` | `artifacts` | `artifactIntervalsFor` per dataset, with the cache | `done`, `dry run`, `cancelled`, `error` |
-| `runSorting` | `sorting` | `d.runKilosort(ProbeFile=probeFor(d), ExtraSettings=ks4Settings, ArtifactIntervals=…, DryRun=…, Launch=false)` (writes the `.bin` with the artifact periods erased, and the run files), then `d.launchSorting(res, Wait=, Device=)` and `writeManifest` | `done`, `launched`, `queued`, `skipped`, `dry run`, `cancelled`, `error` |
+| `runArtifacts` | `artifacts` | `artifactIntervalsFor` per dataset, with the cache | `done`, `dry run`, `canceled`, `error` |
+| `runSorting` | `sorting` | `d.runKilosort(ProbeFile=probeFor(d), ExtraSettings=ks4Settings, ArtifactIntervals=…, DryRun=…, Launch=false)` (writes the `.bin` with the artifact periods erased, and the run files), then `d.launchSorting(res, Wait=, Device=)` and `writeManifest` | `done`, `launched`, `queued`, `skipped`, `dry run`, `canceled`, `error` |
 | `runSignals` | `signals` | `d.toMat(...)` with the configured exclude handling, the common reference on the signals of `Signals.<TYPE>_Reference`, and (with `Signals.BlankArtifacts`) the artifact periods erased first | one row per file |
-| `runSpikeDetection` | `spikes` | `d.spikesToMat(...)`: threshold detection only, with the artifact periods rejected or erased (`Spikes.ArtifactMode`) | `done`, `skipped`, `dry run`, `cancelled`, `error` |
-| `runExport` | `export` | `d.exportChronux` / `d.exportFieldTrip` / `d.exportEpochs` / `d.exportKCSD` / `d.exportNWB` per format, with each dataset's inputs read once for all its formats; the units carry their quality metrics with `Export.UnitQuality` | one row per format; an `epochs` row's message adds the epoch count, event name and window, a `kcsd` row the electrodes, an `nwb` row nwbinspector's findings |
+| `runSpikeDetection` | `spikes` | `d.spikesToMat(...)`: threshold detection only, with the artifact periods rejected or erased (`Spikes.ArtifactMode`) | `done`, `skipped`, `dry run`, `canceled`, `error` |
+| `runExport` | `export` | `d.exportNWB`, the Export step's one format (`Export.Formats = "nwb"`), with the dataset's inputs read once; the units carry their quality metrics with `Export.UnitQuality` | an `export:nwb` row per dataset, its message nwbinspector's findings |
+| `runAnalysis` | `analysis` | loads `Analysis.ConfigFile` and runs it with an [`EphysAnalysisRunner`](API-EphysAnalysisRunner) over the selected datasets: figure files with `Analysis.Figures`, a report with `Analysis.Report` | `analysis:<figure id>` rows (`done`, `skipped` with the reason, `error`, `canceled`) and `analysis:report` rows |
 
 `pipe.updateResult(step, dataset, output, status, message, addSeconds)` restates a row once work that outlives its step (a background Kilosort4 run) ends; the static `EphysPipeline.restateResult(T, ...)` does the same to any results table.
 
+`pipe.transferOutputs()` copies or moves the outputs the `Results` rows name to `Transfer.Destination` through an [`OutputTransfer`](API-OutputTransfer). It is not a step: `run()` calls it when `Transfer.Enabled` is on (a dry run never does), and a script that calls the step methods one by one calls it last.
+
 ### Background Kilosort4 runs
 
-With `Sorting.Execution = "background"`, at most `Sorting.MaxConcurrent` runs go at once: `runSorting` writes each dataset's run files first, waits for a free slot, starts the run, appends it to `LaunchedRuns` and passes it to `LaunchFcn(run)`, and returns once the last dataset has started. `PriorRuns` lists runs started elsewhere (in `LaunchedRuns`' shape): while they are going they take slots, and a dataset with a run there or in `LaunchedRuns` that is queued or still going is skipped (`pipe.activeRun(d)`), so its `.bin` is never rewritten under a running sort. `Sorting.Devices` shares GPUs out: each run gets the device the fewest running runs use. With `QueueFcn` set, nothing starts in the step: each prepared run goes to `QueueFcn(d, res)` with the row `queued`, and its owner starts it later with `d.launchSorting(res, Wait=false, Device=...)`. `EphysPipeline.sortRun(name, res)` builds a `LaunchedRuns` element (`Queued=true` for one waiting in a queue). The app's side is on [Queued Kilosort4 runs](Run-and-Flow-Tabs#queued-kilosort4-runs).
+With `Sorting.Execution = "background"`, at most `Sorting.MaxConcurrent` runs go at once: `runSorting` writes each dataset's run files first, waits for a free slot, starts the run, appends it to `LaunchedRuns` and passes it to `LaunchFcn(run)`, and returns once the last dataset has started. `PriorRuns` lists runs started elsewhere (in `LaunchedRuns`' shape): while they are going they take slots, and a dataset with a run there or in `LaunchedRuns` that is queued or still going is skipped (`pipe.activeRun(d)`), so its `.bin` is never rewritten under a running sort. `Sorting.Devices` shares GPUs out: each run gets the device the fewest running runs use. With `QueueFcn` set, nothing starts in the step: each prepared run goes to `QueueFcn(d, res)` with the row `queued`, and its owner starts it later with `d.launchSorting(res, Wait=false, Device=...)`. `EphysPipeline.sortRun(name, res)` builds a `LaunchedRuns` element (`Queued=true` for one waiting in a queue). The app's side is on [Queued Kilosort4 runs](Run-and-Flow-Tabs#queued-sorting-runs).
 
 ### Artifact intervals and the cache
 
@@ -100,20 +104,19 @@ With `Sorting.Execution = "background"`, at most `Sorting.MaxConcurrent` runs go
 
 `artifactIntervalsFor` returns the manual periods plus, when `Artifacts.Enabled`, the automatic detection, with the bounds moved by hand on the Artifacts tab (`d.ArtifactAdjustments`) applied on every call. The automatic detection alone is cached in `<outputFolder>/<Name>_artifacts.json` (`EphysPipeline.artifactsFile(d)`) when `CacheIntervals` is on, and kept for the rest of the run either way. Its fingerprint, `EphysPipeline.artifactFingerprint(acfg, d)` of the dataset `ArtifactConfig` a config detects with (`EphysPipeline.detectionConfig(cfg)`), covers the cache schema, the detector settings (not the fill), the channels the common reference is taken over (settled first by `EphysDataset.prepareReference`), `ExcludeChannels`, the recording's file list and its sample count. `source` is `"computed"`, `"cache"`, `"reused"` (detected earlier in this run), the manual-only note when detection is off, or, from `artifactIntervalsForStep(d, false)`, `"manual"`. `artifactIntervalsForStep(d, false)` skips the automatic ones, which is how `ApplyToSorting` / `ApplyToSpikes` / `ApplyToSignals` are honoured. `cachedDetection` writes, detects and changes nothing; `ok` is false when the answer needs the recording (detection off, a common reference whose left-out channels are not settled yet, or an unknown sample count). Without `report`, a detection reports as the `artifacts` step on dataset 1 of 1; the sorting, signals and spikes steps pass one so a detection they trigger fills the first part of their own progress. The log line gives the share of the recording the intervals cover, with a warning past `EphysDataset.MaxSilencedFraction`, the share at which sorting refuses to run. `reset()` forgets the run's detections.
 
-## Progress, logging and cancelling
+## Progress, logging and canceling
 
-Every step reports per dataset: `step` is a step name (never `export:<fmt>` or `behavior:pairing`; an artifact detection that sorting, signals or spikes triggers reports as that step), `index` of `count` places the dataset in the step's selection, and `done` of `total` is how far that dataset is, so the step is `(index - 1 + done/total) / count` done. `run` also sends one event per step as it starts, with `dataset` `""`, `index` 0 and `message` `"starting"`, so a listener sees every step begin. The export formats share each dataset's part of the export step.
+Every step reports per dataset: `step` is a step name (never `export:<fmt>` or `behavior:pairing`; an artifact detection that sorting, signals or spikes triggers reports as that step), `index` of `count` places the dataset in the step's selection, and `done` of `total` is how far that dataset is, so the step is `(index - 1 + done/total) / count` done. `run` also sends one event per step as it starts, with `dataset` `""`, `index` 0 and `message` `"starting"`, so a listener sees every step begin.
 
-`progress(...)` builds the event struct, calls `ProgressFcn` and throws `EphysPipeline:Cancelled` once `cancel()` has been called. Throwing from your own `ProgressFcn` has the same effect.
+`progress(...)` builds the event struct, calls `ProgressFcn` and throws `EphysPipeline:Canceled` once `cancel()` has been called. Throwing from your own `ProgressFcn` has the same effect.
 
-After a cancel: the dataset in flight gets a `cancelled` row (its output was written atomically, so nothing half-done remains), the remaining datasets of that step get `cancelled` rows with the message `not run`, and later steps add no rows at all. A background Kilosort4 run already launched or queued carries on and keeps its row. `run` returns normally.
+After a cancel: the dataset in flight gets a `canceled` row (its output was written atomically, so nothing half-done remains), the remaining datasets of that step get `canceled` rows with the message `not run`, and later steps add no rows at all. A background Kilosort4 run already launched or queued carries on and keeps its row. `run` returns normally.
 
 ## Paths and outputs
 
 ```matlab
 f = pipe.outputPathFor("signals", d);        % one path per output file
-f = pipe.outputPathFor("export:chronux", d);
-f = pipe.outputPathFor("export:epochs", d);   % <Name>_epochs.mat
+f = pipe.outputPathFor("export:nwb", d);        % <Name>.nwb
 f = pipe.exportExtractFiles(d);               % the extract files the Export step reads
 o = pipe.outputsFor(d);                       % DatasetOutputs, incl. the config's step folders
 [f, src] = pipe.probeFor(d);                  % the probe in effect, and "own" | "rule" | "default" | ""
@@ -121,9 +124,9 @@ ds = pipe.selected();                         % the selected datasets
 pipe.reset();                                 % clear Results, LaunchedRuns, the run's detections and the cancel flag
 ```
 
-`outputPathFor` understands `signals`, `signals:base`, `spikes`, `export:chronux`, `export:fieldtrip`, `export:epochs`, `export:kcsd` (`<Name>_kcsd.npz`), `export:nwb` (`<Name>.nwb`), `sorting` (the dataset's `kilosort4` folder), `artifacts` and `behavior`; an unknown key returns `""`.
+`outputPathFor` understands `signals`, `signals:base`, `spikes`, `export:nwb` (`<Name>.nwb`), `sorting` (the dataset's `kilosort4` folder), `artifacts` and `behavior`; an unknown key returns `""`.
 
-`probeFor` is the probe a dataset is sorted with, whose geometry also places its bad channels in the signals step and the kCSD and NWB electrodes: its own `ProbeFile`, else with `Probe.AutoAssign` the first matching probe rule, else `Probe.DefaultProbeFile`, read at each call. The statics behind it: `[probe, k] = EphysPipeline.probeRule(d, subjects, probes)` (the first rule whose subject pattern, `*` and `?`, matches the `SubjectID` of the dataset's name), `T = EphysPipeline.assignProbeRules(datasets, subjects, probes, Overwrite=, DryRun=)` (assign and save the rules' probes to datasets without one) and `[st, note] = EphysPipeline.probeStatus(probe, d)`.
+`probeFor` is the probe a dataset is sorted with, whose geometry also places its bad channels in the signals step and the NWB electrodes: its own `ProbeFile`, else with `Probe.AutoAssign` the first matching probe rule, else `Probe.DefaultProbeFile`, read at each call. The statics behind it: `[probe, k] = EphysPipeline.probeRule(d, subjects, probes)` (the first rule whose subject pattern, `*` and `?`, matches the `SubjectID` of the dataset's name), `T = EphysPipeline.assignProbeRules(datasets, subjects, probes, Overwrite=, DryRun=)` (assign and save the rules' probes to datasets without one) and `[st, note] = EphysPipeline.probeStatus(probe, d)`.
 
 ## Parallel execution
 
@@ -141,7 +144,8 @@ The number of chunks in flight comes from free memory (about five copies of a ch
 | `EphysPipeline:BadStep` | `run(Steps=…)` got an unknown step |
 | `EphysPipeline:BadFormat` | `Export.Formats` holds a format `runExport` does not know (an `error` row; `validate` rejects it first) |
 | `EphysPipeline:KS4Settings` | the Kilosort4 settings could not be built |
-| `EphysPipeline:Cancelled` | thrown from `progress` after `cancel()` |
+| `EphysPipeline:NoTransferDestination` | `transferOutputs` with no `Transfer.Destination` |
+| `EphysPipeline:Canceled` | thrown from `progress` after `cancel()` |
 | warning `EphysPipeline:UnknownDataset` | a selected key matches no dataset |
 | warning `EphysPipeline:probeFor:BadPattern` | the name pattern does not parse, so only `*` probe rules can match |
 | warning `EphysPipeline:RunRecord`, `EphysPipeline:Script`, `EphysPipeline:ScriptExists` | the run record or the script could not be written; a file of the script's name that no run saved is left alone |
@@ -165,6 +169,8 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | `LaunchFcn` | = `[]` |  |  |
 | `QueueFcn` | = `[]` |  |  |
 | `PriorRuns` | `struct` = `EphysPipeline.emptyRuns()` |  |  |
+| `TransferFcn` | = `[]` |  | TransferFcn(X): the run's OutputTransfer, as it is made |
+| `TransferWait` | `(1,1) logical` = `true` |  | run() waits at the end for its output transfer |
 | `CancelRequested` | `(1,1) logical` = `false` | SetAccess=protected |  |
 | `Results` | `table` = `EphysPipeline.emptyResults()` | SetAccess=protected |  |
 | `LaunchedRuns` | `struct` = `EphysPipeline.emptyRuns()` | SetAccess=protected |  |
@@ -172,9 +178,12 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | `Provenance` | = `[]` | SetAccess=protected | What this pipeline's outputs record (ephysProvenance: the code, MATLAB, host and user, the config and, inside run(), the run id). |
 | `RunRecordFile` | `(1,1) string` = `""` | SetAccess=protected | The run record the last run() wrote ("" for a dry run, or when it could not be written): &lt;OutputRoot or Root&gt;/pipeline_runs/&lt;runId&gt;_&lt;name&gt;.json. |
 | `ScriptFile` | `(1,1) string` = `""` | SetAccess=protected | The script the last run() saved ("" when Project.SaveScript is off, for a dry run, or when it was not saved): &lt;Root&gt;/pipeline_&lt;name&gt;.m. |
+| `Transfer` | = `[]` | SetAccess=protected | The OutputTransfer copying the outputs of the last run() elsewhere (Transfer section; [] when it is off, for a dry run, and until the run has an output to copy). |
 | `ScriptMarker` | = `"Saved by EphysPipeline"` | Constant | How the header line of a script writeScript saved starts ("% " before it): only such a file is replaced by the next run. |
 | `ArtifactsSchema` | = `"ephys-artifacts/3"` | Constant | The schema of the artifact cache &lt;Name&gt;_artifacts.json (artifactIntervalsFor), part of its fingerprint. |
 | `Detections` | = `[]` | Access=private | Automatic artifact detections of this run (artifactIntervalsFor), by dataset folder and fingerprint, so the steps that need them detect once even with Artifacts.CacheIntervals off. reset() empties it. |
+| `TransferStep` | `(1,1) logical` = `false` | Access=private | Inside run() with Transfer.When "step": each result row's outputs are queued for the transfer as the row is recorded (addResult). |
+| `TransferTick` | = `[]` | Access=private | when progress() last polled the transfer |
 
 #### Constructor
 
@@ -204,19 +213,22 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`o = outputsFor(obj, d, varargin)`](#ephyspipelineoutputsfor) | DatasetOutputs for dataset D, including the step folders. |
 | [`P = pairTrialsFor(obj, d, k, n)`](#ephyspipelinepairtrialsfor) | Pair D's trials, record the result, report it. |
 | [`T = plan(obj, opts)`](#ephyspipelineplan) | What a run would do, per step and dataset, without writing anything. |
+| [`pollTransfer(obj)`](#ephyspipelinepolltransfer) | Advance the run's output transfer (twice a second at most). |
+| [`worked = prepareWCARFor(obj, d, report, span)`](#ephyspipelinepreparewcarfor) | Dataset D's weighted CAR state (Reference.Mode "wcar") before a step reads it. |
 | [`[f, source] = probeFor(obj, d)`](#ephyspipelineprobefor) | The probe file dataset D is sorted with. |
-| [`progress(obj, step, dataset, index, count, done, total, message)`](#ephyspipelineprogress) | Notify ProgressFcn; throws EphysPipeline:Cancelled after cancel(). |
+| [`progress(obj, step, dataset, index, count, done, total, message)`](#ephyspipelineprogress) | Notify ProgressFcn; throws EphysPipeline:Canceled after cancel(). |
 | [`p = provenance(obj)`](#ephyspipelineprovenance) | What the outputs of this pipeline record (ephysProvenance). |
 | [`reset(obj)`](#ephyspipelinereset) | Clear Results, LaunchedRuns, this run's artifact detections and the cancel flag. |
 | [`R = run(obj, opts)`](#ephyspipelinerun) | Validate, plan, then execute the enabled steps in order. |
-| [`runAnalysis(obj, opts)`](#ephyspipelinerunanalysis) | Run the analysis config's plots on the selected datasets: figures and report. |
+| [`runAnalysis(obj, opts)`](#ephyspipelinerunanalysis) | Run the analysis config's figures on the selected datasets: figure files and report. |
 | [`runArtifacts(obj, opts)`](#ephyspipelinerunartifacts) | Compute (and cache) the artifact intervals of each dataset. |
-| [`runExport(obj, opts)`](#ephyspipelinerunexport) | Analysis-toolbox and epoch files per dataset, one per format |
+| [`runExport(obj, opts)`](#ephyspipelinerunexport) | NWB 2 files per dataset, one per format (export&lt;Format&gt;). |
 | [`runSignals(obj, opts)`](#ephyspipelinerunsignals) | Derived LFP / MUA / SPIKE / AUX .mat for each selected dataset (toMat). |
 | [`runSorting(obj, opts)`](#ephyspipelinerunsorting) | Kilosort4, or a SpikeInterface sorter, for each selected dataset. |
 | [`runSpikeDetection(obj, opts)`](#ephyspipelinerunspikedetection) | Threshold-detected spikes .mat per dataset (spikesToMat). |
 | [`selectDatasets(obj)`](#ephyspipelineselectdatasets) | DatasetIdx from Project.Selection / Project.Datasets. |
 | [`ds = selected(obj, idx)`](#ephyspipelineselected) | The selected datasets (or the given indices). |
+| [`X = transferOutputs(obj, opts)`](#ephyspipelinetransferoutputs) | Copy or move the outputs of the Results rows to Transfer.Destination. |
 | [`updateResult(obj, step, dataset, output, status, message, addSeconds)`](#ephyspipelineupdateresult) | Restate the Results row of STEP x DATASET x OUTPUT. |
 | [`file = writeRunRecord(obj, steps, started, outcome, failure)`](#ephyspipelinewriterunrecord) | Write the run record of a run() (see run, file-formats.md). |
 | [`file = writeScript(obj, steps)`](#ephyspipelinewritescript) | Save the config's standalone script in the project root. |
@@ -236,9 +248,12 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`tf = isSavedScript(file)`](#ephyspipelineissavedscript) | Whether FILE is a script writeScript saved. |
 | [`[probe, rule] = probeRule(d, subjects, probes)`](#ephyspipelineproberule) | The probe of the first rule whose subject pattern matches dataset D. |
 | [`[st, note] = probeStatus(probe, d)`](#ephyspipelineprobestatus) | How the probe file PROBE fits dataset D, and a note. |
+| [`note = repointMovedSort(d, folder, newFolder)`](#ephyspipelinerepointmovedsort) | A moved sort folder stays dataset D's sorted output. |
+| [`[f, source] = resolveProbe(c, d)`](#ephyspipelineresolveprobe) | probeFor from a config's Probe section C, without a pipeline. |
 | [`T = restateResult(T, step, dataset, output, status, message, addSeconds)`](#ephyspipelinerestateresult) | A Results table with one row restated. |
 | [`file = scriptFileFor(root, name)`](#ephyspipelinescriptfilefor) | Where a run saves its script: &lt;ROOT&gt;/pipeline_&lt;NAME&gt;.m. |
 | [`run = sortRun(name, res, opts)`](#ephyspipelinesortrun) | The LaunchedRuns element for a run launchSorting started. |
+| [`key = transferKey(d)`](#ephyspipelinetransferkey) | The folder below Transfer.Destination that dataset D's outputs go to. |
 
 #### Method details
 
@@ -286,7 +301,7 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
                                   SpikeInterface sorter (runSpikeInterface)
     signals    runSignals         derived LFP/MUA/SPIKE/AUX .mat (toMat)
     spikes     runSpikeDetection  threshold-detected spikes .mat (spikesToMat)
-    export     runExport          analysis-toolbox / epoch files (Export.Formats)
+    export     runExport          NWB 2 files (Export.Formats)
     analysis   runAnalysis        an EphysAnalysisApp config's figures and report
                                   (Analysis.ConfigFile; needs the analysis folder)
   Each step method can be called directly (it then runs even if the
@@ -304,8 +319,8 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
     (INDEX - 1 + DONE/TOTAL) / COUNT done. run() also sends one event
     with dataset "" and INDEX 0 as each step starts.
     cancel() (e.g. from a GUI button) makes the next
-    progress notification throw EphysPipeline:Cancelled; the current
-    dataset is marked "cancelled" (its output, written atomically, is
+    progress notification throw EphysPipeline:Canceled; the current
+    dataset is marked "canceled" (its output, written atomically, is
     never left half-done) and the run stops. LogFcn(msg) receives one
     line per event (default: fprintf).
 
@@ -333,14 +348,29 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
     returns without waiting for a slot. updateResult restates a row
     once such a run starts or ends.
 
+  Copying the outputs elsewhere (the Transfer section)
+    With Transfer.Enabled, run() copies or moves each dataset's
+    outputs to <Transfer.Destination>/<dataset key> in the background
+    (OutputTransfer): each output as soon as its step has written it
+    (When "step"), or all of them once the run is over ("run"). Each
+    dataset has a "transfer" result row. Transfer is that run's
+    OutputTransfer; TransferFcn(X) is called with it as it is made,
+    so a caller can follow it. With TransferWait (the default) run()
+    waits for it at the end; without, it returns and the copy goes
+    on as long as something polls it (X.poll, X.wait).
+    transferOutputs() copies the outputs of the Results rows on its
+    own, for a script that calls the step methods one by one.
+
   See also EphysPipelineConfig, EphysPipelineScript, EphysProject, EphysDataset.
 
 Constructor:
   Build the project for a config (or use a given one).
     The project's datasets are found and the config applied to
     them all; only the selected ones are then refreshed (headers
-    and manifests, EphysProject.refresh). Refresh=false skips
-    that (e.g. for a Project= the app has scanned already).
+    and manifests, EphysProject.refresh; with Project.AutoTag a
+    dataset found for the first time takes Project.NewDatasetTags).
+    Refresh=false skips that (e.g. for a Project= the app has
+    scanned already).
 ```
 
 </details>
@@ -415,7 +445,9 @@ Source: [pipeline/@EphysPipeline/analysisTargets.m](https://github.com/dstolz/ep
 ```text
   T = pipe.analysisTargets(ACFG, IDX), ACFG the analysis config
   (analysisConfig) and IDX indices into Project.Datasets, has one row per
-  dataset and enabled plot -- Step "analysis:<plot id>", Output the
+  dataset and enabled figure (Note "figure of <unit | channel |
+  dataset>": a page per observation) -- Step "analysis:<figure id>",
+  Output the
   dataset's figure folder (the analysis config's Export.Folder; "" when
   Analysis.Figures is off) -- and, with Analysis.Report, one row per
   report: Step "analysis:report", Output its file(s) joined by "; ",
@@ -423,7 +455,10 @@ Source: [pipeline/@EphysPipeline/analysisTargets.m](https://github.com/dstolz/ep
   dataset (Report.PerDataset). Columns: Step, Dataset, Index (into
   Project.Datasets), Output, Status ("ready", or "error: figure folder" /
   "error: report folder" when a folder pattern cannot be filled, Note then
-  saying why) and Note (the plot's kind and source and what is written).
+  saying why) and Note (what the figure is drawn for and what is written).
+  Each enabled session figure (drawn once across the datasets) is one
+  row too: Dataset "", Index 0, Output the sessions folder
+  (Export.SessionsFolder for the first dataset).
   Made from names alone: nothing is read. plan() lists these rows, and
   runAnalysis with DryRun.
 
@@ -472,8 +507,11 @@ Push the config's shared settings onto every dataset.
   folder is the dataset's sorted output), ArtifactConfig (the Artifacts and
   Reference sections, EphysPipelineConfig.artifactConfig), TrialConfig,
   ReaderOptions (Acquisition), OutputDir (<OutputRoot>/<Name>, or
-  "" - outputs next to the recording - without an output root),
-  and the NamePattern and DatasetKey that label sorted units. Two
+  "" - outputs next to the recording - without an output root or
+  for a dataset without its recording, whose outputs are its folder),
+  BinDir (Sorting.BinDir: where the sorting .bin goes; "" = the
+  output folder), and the NamePattern and DatasetKey that label
+  sorted units. Two
   recordings with the same name share <OutputRoot>/<Name>: plan()
   stops a run on either. A changed Acquisition section changes which
   folders are recordings (Open Ephys modes): rescan the project
@@ -500,7 +538,7 @@ What decides dataset D's automatic artifact detection, as JSON text.
   schema, the detector settings (not the fill fields: they say
   how the periods are erased, not which they are), the channels
   the common reference is taken over (detection runs on the
-  referenced signal), ExcludeChannels, the recording files and
+  referenced signal), the channels left out (excludedChannels), the recording files and
   the sample count. <Name>_artifacts.json is used while its
   fingerprint is FP (artifactIntervalsFor, cachedDetection).
   REFERENCED is true when ACFG has a common reference. Nothing
@@ -631,7 +669,8 @@ Whether dataset D's artifact cache holds what CFG detects, without detecting.
            recording: automatic detection is off in CFG, a common
            reference is on while D's ReferenceExcludeSource is ""
            (the first referenced read suggests the channels it
-           leaves out, which the fingerprint holds), or D's
+           leaves out, which the fingerprint holds), bad channels
+           are on while D's BadChannelsSource is "" (likewise), or D's
            sample count is not known
     MATCH  true when the file holds a detection with that
            fingerprint, so CFG detects the same periods; false
@@ -686,7 +725,9 @@ Associate Epsych2 session files (see matchEpsychSession).
   trials and intervals differ (a "behavior:pairing" result row,
   and a WARNING log line; resolve it on the app's Trials tab).
   The pairing columns are written into the behavior file either
-  way.
+  way, with the derived events of Behavior.DerivedEvents
+  (deriveEvents; an existing extract's events follow, see
+  EphysDataset.writeExtractEvents).
 
   An associated session is kept unless Behavior.Overwrite, also
   while its file is not there ("behavior file missing": a disk or
@@ -969,6 +1010,10 @@ Source: [pipeline/@EphysPipeline/plan.m](https://github.com/dstolz/ephys_analysi
                                  another dataset of the project has the same
                                  name, so both would use <OutputRoot>/<Name>
                                  and read or overwrite each other's outputs
+    error: .bin shared with <key>
+                                 Sorting.BinDir is set and another dataset of
+                                 the project has the same name, so both would
+                                 write <BinDir>/<Name>.bin (sorting rows only)
     error: sorting folder missing
                                  a step reads sorted units but the dataset's
                                  hand-picked sorted-output folder (SortingDir)
@@ -986,17 +1031,57 @@ Source: [pipeline/@EphysPipeline/plan.m](https://github.com/dstolz/ephys_analysi
     error: figure folder / report folder
                                  an analysis config's folder pattern
                                  cannot be filled for this dataset
-  The Analysis step has a row per dataset and enabled plot
-  ("analysis:<plot id>", Output its figure folder) and per report
+  The Analysis step has a row per dataset and enabled figure
+  ("analysis:<figure id>", Output its figure folder), per session figure
+  (Dataset "") and per report
   ("analysis:report"; Dataset "" for one report over every dataset): see
   analysisTargets. What each dataset can draw is known only when it runs
-  (a plot it cannot have is a "skipped" result row).
+  (a figure it cannot have is a "skipped" result row).
+  With Transfer.Enabled, each dataset also has a "transfer" row, Output
+  the folder its outputs would be copied to (<Destination>/<dataset
+  key>, or its new version folder): "ready" (not there yet), "exists:
+  new version", "exists: overwrite", "exists: skip" (Transfer.IfExists),
+  or "error: destination is the output folder" (the copies would land on
+  the dataset's own files).
   Rows whose Status starts with "duplicate" or "error" stop run()
   (checkRun). Only the selected datasets are planned; their output folders
   and files are compared with those of every dataset in the project, from
   names and folders alone (nothing is read).
 
   See also EphysPipeline.run, EphysPipeline.checkRun, EphysPipelineConfig.validate.
+```
+
+</details>
+
+##### EphysPipeline.pollTransfer
+
+```matlab
+pollTransfer(obj)
+```
+
+Advance the run's output transfer (twice a second at most).
+
+##### EphysPipeline.prepareWCARFor
+
+```matlab
+worked = prepareWCARFor(obj, d, report, span)
+```
+
+Dataset D's weighted CAR state (Reference.Mode "wcar") before a step reads it.
+
+<details><summary>Help text</summary>
+
+```text
+  WORKED = pipe.prepareWCARFor(D, REPORT, SPAN) is
+  EphysDataset.prepareWCAR, with REPORT(fraction, 1, message)
+  hearing each window of its passes, FRACTION going through
+  SPAN ([lo hi], default [0 1]) of the caller's share, so the
+  step that reads the recording next shows them as its own
+  progress, its bar moving; logged when it is worked out or
+  read from <Name>_wcar.mat. WORKED is true when the state was
+  worked out here (its windows reported), so the caller's next
+  progress starts after SPAN; false when nothing was done: any
+  other reference, D held the state or it was read.
 ```
 
 </details>
@@ -1069,7 +1154,16 @@ How the probe file PROBE fits dataset D, and a note.
 progress(obj, step, dataset, index, count, done, total, message)
 ```
 
-Notify ProgressFcn; throws EphysPipeline:Cancelled after cancel().
+Notify ProgressFcn; throws EphysPipeline:Canceled after cancel().
+
+<details><summary>Help text</summary>
+
+```text
+  It also advances the run's output transfer, twice a second at
+  most, so the copies go on while the steps work.
+```
+
+</details>
 
 ##### EphysPipeline.provenance
 
@@ -1092,6 +1186,27 @@ What the outputs of this pipeline record (ephysProvenance).
 
 </details>
 
+##### EphysPipeline.repointMovedSort
+
+```matlab
+note = repointMovedSort(d, folder, newFolder)
+```
+
+A moved sort folder stays dataset D's sorted output.
+
+<details><summary>Help text</summary>
+
+```text
+  NOTE = EphysPipeline.repointMovedSort(D, FOLDER, NEWFOLDER):
+  when FOLDER, moved to NEWFOLDER by the output transfer, was
+  D's sorted output (sortingResultsDir), NEWFOLDER becomes its
+  sorting folder (SortingDir, saved in the manifest), so the
+  Review tab, Export and the analysis read the units there.
+  NOTE says so ("" when FOLDER was not D's sorted output).
+```
+
+</details>
+
 ##### EphysPipeline.reset
 
 ```matlab
@@ -1099,6 +1214,25 @@ reset(obj)
 ```
 
 Clear Results, LaunchedRuns, this run's artifact detections and the cancel flag.
+
+##### EphysPipeline.resolveProbe
+
+```matlab
+[f, source] = resolveProbe(c, d)
+```
+
+probeFor from a config's Probe section C, without a pipeline.
+
+<details><summary>Help text</summary>
+
+```text
+  [F, SOURCE] = EphysPipeline.resolveProbe(cfg.Probe, D): D's own
+  ProbeFile, else (Probe.AutoAssign) the first probe rule matching
+  its subject, else Probe.DefaultProbeFile; SOURCE "own", "rule",
+  "default" or "" for none. The app's previews use it.
+```
+
+</details>
 
 ##### EphysPipeline.restateResult
 
@@ -1162,7 +1296,7 @@ Source: [pipeline/@EphysPipeline/run.m](https://github.com/dstolz/ephys_analysis
   Provenance: every output of the run records the code version, MATLAB,
   host, user, the config and the run's id (pipe.provenance(), stored in
   each file's conversion / export struct, or its JSON). When the run ends,
-  finished, cancelled or failed, a run record goes to
+  finished, canceled or failed, a run record goes to
   <OutputRoot or Root>/pipeline_runs/<runId>_<name>.json (RunRecordFile):
   the steps, datasets, config, code, machine and the Results rows.
 
@@ -1170,6 +1304,16 @@ Source: [pipeline/@EphysPipeline/run.m](https://github.com/dstolz/ephys_analysis
   the config's standalone script, every setting written out, as
   <Root>/pipeline_<name>.m (ScriptFile; see writeScript), replacing the
   one the previous run saved; the run record names it.
+
+  Transfer: with Transfer.Enabled (not a dry run), each dataset's outputs
+  are copied or moved to <Transfer.Destination>/<dataset key> in the
+  background (Transfer, an OutputTransfer; see transferOutputs): with
+  When "step" each output as soon as its step has recorded it, with
+  "run" all of them once the steps are over (also after a cancel or an
+  error: what was written is copied). The transfer is then closed (a
+  move removes what it copied) and, with TransferWait (the default),
+  waited for before the run record is written; otherwise run() returns
+  while it goes on, and whoever follows it polls it (TransferFcn).
 
   See also EphysPipeline.checkRun, EphysPipeline.plan, EphysPipelineConfig.validate.
 ```
@@ -1182,7 +1326,7 @@ Source: [pipeline/@EphysPipeline/run.m](https://github.com/dstolz/ephys_analysis
 runAnalysis(obj, opts)
 ```
 
-Run the analysis config's plots on the selected datasets: figures and report.
+Run the analysis config's figures on the selected datasets: figure files and report.
 
 Source: [pipeline/@EphysPipeline/runAnalysis.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/runAnalysis.m)
 
@@ -1205,19 +1349,21 @@ Source: [pipeline/@EphysPipeline/runAnalysis.m](https://github.com/dstolz/ephys_
   where and as the analysis config's Export and Report sections say; the
   runner also writes its own run record (<report folder>/analysis_runs).
 
-  Results: one row per dataset and enabled plot, step "analysis:<plot
-  id>": done (Output: the files written), skipped (Message: why the
-  dataset cannot have that plot, plotSkipReason), error or cancelled; and
+  Results: one row per dataset and enabled figure (Config.Figures: a
+  page per observation), step "analysis:<figure id>": done (Output:
+  the files written), skipped (Message: why the dataset cannot have
+  that figure, figureSkipReason), error or canceled; one row per
+  enabled session figure and facet (Dataset "sessions: <facet>"); and
   one "analysis:report" row per report: Dataset "" for one report over
   every dataset, else the dataset's name (Report.PerDataset). A config
   that cannot be loaded, and a dataset whose outputs cannot be read or
   that the analysis does not find, are "error" rows (step "analysis");
   the other datasets still run. Progress goes out as the "analysis" step,
-  dataset by dataset; cancel() stops before the next plot, and a report
+  dataset by dataset; cancel() stops before the next figure observation, and a report
   over every dataset is then not written.
 
   Options: Datasets (indices), DryRun (writes nothing: "dry run" rows say
-  what each plot and report would write; see analysisTargets).
+  what each figure and report would write; see analysisTargets).
 
   Needs the analysis module (the repository's analysis folder) on the path.
 
@@ -1254,7 +1400,7 @@ Compute (and cache) the artifact intervals of each dataset.
 runExport(obj, opts)
 ```
 
-Analysis-toolbox and epoch files per dataset, one per format
+NWB 2 files per dataset, one per format (export&lt;Format&gt;).
 
 Source: [pipeline/@EphysPipeline/runExport.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/runExport.m)
 
@@ -1266,25 +1412,17 @@ Source: [pipeline/@EphysPipeline/runExport.m](https://github.com/dstolz/ephys_an
 <details><summary>Help text</summary>
 
 ```text
-  (export<Format>).
-  The continuous signals come from the Signals step's extract file(s), the
-  sorted units from the sorting association, detected spikes from the
-  Spikes step's file (Export.IncludeDetected), events as configured. The
-  "epochs" format organizes the same data by event, one epoch per digital
-  pulse or paired trial (Export.Epoch* settings); the behavior columns of a
-  paired session ride along with its trials table. The "kcsd" format
-  writes the LFP alone with the positions of its channels on the
-  dataset's probe (probeFor) for kCSD-python, so neither the sorted units
-  nor a missing sorting folder concern it. The "nwb" format writes an NWB
-  2 file through Python (exportNWB: Export.NWB's metadata and Python,
-  else the Sorting step's; the probe of probeFor; the trials of the
-  behavior step's file). Behavior data is not otherwise
-  exported here (see the behavior step). A dataset's inputs are read once
-  and handed to every format: the extract files of the Export.Signals
-  signals (per-type files of other signals are not read), the sorted units
-  and the spikes file. One row per
-  format and dataset (step "export:<format>"); progress goes out as the
-  "export" step, the formats sharing each dataset's part of it.
+  The continuous signals come from the Signals step's extract file(s)
+  (exportExtractFiles: per-type files of signals Export.Signals leaves
+  out are not read), the sorted units from the sorting association (with
+  their quality metrics, Export.UnitQuality), events as configured. The
+  "nwb" format writes an NWB 2 file through Python (exportNWB:
+  Export.NWB's metadata and Python, else the Sorting step's; the probe of
+  probeFor; the trials of the behavior step's file). The inputs of the
+  analysis toolboxes (Chronux, FieldTrip, kCSD, ...) and event-organized
+  epochs are not written here: the DatasetBrowser's scripts make them.
+  One row per format and dataset (step "export:<format>"); progress goes
+  out as the "export" step, the formats sharing each dataset's part of it.
 
   Options: Datasets (indices), DryRun (log only).
 ```
@@ -1312,10 +1450,13 @@ Source: [pipeline/@EphysPipeline/runSignals.m](https://github.com/dstolz/ephys_a
   The options come from EphysPipelineConfig.signalOptions (with the
   dataset's manifest exclusions applied per Signals.ExcludeHandling).
   Behavior data is written by the behavior step, not here. The common
-  reference of the Reference section (CAR / CMR; the datasets'
-  ArtifactConfig) is subtracted, once, from the signals whose
-  Signals.<TYPE>_Reference is on (MUA and SPIKE by default, not the LFP;
-  see deriveSignals' referenceSignals). With
+  reference of the Reference section (CAR / CMR, or the adaptive weighted
+  CAR for Mode "wcar", logged as WCAR; the datasets' ArtifactConfig) is
+  subtracted, once, from the signals whose Signals.<TYPE>_Reference is on
+  (MUA and SPIKE by default, not the LFP; see deriveSignals'
+  referenceSignals). The weighted CAR runs here over the whole recording
+  in memory (deriveSignals), as the streamed reads of the other steps
+  give it (prepareWCAR). With
   Signals.BlankArtifacts the dataset's artifact periods (the manual ones,
   plus the automatic detection when Artifacts.ApplyToSignals, as Sorting
   and Spikes take them: artifactIntervalsForStep) are erased before any
@@ -1354,7 +1495,7 @@ Source: [pipeline/@EphysPipeline/runSorting.m](https://github.com/dstolz/ephys_a
   SpikeInterface sorter ("spykingcircus2", ...),
   EphysDataset.runSpikeInterface writes the same .bin and runs that
   sorter on it with its parameters (EphysPipelineConfig.siParams), the
-  units labelled by the good-unit criteria (Sorting.Quality), into
+  units labeled by the good-unit criteria (Sorting.Quality), into
   <output folder>\si_<sorter>. Either way with the dataset's probe
   (probeFor: its own, else Probe.DefaultProbeFile) and the artifact
   intervals (manual periods always; the cached automatic detection when
@@ -1417,6 +1558,8 @@ Source: [pipeline/@EphysPipeline/runSpikeDetection.m](https://github.com/dstolz/
 ```text
   Detection options come from EphysPipelineConfig.detectOptions, the
   channels from Spikes.Channels (all / manifest exclusions removed / list),
+  the sites Spikes.Coincidence compares from the dataset's probe
+  (probeFor; without one every copy is kept and the result says so),
   the artifact periods (Spikes.ArtifactMode "reject": the events inside
   them dropped; "erase": erased before detection) from the manual periods
   plus the cached automatic detection when Artifacts.ApplyToSpikes.
@@ -1495,6 +1638,85 @@ The LaunchedRuns element for a run launchSorting started.
 
 </details>
 
+##### EphysPipeline.transferKey
+
+```matlab
+key = transferKey(d)
+```
+
+The folder below Transfer.Destination that dataset D's outputs go to.
+
+<details><summary>Help text</summary>
+
+```text
+  Its DatasetKey (the recording folder below the project root,
+  e.g. "SUBJ-ID-1255/SUBJ-ID-1255_260916_110907"), so the copies
+  have the raw data's folders; its Name when the recording is
+  the root itself or not below it.
+```
+
+</details>
+
+##### EphysPipeline.transferOutputs
+
+```matlab
+X = transferOutputs(obj, opts)
+```
+
+Copy or move the outputs of the Results rows to Transfer.Destination.
+
+Source: [pipeline/@EphysPipeline/transferOutputs.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/transferOutputs.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Rows` | `(1,:) double` | `1:height(obj.Results)` |  |
+| `Close` | `(1,1) logical` | `true` |  |
+| `Wait` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  X = pipe.transferOutputs() queues, for every Results row, the files and
+  folders it names (Output) on the pipeline's OutputTransfer (Transfer,
+  made from the config's Transfer section when there is none or it is
+  closed), adds each dataset's manifest, closes the transfer and waits
+  for it. run() calls it with Transfer.Enabled; a script that calls the
+  step methods one by one calls it last. The Transfer section's Enabled
+  is not read here, its Destination must be set.
+
+  Each dataset's files go to <Destination>/<key> (transferKey: its folder
+  below the project root, the raw data's subject/session), with their
+  paths below its output folder; IfExists decides what happens when that
+  folder is already there (OutputTransfer). Which rows count:
+    done                       the outputs it wrote
+    skipped, output exists     the outputs already there (Overwrite off,
+                               Sorting.SkipExisting): still the dataset's
+    launched / queued sorting  the sort folder, once the background run
+                               has ended (a run that fails is not copied)
+  of the steps behavior:file, artifacts (the cache), sorting (the sort
+  folder; never the .bin), signals, spikes, export:<format> and
+  analysis:<figure> / analysis:report of one dataset. The association and
+  pairing rows of the behavior step, the probe check and the analysis
+  report over every dataset name nothing to copy. The manifest
+  (<Name>_manifest.json, in the recording folder) is copied with them,
+  last, and never removed by a move. A sort folder a move took becomes
+  the dataset's sorting folder (repointMovedSort).
+
+  Each dataset has one "transfer" result row (Output: its folder in the
+  destination), restated as its batches go (OutputTransfer.statusOf).
+
+  Options
+    Rows    the Results rows to copy (default all)
+    Close   true (default): add the manifests and close the transfer
+            (no more batches; a move removes what it copied)
+    Wait    true (default): wait until the transfer is done, logging
+            where it is every 30 s
+
+  See also OutputTransfer, EphysPipeline.run, EphysPipelineConfig.defaults.
+```
+
+</details>
+
 ##### EphysPipeline.updateResult
 
 ```matlab
@@ -1529,8 +1751,9 @@ Write the run record of a run() (see run, file-formats.md).
   FILE = pipe.writeRunRecord(STEPS, STARTED, OUTCOME, FAILURE)
   writes <OutputRoot or Root>/pipeline_runs/<runId>_<name>.json:
   schema ephys-pipeline-run/1, the run id, the outcome
-  ("finished" | "cancelled" | "failed", with the error), when it
-  started and finished, the steps, the datasets, the code and
+  ("finished" | "canceled" | "failed", with the error), when it
+  started and finished, the steps, the datasets (key, name,
+  tags, folders), the code and
   machine (provenance), the config and the Results rows. A
   record that cannot be written is a warning
   (EphysPipeline:RunRecord), never an error: the run's outputs

@@ -1,8 +1,8 @@
-`EphysPipelineApp` (until 2026-10 `EphysPreprocessingApp`) is the pipeline app: a programmatic `uifigure` handle class (not an App Designer `.mlapp`). It edits one [`EphysPipelineConfig`](API-EphysPipelineConfig) and runs it with [`EphysPipeline`](API-EphysPipeline) over an [`EphysProject`](API-EphysProject). It duplicates no processing logic: every action calls the same methods a script would.
+`EphysPipelineApp` is the pipeline app: a programmatic `uifigure` handle class (not an App Designer `.mlapp`). It edits one [`EphysPipelineConfig`](API-EphysPipelineConfig) and runs it with [`EphysPipeline`](API-EphysPipeline) over an [`EphysProject`](API-EphysProject). It duplicates no processing logic: every action calls the same methods a script would.
 
 This page is for people changing the app. The tab-by-tab user guide starts at [App overview](App-Overview).
 
-**Source:** [`pipeline/@EphysPipelineApp/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40EphysPipelineApp) — the classdef plus about 320 method files; the source map in [documentation/EphysPipelineApp.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipelineApp.md#source-map) says which file does what. Two PowerShell helpers sit beside it in `pipeline/`: `copy_engine.ps1` (the Copy tab's detached copy) and `resource_monitor.ps1` (the Run tab's resource sampler); both are Windows-only ([Platforms](Platforms)).
+**Source:** [`pipeline/@EphysPipelineApp/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40EphysPipelineApp) — the classdef plus about 370 method files; the source map in [documentation/EphysPipelineApp.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipelineApp.md#source-map) says which file does what. Two PowerShell helpers sit beside it in `pipeline/`: `copy_engine.ps1` (the Copy tab's detached copy) and `resource_monitor.ps1` (the Run tab's resource sampler); both are Windows-only ([Platforms](Platforms)).
 
 ## File-naming conventions
 
@@ -18,9 +18,9 @@ A new method file needs its declaration in the `methods` block of `EphysPipeline
 
 ## Startup and shutdown
 
-The constructor runs `buildUI`, `loadPreferences`, `refreshCopySchedule(Fill=true)`, `refreshProbeList`, `updateTitle` and `followKeptKSRuns` (the background Kilosort4 runs that were going when the app last closed). `buildUI` creates the figure (default 1240×800), builds the menus, then **hides the tab group's own headers** and draws a strip of buttons in their place, because tab headers cannot be coloured. `obj.Tabs.SelectedTab` stays the source of truth; `selectTab(tab)` switches and fires `onTabChanged`, which assigning `SelectedTab` directly does not.
+The constructor runs behind a startup window (`AppSplash`: the name, version and a progress bar; `Splash=false` skips it, and it is off under `-batch`) and calls `buildUI`, `loadPreferences`, `refreshCopySchedule(Fill=true)`, `refreshProbeList`, `updateTitle`, `followKeptKSRuns` (the background Kilosort4 runs that were going when the app last closed) and, last, `startupScan` (the last config's project is scanned, so its datasets are there when the window shows). `buildUI` creates the figure (default 1240×800), builds the menus, then **hides the tab group's own headers** and draws a strip of buttons in their place, because tab headers cannot be colored. `obj.Tabs.SelectedTab` stays the source of truth; `selectTab(tab)` switches and fires `onTabChanged`, which assigning `SelectedTab` directly does not.
 
-The 15 tabs, in strip order (`obj.TabList`): Copy, Project, Trials, Probe, Artifacts, Sorting, Signals, Spikes, Export, Diagram, Run, Visualize, Review, Synthetic, Clean up. The Diagram tab's property is still `TabFlow` (built by `buildFlowTab`); Clean up is `TabCleanup`. They are *built* in a different order (Visualize before Artifacts, which links to it), and the app opens on Project.
+The 16 tabs, in strip order (`obj.TabList`): Copy, Project, Trials, Probe, Artifacts, Sorting, Signals, Spikes, Export, Analysis, Diagram, Run, Review, Visualize, Synthetic, Clean up. The Diagram tab's property is still `TabFlow` (built by `buildFlowTab`); Clean up is `TabCleanup`. They are *built* in a different order (Visualize before Artifacts, which links to it), and the app opens on Project.
 
 `onClose` asks about unsaved changes; while a copy runs, whether to close anyway (the copy engine finishes on its own, but nothing verifies it or writes its manifest); and, with Kilosort4 runs queued, whether to **Keep the queue for next time**, **Drop the queue** or **Cancel**. It then cancels a running pipeline, stops the app's timers (`stopTimers`: the Kilosort4, copy and resource monitors, the scheduled-copy refresh and the Visualize viewer), keeps the background runs still going and the kept queue (`keepKSRuns`: the `KeptSortingRuns` and `KeptSortingQueue` preferences), saves preferences and deletes the figure. The figure's `DeleteFcn` also calls `stopTimers`, so headless code can simply `delete(app.Fig)`, which skips the prompts and leaves preferences alone.
 
@@ -38,9 +38,9 @@ control callback ─► onConfigChanged ─► gatherConfig ─► applyConfigTo
 - `gatherConfig` starts from `obj.Config` (so `File` and `LoadWarnings` survive) and calls one `gather<Section>` per config section (the Project tab fills two: Project and Acquisition, which holds the Open Ephys and TDT reader options; the Artifacts tab fills Artifacts and Reference, the common reference). A gather error goes to the status bar rather than a dialog.
 - `applyConfig(cfg)` goes the other way. It sets `obj.Applying = true` under an `onCleanup` guard, so the callbacks fired while controls are filled return immediately. `syncStepEnableStates` does the same while it mirrors the Enable boxes, and the Run tab's mirror helper checks the flag too. `setControlValue` puts each value into its control and notes one the control cannot show (the config is then marked unsaved); numbers in text fields are written with `EphysPipelineConfig.numberText`.
 - **Unsaved marker.** `SavedConfigStruct` holds the last saved or opened state. `updateTitle` shows `* ` while `cfg.toStruct()` differs from it; `confirmDiscard` and `onGenerateScript` use the same comparison. `applyConfig(..., MarkSaved=true)` (used by open, new and preference restore) resets it.
-- **Tab colours.** `syncTabStrip` runs `cfg.validate(CheckPaths=false)` and maps each issue to the tab that edits that field (behavior issues split between Project and Trials; `reference` issues colour the Artifacts tab even while detection is off), then colours: off, ok, warn, error, busy or neutral. The utility tabs (Copy, Diagram, Run, Visualize, Review, Synthetic, Clean up) are neutral; Copy and Run turn busy while a copy or a run is under way.
+- **Tab colors.** `syncTabStrip` runs `cfg.validate(CheckPaths=false)` and maps each issue to the tab that edits that field (behavior issues split between Project and Trials; `reference` issues color the Artifacts tab even while detection is off), then colors: off, ok, warn, error, busy or neutral. The utility tabs (Copy, Diagram, Run, Visualize, Review, Synthetic, Clean up) are neutral; Copy and Run turn busy while a copy or a run is under way.
 
-Controls that are **not** config-bound: the probe folder, phy command and Python executable, the Copy tab's settings, the Run tab's three switches, the Artifacts viewer's options, the Diagram's view and layout, the Synthetic tab's settings and design, the Clean up tab's kinds and method, and the tables' sorts (preferences); the scheduled copy (its own settings file, [CopySchedule](API-CopySchedule)); channel exclusions, manual artifact periods and moved bounds, the reference's left-out channels and trial cuts (the dataset's manifest); and a few view-only controls.
+Controls that are **not** config-bound: the probe folder, phy command and Python executable, the Copy tab's settings, the Run tab's queue switch, the Artifacts viewer's options, the Diagram's view and layout, the Synthetic tab's settings and design, the Clean up tab's kinds and method, and the tables' sorts (preferences); the scheduled copy (its own settings file, [CopySchedule](API-CopySchedule)); channel exclusions, manual artifact periods and moved bounds, the reference's left-out channels and trial cuts (the dataset's manifest); and a few view-only controls.
 
 ## The active dataset
 
@@ -59,7 +59,7 @@ Controls that are **not** config-bound: the probe folder, phy command and Python
 
 `onRunStep(step)` is `runPipeline(Steps=step)`, so a step tab's **Run this step** runs that step even when it is disabled.
 
-The optional run diagram follows the same events: `runPipeline` calls `resetRunDiagram(steps, dryRun)`, `onPipelineProgress` calls `updateRunDiagram(evt)`, and `finishRunDiagram` closes it as done, cancelled or error. The model lives in `obj.RunDiagram` and is kept while the diagram is hidden; `refreshRunDiagram` sends it as the `Data` of `RunDiagramHTML` (page from `runDiagramHTML`).
+The optional run diagram follows the same events: `runPipeline` calls `resetRunDiagram(steps, dryRun)`, `onPipelineProgress` calls `updateRunDiagram(evt)`, and `finishRunDiagram` closes it as done, canceled or error. The model lives in `obj.RunDiagram` and is kept while the diagram is hidden; `refreshRunDiagram` sends it as the `Data` of `RunDiagramHTML` (page from `runDiagramHTML`).
 
 ## Diagram tab
 
@@ -83,7 +83,7 @@ Every timer uses `BusyMode = "drop"` and only reads what a process outside MATLA
 | Timer | Started by | Period | Does |
 | --- | --- | --- | --- |
 | `CopyMonitorTimer` | `onCopyRun` → `startCopyMonitor` | 0.5 s | `pollCopyJob`: `copySessions(job)` reads what the detached `copy_engine.ps1` has reported, updates the progress panel and table; when the batch ends, `finishCopyRun` reports it and, if asked, opens the copied sessions as the project. `obj.CopyJob` is non-empty while it runs; `onCopyCancel` cancels it |
-| `ResourceMonitorTimer` | the Run tab's **Monitor CPU, memory, disk and GPU** (`onResourceMonitorToggled` → `startResourceMonitor`) | 2 s | `pollResourceMonitor`: reads the `sample.json` that `resource_monitor.ps1` (idle priority, one `nvidia-smi` for the GPU) rewrites every 2 s and shows it (`showResourceSample`). Idle while another tab is showing; restarts the sampler after 15 s without a fresh sample |
+| `ResourceMonitorTimer` | the Run tab's resource monitor, always shown under the Steps panel (`startResourceMonitor`, from `onTabChanged` when the tab is first shown) | 2 s | `pollResourceMonitor`: reads the `sample.json` that `resource_monitor.ps1` (idle priority, one `nvidia-smi` for the GPU) rewrites every 2 s and shows it (`showResourceSample`). Idle while another tab is showing; restarts the sampler after 15 s without a fresh sample |
 | `CopyScheduleTimer` | `refreshCopySchedule`, while a scheduled copy is under way | 5 s | refreshes the Copy tab's schedule status. The scheduled copy itself is a Windows task ([CopySchedule](API-CopySchedule)) and needs no app |
 
 The Visualize tab's viewer ([`EphysTraceViewer`](API-EphysTraceViewer)) has a timer of its own that merges redraws, and builds its envelopes ([`EphysTraceEnvelope`](API-EphysTraceEnvelope)) on `backgroundPool` threads or a timer.
@@ -112,12 +112,12 @@ The Visualize tab's viewer ([`EphysTraceViewer`](API-EphysTraceViewer)) has a ti
 | `VizOptions`, `ArtifactViewOptions` | the Visualize tab's and the Artifacts viewer's display settings |
 | `CopyOptions` | the Copy tab's subject, roots, pairing and copy options (not the dates). The scheduled copy is not a preference: it keeps its own settings file ([CopySchedule](API-CopySchedule)) |
 | `SynthOptions` | the Synthetic tab's settings and design |
-| `DiagramView`, `DiagramLayout` | the Diagram tab's view and layout |
-| `ShowRunDiagram`, `MonitorResources`, `QueueSortingRuns` | the Run tab's three switches |
+| `DiagramView`, `DiagramLayout`, `DiagramHideUnused` | the Diagram tab's view and layout |
+| `QueueSortingRuns` | the Run tab's **Queue the waiting runs; the Run goes on** switch |
 | `KeptSortingQueue`, `KeptSortingRuns` | the Kilosort4 queue kept at Close (per project root) and the background runs going then |
 | `CleanupOptions` | the Clean up tab's kinds and steps to remove, where removed files go, and **Show the files that remain** |
 
-The full table is in [App overview → Preferences](App-Overview#preferences). `savePreferences` is called on close and by several actions (opening or saving a config, scanning, generating a script). Tests and the screenshot scripts point `AppPrefs` at a temporary file (`AppPrefs.useTemporary`, `AppPrefsFixture`), so they never read or change a user's preferences. Preferences saved under the old `EphysPreprocessingApp` group are not read.
+The full table is in [App overview → Preferences](App-Overview#preferences). `savePreferences` is called on close and by several actions (opening or saving a config, scanning, generating a script). Tests and the screenshot scripts point `AppPrefs` at a temporary file (`AppPrefs.useTemporary`, `AppPrefsFixture`), so they never read or change a user's preferences.
 
 ## Dialogs, and driving the app headlessly
 
@@ -142,11 +142,9 @@ ctrl = app.SpkArtifactModeDropDown;  ctrl.Value = "erase";  ctrl.ValueChangedFcn
 item = app.DatasetMenuItems(1);  item.MenuSelectedFcn(item, []);
 ```
 
-See [Testing](Testing#testing-the-app-headlessly) for the pattern the suites use.
-
 ## Python from the app
 
-`runProbeTool(varargin)` runs [`probe_tool.py`](Python-Drivers#probe_toolpy) with the Sorting tab's Python executable and conda environment (the command is built by the static `runProbeToolWith`, which `ChannelMapperApp` also uses on its own), decodes the last line of output that parses as JSON, and raises `EphysPipelineApp:runProbeTool:NoSubcommand`, `:NoPython`, `:ScriptMissing` or `:Failed`. The [probe designer](API-ProbeDesignerApp) and the [channel mapper](API-ChannelMapperApp) use it.
+`runProbeTool(varargin)` runs [`probe_tool.py`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#probe_toolpy) with the Sorting tab's Python executable and conda environment (the command is built by the static `runProbeToolWith`, which `ChannelMapperApp` also uses on its own), decodes the last line of output that parses as JSON, and raises `EphysPipelineApp:runProbeTool:NoSubcommand`, `:NoPython`, `:ScriptMissing` or `:Failed`. The [probe designer](API-ProbeDesignerApp) and the [channel mapper](API-ChannelMapperApp) use it.
 
 `launchPhy(resultsDir, label)` starts phy with the **Phy command** preference (blank = the `phy` conda env's phy, else `conda run -n phy phy`).
 
@@ -172,7 +170,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | --- | --- | --- |
 | `TabHost` | `matlab.ui.container.Panel` | clips the tab group's own headers |
 | `TabList` | `matlab.ui.container.Tab` | tabs in strip order |
-| `TabButtons` | `matlab.ui.control.Button` | coloured status strip (one per tab) |
+| `TabButtons` | `matlab.ui.control.Button` | colored status strip (one per tab) |
 | `TabMarks` | `matlab.ui.container.Panel` | selected-tab underline (one per tab) |
 
 **Menu bar**
@@ -181,12 +179,24 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 | Property | Type / default | Description |
 | --- | --- | --- |
+| `AutoScanMenu` | `matlab.ui.container.Menu` | check item: scan the last config's project at startup (startupScan) |
 | `DatasetMenu` | `matlab.ui.container.Menu` | chooses the active dataset (selectDataset) |
 | `DatasetTickedItems` | `matlab.ui.container.Menu` | top of the menu: the ticked datasets (UserData = dataset index) |
 | `DatasetAllMenu` | `matlab.ui.container.Menu` | "All datasets" submenu |
 | `DatasetMenuItems` | `matlab.ui.container.Menu` | its items, one per dataset (index = dataset index) |
 | `DatasetManifestItem` | `matlab.ui.container.Menu` | bottom of the menu: View manifest (onViewManifest) |
+| `DatasetTagsItem` | `matlab.ui.container.Menu` | under it: Tags... (onEditTags) |
 | `HelpMenu` | `matlab.ui.container.Menu` | wiki pages (helpURL, onHelp) + the issue items (onReportIssue) |
+
+**Toolbar (buildToolbar): the menus' most used commands**
+
+`Toolbar`
+
+| Property | Type / default | Description |
+| --- | --- | --- |
+| `ToolbarRunTool` | `matlab.ui.container.toolbar.PushTool` | Run pipeline: off while a Run goes |
+| `ToolbarDryRunTool` | `matlab.ui.container.toolbar.PushTool` | Dry run: off while a Run goes |
+| `ToolbarCancelTool` | `matlab.ui.container.toolbar.PushTool` | Cancel: on only while a Run goes |
 
 **Global status bar**
 
@@ -235,6 +245,16 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `TDTStatusLabel` | `matlab.ui.control.Label` | the stream the active block reads |
 | `NameTokenChecks` | `matlab.ui.control.CheckBox` | one per pattern token: show as a table column |
 | `NameTokenFilters` | `matlab.ui.control.DropDown` | one per pattern token: row filter (UserData = token name) |
+| `TagsButton` | `matlab.ui.control.Button` | Tags...: the ticked datasets, the active one when none is ticked |
+| `TagFilterDropDown` | `matlab.ui.control.DropDown` | editable: '(any)', a tag, or several typed, comma-separated |
+| `TagFilterModeDropDown` | `matlab.ui.control.DropDown` | ItemsData "any" \| "all": of the tags picked |
+| `NotTagFilterDropDown` | `matlab.ui.control.DropDown` | editable, as the tag filter: leave out the datasets holding any of these |
+| `DatasetSearchField` | `matlab.ui.control.EditField` | words that must all appear in a shown dataset's name, key or tags |
+| `TagDialog` | = `[]` | the open TagDialog ([] when none) |
+| `TagPolicy` | `(1,1) string` = `"all"` | the bulk policy last chosen this session ("all" \| "skip") |
+| `AutoTagCheckBox` | `matlab.ui.control.CheckBox` | Project.AutoTag |
+| `AutoTagField` | `matlab.ui.control.EditField` | Project.NewDatasetTags, comma-separated (onAutoTags) |
+| `AutoTagButton` | `matlab.ui.control.Button` | Choose...: the tag dialog over them (onAutoTags "choose") |
 | `ToolsScopeDropDown` | `matlab.ui.control.DropDown` | ItemsData "active" \| "ticked" (toolTargets) |
 | `ToolsTargetLabel` | `matlab.ui.control.Label` | names what the buttons open (syncToolsPanel) |
 
@@ -244,6 +264,8 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 | Property | Type / default | Description |
 | --- | --- | --- |
+| `TrialsDerivedButton` | `matlab.ui.control.Button` | opens the Derived events window |
+| `TrialsDerivedLabel` | `matlab.ui.control.Label` | the derived events, with their counts on the loaded dataset |
 | `TrialsCutSpinners` |  | 2 x 2 matlab.ui.control.Spinner: rows trials / intervals, columns start / end |
 | `TrialsEdgesMenu` | `matlab.ui.container.Menu` | plot context menu: trial onset / offset lines (checked = shown) |
 | `TrialsGridMenu` | `matlab.ui.container.Menu` | plot context menu: grid lines (checked = shown) |
@@ -258,7 +280,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `VizSourceDropDown` | `matlab.ui.control.DropDown` | the signal shown (Show) |
 | `VizSourceNoteLabel` | `matlab.ui.control.Label` | what that signal is |
 | `VizLanesField` | `matlab.ui.control.NumericEditField` | lanes shown at once |
-| `VizOffsetCheckBox` | `matlab.ui.control.CheckBox` | centre each lane on its median |
+| `VizOffsetCheckBox` | `matlab.ui.control.CheckBox` | center each lane on its median |
 | `VizPlotButton` | `matlab.ui.control.Button` | Reload data |
 | `VizUnitStyleDropDown` | `matlab.ui.control.DropDown` | ticks / waveforms |
 | `VizUnitGroupsDropDown` | `matlab.ui.control.DropDown` | which units by label |
@@ -277,13 +299,17 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Artifacts tab**
 
-`ArtDatasetDropDown`, `ArtRefHighField`, `ArtRefSuggestButton`, `ArtRefStatusLabel`, `ArtEnableCheckBox`, `ArtMethodDropDown`, `ArtThresholdField`, `ArtRmsWindowField`, `ArtMergeGapField`, `ArtMinChannelsField`, `ArtPadField`, `ArtFilterCheckBox`, `ArtHighpassField`, `ArtApplySortingCheckBox`, `ArtApplySpikesCheckBox`, `ArtApplySignalsCheckBox`, `ArtCacheCheckBox`, `ArtDetectButton`, `ArtSummaryLabel`, `ArtChannelTable`, `ArtStatusLabel`, `ArtManualLabel`, `ArtSelectionTab`, `ArtManualClearButton`, `ArtManualTable`, `ArtViewSpinner`, `ArtViewCountLabel`, `ArtViewNextButton`, `ArtViewContextField`, `ArtViewChannelsField`, `ArtViewScaleDropDown`, `ArtViewShankDropDown`, `ArtViewShankColorCheckBox`, `ArtViewResetButton`, `ArtViewAxes`
+`ArtDatasetDropDown`, `ArtBadSuggestButton`, `ArtBadStatusLabel`, `ArtRefHighField`, `ArtRefSuggestButton`, `ArtRefStatusLabel`, `ArtRefWCAROrderField`, `ArtRefWCARAlphaField`, `ArtRefWCARDriftField`, `ArtRefWCARHighpassField`, `ArtRefWCARQField`, `ArtEnableCheckBox`, `ArtMethodDropDown`, `ArtThresholdField`, `ArtRmsWindowField`, `ArtMergeGapField`, `ArtMinChannelsField`, `ArtPadField`, `ArtFilterCheckBox`, `ArtHighpassField`, `ArtApplySortingCheckBox`, `ArtApplySpikesCheckBox`, `ArtApplySignalsCheckBox`, `ArtCacheCheckBox`, `ArtDetectButton`, `ArtSummaryLabel`, `ArtChannelTable`, `ArtStatusLabel`, `ArtManualLabel`, `ArtSelectionTab`, `ArtManualClearButton`, `ArtManualTable`, `ArtViewSpinner`, `ArtViewCountLabel`, `ArtViewNextButton`, `ArtViewContextField`, `ArtViewChannelsField`, `ArtViewScaleDropDown`, `ArtViewShankDropDown`, `ArtViewShankColorCheckBox`, `ArtViewResetButton`, `ArtViewAxes`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
-| `ArtRefDropDown` | `matlab.ui.control.DropDown` | common reference (Reference.Mode): none / car / cmr |
+| `ArtBadCheckBox` | `matlab.ui.control.CheckBox` | Artifacts.ExcludeBadChannels |
+| `ArtBadField` | `matlab.ui.control.EditField` | active dataset's bad channels |
+| `ArtRefDropDown` | `matlab.ui.control.DropDown` | common reference (Reference.Mode): none / car / cmr / wcar |
 | `ArtRefLowField` | `matlab.ui.control.NumericEditField` | good-noise band (x median) of the suggestion (Reference.BadLow / BadHigh) |
 | `ArtRefExcludeField` | `matlab.ui.control.EditField` | active dataset's channels left out of the reference |
+| `ArtRefWCAREstimateDropDown` | `matlab.ui.control.DropDown` | Reference.WCAR_Estimate (Mode "wcar") |
+| `ArtRefWCARQAutoCheckBox` | `matlab.ui.control.CheckBox` | WCAR_Q NaN = automatic |
 | `ArtFillDropDown` | `matlab.ui.control.DropDown` | what replaces the artifact samples |
 | `ArtProbeOrderCheckBox` | `matlab.ui.control.CheckBox` | plot / table in probe order (syncArtProbeControls) |
 | `ArtMarkButton` | `matlab.ui.control.StateButton` | Mark artifacts: drag over the plot to mark a manual period |
@@ -306,16 +332,19 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | Property | Type / default | Description |
 | --- | --- | --- |
 | `ChannelMapperButton` | `matlab.ui.control.Button` | Map channels...: ChannelMapperApp (onOpenChannelMapper) |
+| `ShowKCoordsCheckBox` | `matlab.ui.control.CheckBox` | Probe info plot: label each site with its kcoords group |
 | `ProbeRulesTable` | `matlab.ui.control.Table` | Probe.RuleSubjects / RuleProbes |
 | `ProbeAutoAssignCheckBox` | `matlab.ui.control.CheckBox` | Probe.AutoAssign |
 
 **Sorting tab**
 
-`SortEnableCheckBox`, `SortSkipExistingCheckBox`, `PythonExeField`, `BrowsePythonButton`, `CondaEnvField`, `PhyCmdField`, `ExecModeDropDown`, `DryRunCheckBox`, `KSOptimizeButton`, `KSResetButton`, `ExtraSettingsArea`, `KSDocsLink`, `SortDatasetDropDown`, `SortResultsLabel`, `SortUseFolderButton`, `SortUseAutoButton`, `SortPhyButton`, `RunStepSortingButton`, `KSProgressLabel`, `KSLogArea`, `KSLogPanel`, `SortNoteLabel`, `SIFindSortersButton`, `SIPanel`, `SIParamsTitle`, `SIResetButton`, `SIInfoLabel`, `SIParamsArea`, `SIParamsHelpArea`, `SIDocsLink`
+`SortEnableCheckBox`, `SortSkipExistingCheckBox`, `PythonExeField`, `BrowsePythonButton`, `CondaEnvField`, `PhyCmdField`, `BrowseBinDirButton`, `ExecModeDropDown`, `DryRunCheckBox`, `KSOptimizeButton`, `KSResetButton`, `ExtraSettingsArea`, `KSDocsLink`, `SortDatasetDropDown`, `SortResultsLabel`, `SortPhyLabel`, `SortPhyRefreshButton`, `SortUseFolderButton`, `SortUseAutoButton`, `SortPhyButton`, `RunStepSortingButton`, `KSProgressLabel`, `KSLogArea`, `KSLogPanel`, `SortNoteLabel`, `SIFindSortersButton`, `SIPanel`, `SIParamsTitle`, `SIResetButton`, `SIInfoLabel`, `SIParamsArea`, `SIParamsHelpArea`, `SIDocsLink`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
+| `SortBinDirField` | `matlab.ui.control.EditField` | Sorting.BinDir |
 | `ParamControls` | `struct` = `struct()` | Kilosort4 parameter controls keyed by settings name (kilosortParamSpec). |
+| `SortPhyLamp` | `matlab.ui.control.Lamp` | What phy did in the active dataset's sorted output (EphysDataset.phyStatus). |
 | `SortSorterDropDown` | `matlab.ui.control.DropDown` | Sorting.Sorter: |
 | `KS4ParamWidgets` | = `gobjects(0)` | The Kilosort4 parameter rows, hidden for a SpikeInterface sorter, whose parameters (SIPanel) then take their place. |
 | `SISorters` | `struct` = `struct('name', {}, 'version', {}, 'params', {}, 'descriptions', {})` | SpikeInterface sorters found in the Python env (EphysDataset.spikeInterfaceSorters; cached in the preference SISorters), and the version of SpikeInterface they came with. |
@@ -324,12 +353,13 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Review tab**
 
-`ReviewFolderField`, `BrowseReviewButton`, `ReviewDatasetDropDown`, `LoadReviewButton`, `OpenReviewFolderButton`, `ReviewPhyButton`, `ReviewSummaryLabel`, `ReviewUnitsTable`, `ReviewAllUnitsButton`, `ReviewShankAxes`, `ReviewAmpAxes`, `ReviewRateAxes`, `ReviewShankSpikesCheckBox`, `ReviewShankCountSpinner`, `ReviewShankMeanCheckBox`, `ReviewShankBandDropDown`
+`ReviewFolderField`, `BrowseReviewButton`, `LoadReviewButton`, `OpenReviewFolderButton`, `ReviewPhyButton`, `ReviewSummaryLabel`, `ReviewUnitsTable`, `ReviewAllUnitsButton`, `ReviewShankAxes`, `ReviewAmpAxes`, `ReviewRateAxes`, `ReviewShankSpikesCheckBox`, `ReviewShankCountSpinner`, `ReviewShankMeanCheckBox`, `ReviewShankBandDropDown`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
-| `ReviewSortDropDown` | `matlab.ui.control.DropDown` | the active dataset's sorts (ReviewSorts), and a browsed folder |
+| `ReviewDatasetTable` | `matlab.ui.control.Table` | the datasets with their sorts' state; its row picks the active dataset (refreshReviewDatasets) |
 | `ReviewUseSortButton` | `matlab.ui.control.Button` | make the sort shown the dataset's own (onReviewUseSort) |
+| `ReviewRefreshButton` | `matlab.ui.control.Button` | read the dataset's row, sorts and the sort shown again (onReviewRefresh) |
 | `ReviewQCButton` | `matlab.ui.control.Button` | the loaded sort's QC report (writeUnitQualityReport) |
 | `ReviewCriteriaFields` | `struct` = `struct()` | Sorting.Quality: one text field per threshold |
 | `ReviewISIAxes` | `matlab.ui.control.UIAxes` | the selected unit's inter-spike intervals |
@@ -341,27 +371,23 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Synthetic tab (makeSyntheticRecording; every setting is a preference)**
 
-`SynthLoadButton`, `SynthPreviewButton`, `SynthGenerateButton`, `SynthStatusLabel`, `SynthAddLineButton`, `SynthRemoveLineButton`, `SynthFormatDropDown`, `SynthFsField`, `SynthChannelsField`, `SynthSeedField`, `SynthSubjectField`, `SynthFileSecondsField`, `SynthSortedCheckBox`, `SynthArtifactsCheckBox`, `SynthProbeLabel`, `SynthAddUnitButton`, `SynthRemoveUnitButton`, `SynthBuiltInButton`, `SynthClearButton`, `SynthAddOscButton`, `SynthAddEvokedButton`, `SynthRemoveLFPButton`, `SynthPinkField`, `SynthNoiseField`, `SynthLineNoiseField`, `SynthLineFreqDropDown`, `SynthBrowseOutputButton`, `SynthLoadDesignButton`, `SynthSaveDesignButton`, `SynthTimelineStartField`, `SynthTimelineSpanField`, `SynthTimelineAxes`, `SynthRasterAxes`, `SynthPSTHAxes`, `SynthLFPAxes`, `SynthProfileAxes`
+`SynthPreviewButton`, `SynthGenerateButton`, `SynthStatusLabel`, `SynthFormatDropDown`, `SynthFsField`, `SynthChannelsField`, `SynthSeedField`, `SynthSubjectField`, `SynthFileSecondsField`, `SynthSortedCheckBox`, `SynthArtifactsCheckBox`, `SynthAddUnitButton`, `SynthRemoveUnitButton`, `SynthBuiltInButton`, `SynthClearButton`, `SynthAddEvokedButton`, `SynthRemoveLFPButton`, `SynthBrowseOutputButton`, `SynthLoadDesignButton`, `SynthSaveDesignButton`, `SynthTimelineStartField`, `SynthTimelineSpanField`, `SynthTimelineAxes`, `SynthRasterAxes`, `SynthPSTHAxes`, `SynthLFPAxes`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
-| `SynthSourceDropDown` | `matlab.ui.control.DropDown` | ItemsData "task" \| "recording" \| "session" |
-| `SynthDatasetDropDown` | `matlab.ui.control.DropDown` | datasetPicker |
 | `SynthTrialsSpinner` | `matlab.ui.control.Spinner` | built-in task: trials |
 | `SynthScenarioDropDown` | `matlab.ui.control.DropDown` | built-in task: scenario |
-| `SynthTrialDurField` | `matlab.ui.control.EditField` | rebuilt session: trial duration (ms expression) |
-| `SynthLinesTable` | `matlab.ui.control.Table` | rebuilt session: Line \| Onset \| Duration (ms expressions) |
-| `SynthMaxDurField` | `matlab.ui.control.NumericEditField` | dataset sources: length limit (s), 0 = whole |
+| `SynthNoiseField` | `matlab.ui.control.NumericEditField` | SyntheticDesign.NoiseUV |
+| `SynthSineField` | `matlab.ui.control.NumericEditField` | SyntheticDesign.SineUV |
 | `SynthUnitsTable` | `matlab.ui.control.Table` | SyntheticDesign.Units (synthColumns order) |
 | `SynthLFPTable` | `matlab.ui.control.Table` | SyntheticDesign.LFP (synthColumns order) |
-| `SynthRhythmField` | `matlab.ui.control.NumericEditField` | SyntheticDesign.Background |
 | `SynthOutputField` | `matlab.ui.control.EditField` | output root ("" = &lt;project root&gt;_synthetic) |
 | `SynthUnitDropDown` | `matlab.ui.control.DropDown` | preview: the unit shown (ItemsData = index) |
-| `SynthLFPDropDown` | `matlab.ui.control.DropDown` | preview: the LFP component shown |
+| `SynthLFPDropDown` | `matlab.ui.control.DropDown` | preview: the evoked potential shown |
 
 **Clean up tab (planLocalCleanup / runLocalCleanup; the kinds ticked and where files go are preferences)**
 
-`CleanupScopeLabel`, `CleanupRawCheckBox`, `CleanupSorterCopyCheckBox`, `CleanupBinCheckBox`, `CleanupDestButton`, `CleanupMethodNote`, `CleanupPreviewButton`, `CleanupRunButton`, `CleanupSummaryLabel`, `CleanupSearchField`, `CleanupSubjectDropDown`, `CleanupTable`, `CleanupShowKeptCheckBox`, `CleanupShownLabel`, `CleanupLogArea`
+`CleanupScopeLabel`, `CleanupRawCheckBox`, `CleanupSorterCopyCheckBox`, `CleanupBinCheckBox`, `CleanupDestButton`, `CleanupIfExistsLabel`, `CleanupMethodNote`, `CleanupPreviewButton`, `CleanupRunButton`, `CleanupSummaryLabel`, `CleanupSearchField`, `CleanupSubjectDropDown`, `CleanupTable`, `CleanupShowKeptCheckBox`, `CleanupShownLabel`, `CleanupLogArea`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
@@ -369,6 +395,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `CleanupStepCheckBoxes` | `matlab.ui.control.CheckBox` | one per step that writes files; Tag = the step name |
 | `CleanupMethodDropDown` | `matlab.ui.control.DropDown` | where removed files go: "delete" \| "recycle" \| "move" |
 | `CleanupDestField` | `matlab.ui.control.EditField` | the folder for "move" |
+| `CleanupIfExistsDropDown` | `matlab.ui.control.DropDown` | a file already at its place in the folder: "skip" \| "overwrite" \| "version" |
 | `CleanupSelectButtons` | `matlab.ui.control.Button` | All / None / Only / Invert visible |
 
 **Signals tab (config Signals; gather/applyConvertConfig)**
@@ -384,16 +411,22 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 **Spikes tab**
 
-`SpkEnableCheckBox`, `SpkFilterCheckBox`, `SpkBandLoField`, `SpkBandHiField`, `SpkFilterOrderField`, `SpkPolarityDropDown`, `SpkThreshMethodDropDown`, `SpkThresholdField`, `SpkMaxAmpField`, `SpkAlignDropDown`, `SpkAlignWindowField`, `SpkMinPeriodField`, `SpkWaveformsCheckBox`, `SpkWinBeforeField`, `SpkWinAfterField`, `SpkWaveSourceDropDown`, `SpkEdgeDropDown`, `SpkChannelsDropDown`, `SpkChannelListField`, `SpkChunkField`, `SpkEdgePadField`, `SpkOutputDirField`, `SpkBrowseOutputButton`, `SpkSuffixField`, `SpkOverwriteCheckBox`, `SpkMatVersionDropDown`, `SpkDatasetDropDown`, `SpkPreviewButton`, `SpkPreviewSecondsField`, `SpkPreviewLabel`, `SpkPreviewTable`, `RunStepSpikesButton`
+`SpkEnableCheckBox`, `SpkFilterCheckBox`, `SpkBandLoField`, `SpkBandHiField`, `SpkFilterOrderField`, `SpkPolarityDropDown`, `SpkThreshMethodDropDown`, `SpkThresholdField`, `SpkMaxAmpField`, `SpkAlignDropDown`, `SpkAlignWindowField`, `SpkMinPeriodField`, `SpkWinBeforeField`, `SpkWinAfterField`, `SpkWaveSourceDropDown`, `SpkEdgeDropDown`, `SpkChannelsDropDown`, `SpkChannelListField`, `SpkChunkField`, `SpkEdgePadField`, `SpkOutputDirField`, `SpkBrowseOutputButton`, `SpkSuffixField`, `SpkOverwriteCheckBox`, `SpkMatVersionDropDown`, `SpkDatasetDropDown`, `SpkPreviewButton`, `SpkPreviewSecondsField`, `SpkPreviewLabel`, `SpkPreviewTable`, `RunStepSpikesButton`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
 | `SpkThreshScopeDropDown` | `matlab.ui.control.DropDown` | Spikes.ThresholdScope |
+| `SpkCoincModeDropDown` | `matlab.ui.control.DropDown` | Spikes.Coincidence: remove / tag / none |
+| `SpkCoincRadiusField` | `matlab.ui.control.NumericEditField` | Spikes.CoincidenceRadiusUm |
+| `SpkCoincJitterField` | `matlab.ui.control.NumericEditField` | Spikes.CoincidenceJitterMs |
+| `SpkNeighborsButton` | `matlab.ui.control.Button` | opens the SpikeNeighborsDialog |
+| `SpkWaveformsCheckBox` | `matlab.ui.control.CheckBox` | its text names the sample the window is centered on (Align) |
 | `SpkArtifactModeDropDown` | `matlab.ui.control.DropDown` | artifact periods: reject / erase / none |
+| `SpkNeighborsDialog` | = `[]` | the open SpikeNeighborsDialog ([] when none) |
 
 **Export tab**
 
-`ExpEnableCheckBox`, `ExpChronuxCheckBox`, `ExpFieldTripCheckBox`, `ExpEpochsCheckBox`, `ExpKCSDCheckBox`, `ExpNWBCheckBox`, `ExpNWBLocationField`, `ExpNWBSpeciesField`, `ExpNWBSexDropDown`, `ExpNWBAgeField`, `ExpNWBTimeZoneField`, `ExpNWBExperimenterField`, `ExpNWBLabField`, `ExpNWBInstitutionField`, `ExpNWBPythonField`, `ExpNWBCondaField`, `ExpNWBInspectCheckBox`, `ExpSignalsField`, `ExpUnitsCheckBox`, `ExpGroupsField`, `ExpDetectedCheckBox`, `ExpEventsCheckBox`, `ExpValidateCheckBox`, `ExpEpochSourceDropDown`, `ExpEpochLineField`, `ExpEpochPreField`, `ExpEpochPostField`, `ExpEpochOnsetRuleDropDown`, `ExpEpochIncompleteDropDown`, `ExpEpochNonFiniteDropDown`, `ExpEpochArtifactsDropDown`, `ExpEpochSpikeBaseDropDown`, `ExpEpochClassDropDown`, `ExpEpochsToWorkspaceButton`, `ExpOutputDirField`, `ExpBrowseOutputButton`, `ExpOverwriteCheckBox`, `ExpMatVersionDropDown`, `ExpTargetsTable`, `RunStepExportButton`, `ExpRefreshButton`
+`ExpEnableCheckBox`, `ExpNWBCheckBox`, `ExpNWBLocationField`, `ExpNWBSpeciesField`, `ExpNWBSexDropDown`, `ExpNWBAgeField`, `ExpNWBTimeZoneField`, `ExpNWBExperimenterField`, `ExpNWBLabField`, `ExpNWBInstitutionField`, `ExpNWBPythonField`, `ExpNWBCondaField`, `ExpNWBInspectCheckBox`, `ExpSignalsField`, `ExpUnitsCheckBox`, `ExpGroupsField`, `ExpEventsCheckBox`, `ExpOutputDirField`, `ExpBrowseOutputButton`, `ExpOverwriteCheckBox`, `ExpTargetsTable`, `RunStepExportButton`, `ExpRefreshButton`
 
 **Analysis tab (config Analysis; the analysis config is read from its file)**
 
@@ -405,7 +438,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `AnaOpenAppButton` | `matlab.ui.control.Button` | open it in EphysAnalysisApp (onOpenAnalysisConfig) |
 | `AnaReloadButton` | `matlab.ui.control.Button` | read the file again (refreshAnalysisSummary) |
 | `AnaSummaryLabel` | `matlab.ui.control.Label` | name, alignment, figures, report, checks |
-| `AnaPlotsTable` | `matlab.ui.control.Table` | its plots: id, kind, source, enabled |
+| `AnaFiguresTable` | `matlab.ui.control.Table` | its figures: id, what each observes (or "across sessions"), panel types, enabled |
 | `AnaFiguresCheckBox` | `matlab.ui.control.CheckBox` | Analysis.Figures |
 | `AnaReportCheckBox` | `matlab.ui.control.CheckBox` | Analysis.Report |
 | `AnaTargetsTable` | `matlab.ui.control.Table` | the step's plan |
@@ -419,26 +452,36 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | Property | Type / default | Description |
 | --- | --- | --- |
 | `FlowViewDropDown` | `matlab.ui.control.DropDown` | every parameter \| data-flow overview (a preference) |
+| `FlowHideCheckBox` | `matlab.ui.control.CheckBox` | Hide unused (a preference) |
 | `FlowHighlight` | `struct` = `struct('Control', {}, 'Saved', {})` | Controls a click in the Diagram marked, with the look to put back (onFlowNavigate / clearFlowHighlight). |
 | `FlowZoom` | `struct` = `struct()` | The zoom each Diagram view was left in (a field per view: overview, detail_tree, detail_steps), handed back to its page on a redraw (onFlowNavigate / refreshFlowChart, flowZoom). |
 
 **Run tab**
 
-`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunKSAtOnceLabel`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunAnalysisCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunSelectionLabel`, `RunValidateButton`, `RunPlanButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`, `RunDiagramPanel`, `RunMonitorNote`
+`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunKSAtOnceLabel`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunAnalysisCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunTransferBrowseButton`, `RunSelectionLabel`, `RunValidateButton`, `RunPlanButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`, `RunDiagramPanel`, `RunMonitorNote`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
 | `RunKSAtOnceSpinner` | `matlab.ui.control.Spinner` | Sorting.MaxConcurrent |
 | `RunKSDevicesField` | `matlab.ui.control.EditField` | Sorting.Devices ("cuda:0, cuda:1") |
 | `RunKSQueueCheckBox` | `matlab.ui.control.CheckBox` | hand waiting runs to the monitor (a preference) |
+| `RunTransferCheckBox` | `matlab.ui.control.CheckBox` | Transfer.Enabled |
+| `RunTransferDestField` | `matlab.ui.control.EditField` | Transfer.Destination |
+| `RunTransferMethodDropDown` | `matlab.ui.control.DropDown` | Transfer.Method: "copy" \| "move" |
+| `RunTransferWhenDropDown` | `matlab.ui.control.DropDown` | Transfer.When: "step" \| "run" |
+| `RunTransferIfExistsDropDown` | `matlab.ui.control.DropDown` | Transfer.IfExists: "version" \| "overwrite" \| "skip" |
+| `RunTransferHashCheckBox` | `matlab.ui.control.CheckBox` | Transfer.Verify "hash" |
+| `RunAnalysisCopyCheckBox` | `matlab.ui.control.CheckBox` | AnalysisCopy.Enabled |
 | `RunOverallBar` | `matlab.ui.container.GridLayout` | see setRunBar |
-| `RunKSStopRunsButton` | `matlab.ui.control.Button` | stop running Kilosort4 runs (onStopKSRuns) |
-| `RunKSStopQueueButton` | `matlab.ui.control.Button` | drop the queued Kilosort4 runs (onStopKSQueue) |
-| `RunDiagramCheckBox` | `matlab.ui.control.CheckBox` | Show the run diagram (a preference) |
+| `RunTimeLabel` | `matlab.ui.control.Label` | the time left and elapsed, beside RunStepLabel (onPipelineProgress) |
+| `RunKSStopRunsButton` | `matlab.ui.control.Button` | stop running sorting runs (onStopKSRuns) |
+| `RunKSStopQueueButton` | `matlab.ui.control.Button` | drop the queued sorting runs (onStopKSQueue) |
+| `RunTransferLabel` | `matlab.ui.control.Label` | where the output copies are (showTransferProgress) |
+| `RunTransferBar` | `matlab.ui.container.GridLayout` | see setRunBar |
+| `RunTransferStopButton` | `matlab.ui.control.Button` | stop the output copies (onStopTransfers) |
 | `RunSplitGrid` | `matlab.ui.container.GridLayout` | right side: progress / results / log \| diagram |
 | `RunDiagramHTML` | `matlab.ui.control.HTML` | runDiagramHTML; Data from refreshRunDiagram |
 | `RunLeftGrid` | `matlab.ui.container.GridLayout` | the tab's grid: Steps panel over Resource use |
-| `RunMonitorCheckBox` | `matlab.ui.control.CheckBox` | Monitor CPU, memory, disk and GPU (a preference) |
 | `RunMonitorPanel` | `matlab.ui.container.Panel` | Resource use, under the Steps panel |
 | `RunMonitorBars` | `matlab.ui.container.GridLayout` | CPU, memory, disk, GPU (see setRunBar) |
 | `RunMonitorTexts` | `matlab.ui.control.Label` | ... their figures |
@@ -449,6 +492,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | --- | --- | --- |
 | `Project` | `EphysProject` = `EphysProject.empty` |  |
 | `SelectedDatasetIdx` | `(1,1) double` = `0` | The active dataset (index into Project.Datasets, 0 = none): what the single-dataset controls on every tab work on. |
+| `RunningDatasetIdx` | `(1,1) double` = `0` | The dataset the running pipeline is on (index into Project.Datasets, 0 = none): its Project-table row is marked and scrolled to (onPipelineProgress, highlightDatasetRow). |
 | `DatasetPickers` | `matlab.ui.control.DropDown` | every tab's Dataset box (datasetPicker) |
 | `HiddenSelectedKeys` | `(1,:) string` = `string.empty(1,0)` | ticked dataset keys hidden by the token filters |
 | `DatasetsColumnOrder` | `(1,:) string` = `string.empty(1,0)` | datasets-table variables in display order (a preference) |
@@ -473,6 +517,8 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `RunResults` | `table` = `EphysPipeline.emptyResults()` | The last Run's Results table (Step, Dataset, Status, Message, Output, Seconds), kept while a Plan fills the results table: the monitor restates a background run's row here as the run ends. |
 | `RunActive` | `(1,1) logical` = `false` |  |
 | `RunDiagram` | `struct` = `struct('phase', "idle")` | The Run tab diagram's model: phase, times, results so far, one entry per step (resetRunDiagram / updateRunDiagram / finishRunDiagram). |
+| `RunStepClock` | = `[]` | The time left of the step under way (onPipelineProgress): a ProgressClock started at the step's first event, and that step. |
+| `RunClockStep` | `(1,1) string` = `""` |  |
 | `ResourceMonitor` | `struct` = `struct('dir', "", 'started', NaT, 'interval', 2)` | The resource sampler (resource_monitor.ps1) being shown: its folder ("" = none), launch time and interval, and the timer reading it. |
 | `ResourceMonitorTimer` | = `[]` |  |
 | `ProbePaths` | `(1,:) string` = `string.empty(1,0)` | Probe tab selection state. |
@@ -480,6 +526,11 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `KSRuns` | `struct` = `EphysPipeline.emptyRuns()` | Background Kilosort4 runs awaiting completion + the polling timer. |
 | `KSQueue` | `struct` = `struct('Name', {}, 'dataset', {}, 'prepared', {}, 'root', {})` | Runs whose files are written, waiting for the monitor to start them when a slot frees (queueKSRun): the dataset, the prepared result and the root of the project it was queued in (keepKSRuns keeps it there). |
 | `KSMonitorTimer` | = `[]` |  |
+| `Transfers` | `OutputTransfer` = `OutputTransfer.empty(1, 0)` | Output transfers (OutputTransfer) the Run tab follows: each Run's copies of its outputs, until they are done (followTransfer), the timer that polls them, and the rate history of their progress row. |
+| `TransferMonitorTimer` | = `[]` |  |
+| `TransferRateHistory` | `(:,2) double` = `zeros(0, 2)` | [seconds bytes] samples (showTransferProgress) |
+| `TransferClock` | = `[]` | ProgressClock from the first sample (time left) |
+| `AnalysisCopyWaiting` | `struct` = `struct('dataset', {}, 'resultsDir', {})` | Datasets whose files for the analysis app wait for a background sort to end (AnalysisCopy; copyAnalysisFilesAfterRun): the dataset and the results folder of the sort it waits for. analysisCopySortEnded copies them when it ends. |
 
 **Visualize interaction state (display-only, in-memory)**
 
@@ -510,6 +561,8 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `TrialsParamColumns` | `(1,:) string` = `string.empty(1,0)` | trial parameters shown as Trials-table columns (a preference) |
 | `TrialsLabelParams` | `(1,:) string` = `string.empty(1,0)` | trial parameters shown as trial labels in the Trials plot (a preference) |
 | `TrialsColumnOrder` | `(1,:) string` = `string.empty(1,0)` | Trials-table variables in display order (a preference) |
+| `TrialsDerivedEvents` | = `repmat(EphysPipelineConfig.defaults("DerivedEvent"), 1, 0)` | Behavior.DerivedEvents as edited (gatherBehaviorSection) |
+| `TrialsDerivedDialog` | = `[]` | the open DerivedEventsDialog ([] when none) |
 
 **Copy tab state (in memory)**
 
@@ -524,7 +577,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `CopyRows` | `(:,1) double` = `zeros(0, 1)` | CopySessions rows that job was made from, in order |
 | `CopyMonitorTimer` | = `[]` | timer polling CopyJob (startCopyMonitor) |
 | `CopyCancelRequested` | `(1,1) logical` = `false` | Cancel copy was pressed; the engine stops at once |
-| `CopyStarted` | = `[]` | tic when the running batch was launched (rate and time left) |
+| `CopyClock` | = `[]` | ProgressClock from when the running batch was launched (rate and time left) |
 | `CopyRateHistory` | `(:,2) double` = `zeros(0, 2)` | [seconds, bytes] over the last few seconds |
 | `CopyLiveRow` | `(1,1) double` = `0` | CopySessions row the engine is inside (0: none) |
 | `CopyLiveFrac` | `(1,1) double` = `0` | how far through that row it is |
@@ -540,7 +593,9 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `ReviewData` | = `struct([])` |  |
 | `ReviewSelectedUnit` | `(1,1) double` = `0` |  |
 | `ReviewDatasetIdx` | `(1,1) double` = `0` | dataset the tab last showed (-1 = reload; syncReviewDataset) |
-| `ReviewSorts` | `struct` = `struct('dir', {}, 'label', {})` | that dataset's sorted-output folders (syncReviewDataset) |
+| `ReviewSorts` | `struct` = `struct('dir', {}, 'name', {}, 'label', {})` | that dataset's sorted-output folders (syncReviewDataset) |
+| `ReviewDatasetRows` | `(1,:) double` = `zeros(1, 0)` | the dataset (index into Project.Datasets) of each row of ReviewDatasetTable.Data |
+| `ReviewDatasetStats` | `struct` = `struct('key', {}, 'folder', {}, 'cells', {}, 'sorts', {}, 'list', {}, 'choice', {})` | What the Datasets table shows of each dataset's sort, by dataset key, read once and again only when asked (refreshReviewDatasets). list: the dataset's sorts (reviewSorts); choice: the folder of the one its Sort cell picked for review ("" = the one in use). |
 | `ReviewSpikeWaves` | = `struct([])` | the last unit's spikes read for the shank plot (renderReviewUnitShank) |
 | `EpsychMetaCache` | = `[]` | Epsych2 session summaries for the Project table's Behavior column, by file (epsychSessionMeta, read again when the file changes; refreshDatasetsTable). |
 
@@ -548,8 +603,6 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 | Property | Type / default | Description |
 | --- | --- | --- |
-| `SynthSource` | = `[]` | the schedule loaded (syntheticTaskSchedule / syntheticSessionSchedule) |
-| `SynthSourceKey` | `(1,1) string` = `""` | what it was loaded for (synthSourceKey) |
 | `SynthModel` | = `[]` | the last preview: makeSyntheticRecording(PreviewOnly=true) |
 
 **Clean up tab state (in memory)**
@@ -559,6 +612,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `CleanupPlan` | = `[]` | planLocalCleanup table + Subject, Include ([] = no preview) |
 | `CleanupPlanKeys` | `(1,:) string` = `string.empty(1, 0)` | dataset keys it was made for |
 | `CleanupRowMap` | `(:,1) double` = `zeros(0, 1)` | CleanupPlan row of each CleanupTable.Data row |
+| `CleanupMove` | = `[]` | cleanupMoveTargets for CleanupPlan's rows ([] = no move, folder or preview) |
 
 **The last run error (Help &gt; Report an issue sends it; issueReport)**
 
@@ -566,6 +620,12 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | --- | --- | --- |
 | `LastError` | `MException` = `MException.empty(0, 1)` | what a run stopped on ([] when none) |
 | `LastErrorTime` | `(1,1) datetime` = `NaT` | when it was caught |
+
+**Startup**
+
+| Property | Type / default | Description |
+| --- | --- | --- |
+| `Splash` | `AppSplash` = `AppSplash.empty` | the startup window (AppSplash; isActive while the app starts, closed once it shows) |
 
 **Constants**
 
@@ -583,23 +643,28 @@ Every method is public unless marked. The constructor is defined in the class fi
 
 | Method | Description |
 | --- | --- |
-| `obj = EphysPipelineApp()` | Construct, build the UI, restore preferences and the last config, |
+| `obj = EphysPipelineApp(opts)` | Construct behind the startup window (AppSplash): build the UI |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Splash` | `(1,1) logical` | `~batchStartupOptionUsed()` | no one watches a -batch run |
 
 **UI construction**
 
 | Method | Description |
 | --- | --- |
-| [`buildUI(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildUI.m) | Create the figure, menus, tabs (workflow order) and the status bar. |
+| [`buildUI(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildUI.m) | Create the figure, menus, toolbar, tabs (workflow order) and the status bar. |
 | [`buildMenus(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildMenus.m) | File / Dataset / Run / Help menus. |
+| [`buildToolbar(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildToolbar.m) | Toolbar under the menu bar: the menus' most used commands as icons. |
 | [`buildCopyTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildCopyTab.m) | Copy tab: find subjects' sessions on the source, pair each |
-| [`buildProjectTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildProjectTab.m) | Config name, project root / output root, name pattern, |
+| [`buildProjectTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildProjectTab.m) | Config name, project root / output root, the tags for |
 | [`buildTrialsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildTrialsTab.m) | Review the pairing of the trials with the trial digital line. |
 | [`buildProbeTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildProbeTab.m) | Pick a probe .json, channel-count check, assign to datasets, |
 | [`buildArtifactsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildArtifactsTab.m) | Artifacts step: automatic detection settings + preview, |
 | [`buildSortingTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSortingTab.m) | Sorting step: Kilosort4, or a SpikeInterface sorter, on a .bin of the recording. |
 | [`buildSignalsTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSignalsTab.m) | Signals step: derived LFP / MUA / SPIKE / AUX -&gt; .mat (toMat). |
 | [`buildSpikesTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildSpikesTab.m) | Spikes step: threshold detection -&gt; .mat. |
-| [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildExportTab.m) | Export step: files for external analysis toolboxes, and |
+| [`buildExportTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildExportTab.m) | Export step: an NWB 2 file per dataset. |
 | [`buildAnalysisTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildAnalysisTab.m) | Analysis step: an EphysAnalysisApp config's figures and report. |
 | [`buildRunTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildRunTab.m) | Run the whole pipeline: step checklist (with how many |
 | [`buildFlowTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/buildFlowTab.m) | Flow tab: a flow chart of the processing the working config does. |
@@ -617,8 +682,8 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`setControlValue(obj, ctrl, value, name)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/setControlValue.m) | Show a config value in a control (the apply*Section helpers). |
 | [`onConfigChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onConfigChanged.m) | A control changed: re-gather the config, push it to the |
 | [`updateTitle(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/updateTitle.m) | Figure title: app name, config name, file and the unsaved marker. |
-| [`syncStepEnableStates(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncStepEnableStates.m) | The tab strip colours (syncTabStrip), the Run-tab |
-| [`syncTabStrip(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncTabStrip.m) | Colour each tab button by its status and underline the selected tab. |
+| [`syncStepEnableStates(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncStepEnableStates.m) | The tab strip colors (syncTabStrip), the Run-tab |
+| [`syncTabStrip(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncTabStrip.m) | Color each tab button by its status and underline the selected tab. |
 | [`selectTab(obj, tab)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/selectTab.m) | Switch to TAB from the tab strip or from code. |
 | [`P = gatherProjectSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherProjectSection.m) | Project section from the Project tab. |
 | [`applyProjectSection(obj, P)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applyProjectSection.m) | Project section -&gt; Project tab (root, recursive, save script, |
@@ -642,6 +707,15 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`applySpikesSection(obj, K)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applySpikesSection.m) | Spikes section -&gt; Spikes tab. |
 | [`P = gatherParallelSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherParallelSection.m) | Parallel section from the Run tab's controls. |
 | [`applyParallelSection(obj, P)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applyParallelSection.m) | Parallel section -&gt; Run tab controls. |
+| [`X = gatherTransferSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherTransferSection.m) | Transfer section (copy the outputs elsewhere) from the Run tab's controls. |
+| [`applyTransferSection(obj, X)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applyTransferSection.m) | Transfer section -&gt; the Run tab's Copy outputs controls. |
+| [`onTransferControlsChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onTransferControlsChanged.m) | A Copy outputs control changed: the settings |
+| [`onBrowseTransferDest(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseTransferDest.m) | Choose the folder the Run copies the outputs to (Transfer.Destination). |
+| [`X = gatherAnalysisCopySection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherAnalysisCopySection.m) | AnalysisCopy section (copy the files for the analysis app after a Run) from the Run tab's box. |
+| [`applyAnalysisCopySection(obj, X)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applyAnalysisCopySection.m) | AnalysisCopy section -&gt; the Run tab's box. |
+| [`X = copyAnalysisFiles(obj, datasets)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/copyAnalysisFiles.m) | Copy DATASETS' files for the analysis app, with the copy window's settings. |
+| [`copyAnalysisFilesAfterRun(obj, pipe)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/copyAnalysisFilesAfterRun.m) | A Run is over: copy the files for the analysis app of the datasets it made them for. |
+| [`analysisCopySortEnded(obj, run, state)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/analysisCopySortEnded.m) | A background sort ended: copy the files for the analysis app of the datasets that waited for it. |
 | [`E = gatherExportSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherExportSection.m) | Export section from the Export tab. |
 | [`applyExportSection(obj, E)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applyExportSection.m) | Export section -&gt; Export tab. |
 | [`A = gatherAnalysisSection(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherAnalysisSection.m) | Analysis section from the Analysis tab. |
@@ -655,6 +729,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onGenerateScript(obj, kind)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onGenerateScript.m) | Write a compact or standalone script for the working config. |
 | [`onCreateSyntheticProject(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCreateSyntheticProject.m) | File &gt; Create synthetic test project... |
 | [`a = onOpenAnalysisApp(obj, idx)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onOpenAnalysisApp.m) | Open the analysis app (EphysAnalysisApp) on this project's outputs. |
+| [`dlg = onCopyForAnalysis(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCopyForAnalysis.m) | Open the window that copies the files EphysAnalysisApp needs to another folder. |
 | [`S = createSyntheticProject(obj, root, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/createSyntheticProject.m) | Write a synthetic test project and open it in the app. |
 | [`ok = confirmDiscard(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/confirmDiscard.m) | Ask Save / Discard / Cancel when the config has unsaved changes. |
 | [`addRecentConfig(obj, file)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/addRecentConfig.m) | Put FILE at the top of the recent list and rebuild the menu. |
@@ -675,17 +750,16 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onParallelControlsChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onParallelControlsChanged.m) | A Run-tab parallel control changed: the worker |
 | [`onValidate(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onValidate.m) | Validate the working config and show the issues on the Run tab. |
 | [`showIssues(obj, issues)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showIssues.m) | Fill the Run-tab issues table. |
+| [`showRunResults(obj, T)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showRunResults.m) | Fill the Run tab's results table with a plan or a run's results T. |
 | [`onPlan(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onPlan.m) | Show what a run would do (writes nothing) on the Run tab. |
 | [`refreshStepPlan(obj, step)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshStepPlan.m) | Fill a step tab's targets table from the pipeline plan. |
 | [`runLog(obj, fmt, varargin)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/runLog.m) | Append a timestamped line to the Run-tab log. |
 | [`setRunBar(~, bar, frac)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/setRunBar.m) | Show FRAC (0..1) on a Run-tab progress bar (two weighted columns). |
-| [`onRunDiagramToggled(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onRunDiagramToggled.m) | Show or hide the Run tab's diagram of the run. |
 | [`resetRunDiagram(obj, steps, dryRun)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/resetRunDiagram.m) | Start the Run tab's diagram afresh. |
 | [`updateRunDiagram(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/updateRunDiagram.m) | Move the Run tab's diagram on with one EphysPipeline event. |
 | [`finishRunDiagram(obj, R, outcome, note)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/finishRunDiagram.m) | Close the Run tab's diagram when a run ends. |
-| [`refreshRunDiagram(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshRunDiagram.m) | Send the run diagram's model to its page while it is shown. |
+| [`refreshRunDiagram(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshRunDiagram.m) | Send the run diagram's model to its page. |
 | [`html = runDiagramHTML(~)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/runDiagramHTML.m) | The page behind the Run tab's diagram of the run. |
-| [`onResourceMonitorToggled(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onResourceMonitorToggled.m) | Start or stop watching CPU, memory, disk and GPU use. |
 | [`startResourceMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/startResourceMonitor.m) | Launch the resource sampler and the timer that shows it. |
 | [`stopResourceMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/stopResourceMonitor.m) | Stop the resource timer and tell the sampler to exit. |
 | [`pollResourceMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/pollResourceMonitor.m) | Timer callback: show the sampler's latest sample. |
@@ -706,8 +780,9 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`finishCopyRun(obj, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/finishCopyRun.m) | Report a finished copy batch and, if asked, open what it copied. |
 | [`showCopyProgress(obj, frac, msg, info)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showCopyProgress.m) | Draw where the background copy has got to. |
 | [`s = copySummaryText(~, title, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/copySummaryText.m) | One line counting how a copySessions result came out. |
-| [`refreshCopyTable(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshCopyTable.m) | Show CopySessions with the Copy ticks, the last copy results and row colours. |
+| [`refreshCopyTable(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshCopyTable.m) | Show CopySessions with the Copy ticks, the last copy results and row colors. |
 | [`onCopyTableEdited(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCopyTableEdited.m) | A Copy tick changed in the source sessions table. |
+| [`onCopySorted(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCopySorted.m) | Remember a header click in the Copy tab's table and put the sessions in its order. |
 | [`onCopyStitch(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCopyStitch.m) | Merge the selected source rows into one recording with stitched ePsych files (stitchCopySessions). |
 | [`onCopyUnstitch(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCopyUnstitch.m) | Put the selected stitched source rows back as findCopySessions found them. |
 | [`onBrowseCopyFolder(obj, field)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseCopyFolder.m) | Pick a folder for one of the Copy tab's root boxes. |
@@ -733,6 +808,9 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`syncTokenFilters(obj, tokenNames, values)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncTokenFilters.m) | One filter dropdown per name-pattern token. |
 | [`idx = tickedDatasetIndices(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/tickedDatasetIndices.m) | Indices into obj.Project.Datasets that are ticked: |
 | [`onDatasetCellSelection(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onDatasetCellSelection.m) | Clicking a Project-table row makes its dataset the active one. |
+| [`onDatasetsTableClicked(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onDatasetsTableClicked.m) | A click on a Project-table Tags cell: tag that one dataset. |
+| [`onEditTags(obj, idx)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onEditTags.m) | Open the tag dialog on datasets IDX (indices into Project.Datasets). |
+| [`onAutoTags(obj, action, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onAutoTags.m) | The tags for new datasets, beside Scan: "Tag new datasets:", its field and Choose... |
 | [`onRefreshMetadata(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onRefreshMetadata.m) | Force re-parse of headers for all datasets, then refresh. |
 | [`onSelectDatasets(obj, mode)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSelectDatasets.m) | Tick all / no dataset rows (none = run everything). |
 | [`onBrowseRoot(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseRoot.m) | Prompt for the parent directory to scan. |
@@ -793,6 +871,9 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onTrialsWriteBehavior(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onTrialsWriteBehavior.m) | Write &lt;name&gt;_behavior.mat with the shown pairing. |
 | [`onTrialsToWorkspace(obj, source)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onTrialsToWorkspace.m) | Put the active dataset's behavior data in the base workspace. |
 | [`onTrialsSettingsChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onTrialsSettingsChanged.m) | A pairing setting changed: update the config, re-pair. |
+| [`onTrialsDerivedEvents(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onTrialsDerivedEvents.m) | Open the Derived events window (or bring it to the front). |
+| [`syncTrialsDerived(obj, preview)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncTrialsDerived.m) | The Trials tab's derived-events line and the open Derived events window. |
+| [`[E, D, failed, T] = trialsDerived(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/trialsDerived.m) | The loaded pairing's events with the derived events cut from them. |
 
 **Artifacts tab**
 
@@ -804,6 +885,8 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`refreshReferencePanel(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshReferencePanel.m) | The Artifacts tab's common-reference panel for the |
 | [`onSuggestReferenceExclude(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSuggestReferenceExclude.m) | Suggest the active dataset's channels to leave out |
 | [`onReferenceExcludeEdited(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReferenceExcludeEdited.m) | Set the active dataset's channels left out of the |
+| [`onSuggestBadChannels(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSuggestBadChannels.m) | Suggest the active dataset's bad channels: a noise |
+| [`onBadChannelsEdited(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBadChannelsEdited.m) | Set the active dataset's bad channels from the |
 | [`onClearManualArtifacts(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onClearManualArtifacts.m) | Remove the active dataset's manual periods (manifest too). |
 | [`showArtifactView(obj, span)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showArtifactView.m) | Read the signal around one detected artifact, or a stretch of the recording, and draw it. |
 | [`drawArtifactView(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/drawArtifactView.m) | Draw one detected artifact, or a stretch: what a run removes and keeps. |
@@ -866,13 +949,14 @@ Every method is public unless marked. The constructor is defined in the class fi
 | Method | Description |
 | --- | --- |
 | [`onBrowsePython(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowsePython.m) | Prompt for the python/conda executable. |
+| [`onBrowseBinDir(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseBinDir.m) | Pick the folder the sorting .bin is written to (Sorting.BinDir). |
 | [`setDropIfMember(obj, dd, value, name)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/setDropIfMember.m) | Set a dropdown's Value only if VALUE is one of its ItemsData (or Items |
 | [`onOptimizeKS4ForProbe(obj, ifMissing)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onOptimizeKS4ForProbe.m) | Load the Kilosort4 parameters saved for a probe. |
 | [`onResetKS4Params(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onResetKS4Params.m) | Put every Kilosort4 parameter back to its default. |
 | [`p = defaultPythonExe(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/defaultPythonExe.m) | Best-guess python for the Kilosort4 sorting step, used to seed the |
-| [`onUseSortingFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onUseSortingFolder.m) | Pin a Kilosort4 / phy results folder to the active dataset. |
+| [`onUseSortingFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onUseSortingFolder.m) | Pin a sorted (phy) results folder to the active dataset. |
 | [`onUseAutoSorting(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onUseAutoSorting.m) | Back to the auto-discovered run under the output folder. |
-| [`refreshSortingLabel(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshSortingLabel.m) | Describe the active dataset's sorted-output association. |
+| [`refreshSortingLabel(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshSortingLabel.m) | Describe the active dataset's sorted-output association |
 | [`onSorterChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSorterChanged.m) | The Sorter drop-down changed: Kilosort4 &lt;-&gt; a SpikeInterface sorter. |
 | [`showSorterControls(obj, S)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showSorterControls.m) | Show the parameters of the sorter the Sorter drop-down names. |
 | [`refreshSorterItems(obj, want)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshSorterItems.m) | Fill the Sorter drop-down: Kilosort4, then the SpikeInterface sorters. |
@@ -881,20 +965,26 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`txt = siDefaultParams(obj, sorter)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/siDefaultParams.m) | SORTER's default parameters as JSON text, as SpikeInterface gives them. |
 | [`onLaunchPhy(obj, idx)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onLaunchPhy.m) | Open phy's template-gui on datasets' KS4 results. |
 | [`launchPhy(obj, resultsDir, label)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/launchPhy.m) | Run `phy template-gui params.py` detached in RESULTSDIR. |
-| [`startKSMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/startKSMonitor.m) | Start (or leave running) the timer that polls background KS4 runs. |
+| [`startKSMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/startKSMonitor.m) | Start (or leave running) the timer that polls background sorting runs. |
 | [`stopKSMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/stopKSMonitor.m) | Stop and delete the polling timer if present. |
 | [`pollKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/pollKSRuns.m) | Timer callback: stream each background sort run's log, |
-| [`queueKSRun(obj, d, res)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/queueKSRun.m) | The pipeline's QueueFcn: hold a prepared Kilosort4 run for the monitor. |
+| [`queueKSRun(obj, d, res)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/queueKSRun.m) | The pipeline's QueueFcn: hold a prepared sorting run for the monitor. |
 | [`onStopKSQueue(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onStopKSQueue.m) | Drop the queued Kilosort4 runs that have not started. |
-| [`onStopKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onStopKSRuns.m) | Ask which running Kilosort4 runs to stop, then stop them. |
+| [`onStopKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onStopKSRuns.m) | Ask which running sorting runs to stop, then stop them. |
 | [`stopKSRuns(obj, names)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/stopKSRuns.m) | Stop background sort runs (Kilosort4, SpikeInterface) that are going. |
 | [`markKSResult(obj, name, output, status, message, addSeconds)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/markKSResult.m) | Restate the Run tab's result row of a background Kilosort4 run. |
 | [`keepKSRuns(obj, withQueue)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/keepKSRuns.m) | Keep the background Kilosort4 runs for the app's next launch. |
 | [`followKeptKSRuns(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/followKeptKSRuns.m) | Follow again the Kilosort4 runs going when the app last closed. |
 | [`offerKeptKSQueue(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/offerKeptKSQueue.m) | After a scan, offer back the Kilosort4 queue kept for its root. |
-| [`T = restoreKSQueue(obj, action)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/restoreKSQueue.m) | Queue again, or drop, the Kilosort4 runs kept for the scanned project's root. |
-| [`log(obj, fmt, varargin)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/log.m) | Append a timestamped line to the Kilosort log area. |
-| [`appendLogLines(obj, lines)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/appendLogLines.m) | Append a block of pre-formatted lines to the Kilosort log area in |
+| [`T = restoreKSQueue(obj, action)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/restoreKSQueue.m) | Queue again, or drop, the sorting runs kept for the scanned project's root. |
+| [`followTransfer(obj, X)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/followTransfer.m) | Follow a Run's output transfer on the Run tab until it is done. |
+| [`pollTransfers(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/pollTransfers.m) | Timer callback: advance every output transfer and show where they are. |
+| [`showTransferProgress(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showTransferProgress.m) | The Run tab's last row: where the output copies have got to. |
+| [`markTransferResult(obj, X, b)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/markTransferResult.m) | Restate the Run tab's "transfer" row of batch B's dataset. |
+| [`onStopTransfers(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onStopTransfers.m) | Stop copying the outputs (Stop copying..., after a confirmation). |
+| [`stopTransferMonitor(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/stopTransferMonitor.m) | Stop and delete the timer polling the output transfers. |
+| [`log(obj, fmt, varargin)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/log.m) | Append a timestamped line to the sorting log area. |
+| [`appendLogLines(obj, lines)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/appendLogLines.m) | Append a block of pre-formatted lines to the sorting log area in |
 
 **Signals tab**
 
@@ -912,9 +1002,9 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`syncSpikesEnableStates(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncSpikesEnableStates.m) | Enable Spikes-tab controls per mode. |
 | [`onSpikesControlsChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSpikesControlsChanged.m) | Sync enable states, then the config. |
 | [`onSpikesPreview(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSpikesPreview.m) | Detect on the first seconds of the active dataset. |
+| [`onSpikesNeighbors(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSpikesNeighbors.m) | Open the Spike neighbors window on the active dataset's probe. |
 | [`onBrowseSpikesOutput(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseSpikesOutput.m) | Pick the folder for the spikes .mat files. |
 | [`onBrowseExportOutput(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBrowseExportOutput.m) | Pick the folder for the export files. |
-| [`onExportEpochsToWorkspace(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onExportEpochsToWorkspace.m) | Put the active dataset's event-organized data in the |
 
 **Analysis tab**
 
@@ -932,7 +1022,9 @@ Every method is public unless marked. The constructor is defined in the class fi
 | --- | --- |
 | [`refreshFlowChart(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshFlowChart.m) | Redraw the Flow tab's chart from the working config. |
 | [`[html, summary] = flowChartHTML(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/flowChartHTML.m) | Flow chart of the working config as a standalone HTML page. |
-| [`[html, summary, model] = flowOverviewHTML(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/flowOverviewHTML.m) | The Diagram's overview: how data flows through the pipeline. |
+| [`[html, summary, model] = flowOverviewHTML(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/flowOverviewHTML.m) | The Diagram's overview: how data flows through the pipeline. |
+| [`tf = hideUnused(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/hideUnused.m) | Whether the Diagram leaves out what the config does not use (false before the tab is built). |
+| [`onFlowHideChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onFlowHideChanged.m) | Redraw the Diagram with or without what the config does not use. |
 | [`onSaveFlowChart(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSaveFlowChart.m) | Write the Flow tab's chart as a standalone .html file. |
 | [`onOpenFlowChartInBrowser(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onOpenFlowChartInBrowser.m) | Write the Flow tab's chart to a temp file and open it in the default browser. |
 | [`onFlowViewChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onFlowViewChanged.m) | Redraw the Diagram in the view just picked. |
@@ -953,8 +1045,12 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onOpenReviewFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onOpenReviewFolder.m) | Open the current results folder in the system file browser. |
 | [`onReviewOpenPhy(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewOpenPhy.m) | Open the Review tab's results folder in phy's template-gui. |
 | [`syncReviewDataset(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncReviewDataset.m) | Show the active dataset's sorted output on the Review tab. |
-| [`showReviewSorts(obj, folder)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showReviewSorts.m) | List the dataset's sorts (ReviewSorts) in the Review tab's Sort dropdown. |
-| [`onReviewSortChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewSortChanged.m) | Load the sort chosen in the Review tab's Sort dropdown. |
+| [`refreshReviewDatasets(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshReviewDatasets.m) | Fill the Review tab's Datasets table, the tab's choice of dataset. |
+| [`onReviewDatasetSelected(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewDatasetSelected.m) | A click on a row of the Review tab's Datasets table makes its dataset active. |
+| [`showReviewSorts(obj, folder)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showReviewSorts.m) | Set whether the Review tab's Use this sort is on for the sort shown. |
+| [`onReviewSortEdited(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewSortEdited.m) | A Sort cell of the Review tab's Datasets table was edited: remember the sort picked for that dataset. |
+| [`folder = reviewSortChoice(obj, idx)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/reviewSortChoice.m) | The folder of the sort picked for dataset IDX in the Datasets table's Sort cell. |
+| [`onReviewRefresh(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewRefresh.m) | Read the active dataset's row, its sorts and the loaded sort again. |
 | [`onReviewUseSort(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewUseSort.m) | Make the sort the Review tab shows the active dataset's sorted output. |
 | [`onReviewUnitSelected(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewUnitSelected.m) | Table row click -&gt; focus the plots on that single unit. |
 | [`onReviewNoteEdited(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReviewNoteEdited.m) | Save a Notes cell of the Review units table. |
@@ -967,20 +1063,17 @@ Every method is public unless marked. The constructor is defined in the class fi
 
 | Method | Description |
 | --- | --- |
-| [`ok = onSynthLoadSource(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSynthLoadSource.m) | Load source: read the schedule the Synthetic tab generates from. |
 | [`ok = onSynthPreview(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSynthPreview.m) | Preview: build what Generate would write and plot it. |
 | [`renderSynthPreview(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/renderSynthPreview.m) | Draw the Synthetic tab's preview from SynthModel (onSynthPreview). |
 | [`onSynthGenerate(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSynthGenerate.m) | Generate...: confirm where and how much, then write (generateSynthetic). |
 | [`T = generateSynthetic(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/generateSynthetic.m) | Write the Synthetic tab's dataset (the core of Generate..., no questions asked). |
 | [`onSynthDesign(obj, action)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSynthDesign.m) | The Synthetic tab's editing buttons. |
-| [`onSynthControlsChanged(obj, what)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSynthControlsChanged.m) | A Synthetic-tab setting changed: resync, and flag the preview as old. |
-| [`onSynthSourceChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSynthSourceChanged.m) | Timing from changed, or the active dataset did: drop a schedule that no longer applies. |
-| [`syncSynthControls(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncSynthControls.m) | Enable the Synthetic tab's controls for its source; fill the tables' lists. |
-| [`D = gatherSynthDesign(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherSynthDesign.m) | The SyntheticDesign the Synthetic tab's tables and background fields describe. |
-| [`applySynthDesign(obj, D)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applySynthDesign.m) | Show SyntheticDesign D in the Synthetic tab's tables and background fields. |
-| [`[vars, names, widths] = synthColumns(~, kind)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/synthColumns.m) | The Synthetic tab's units / LFP table columns, in display order. |
-| [`[lines, params, trialLine] = synthSourceLists(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/synthSourceLists.m) | The digital lines and numeric Epsych2 parameters the Synthetic tab offers. |
-| [`key = synthSourceKey(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/synthSourceKey.m) | Which source the Synthetic tab stands for now: "task", or "&lt;mode&gt;\|&lt;dataset folder&gt;". |
+| [`onSynthControlsChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSynthControlsChanged.m) | A Synthetic-tab setting changed: resync, and flag the preview as old. |
+| [`syncSynthControls(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncSynthControls.m) | Fill the Synthetic tab's table lists from the task's lines and parameters. |
+| [`D = gatherSynthDesign(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/gatherSynthDesign.m) | The SyntheticDesign the Synthetic tab's tables and noise fields describe. |
+| [`applySynthDesign(obj, D)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/applySynthDesign.m) | Show SyntheticDesign D in the Synthetic tab's tables and noise fields. |
+| [`[vars, names, widths] = synthColumns(~, kind)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/synthColumns.m) | The Synthetic tab's units / evoked-potential table columns, in display order. |
+| [`[lines, params, trialLine] = synthSourceLists(~)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/synthSourceLists.m) | The digital lines and numeric Epsych2 parameters of the built-in task. |
 | [`[args, acq] = synthGeneratorArgs(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/synthGeneratorArgs.m) | The makeSyntheticRecording options the Synthetic tab describes. |
 | [`root = synthOutputRoot(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/synthOutputRoot.m) | Where the Synthetic tab writes: the Folder box, else &lt;project root&gt;_synthetic. |
 | [`[folder, why] = synthOutputFolder(obj, acq)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/synthOutputFolder.m) | The recording folder Generate writes: &lt;root&gt;\&lt;Subject&gt;\&lt;Subject&gt;_&lt;start&gt;. |
@@ -992,13 +1085,14 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onCleanupPreview(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCleanupPreview.m) | List the selected datasets' files as Remove or Keep (planLocalCleanup). |
 | [`onCleanupRun(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCleanupRun.m) | Confirm, then remove the ticked Remove rows of the Clean up preview (runCleanup). |
 | [`R = runCleanup(obj, T)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/runCleanup.m) | Remove T's Remove rows the way the Clean up tab says (runLocalCleanup), then show what is left. |
-| [`onCleanupMethodChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCleanupMethodChanged.m) | Show what the chosen Removed files go method does; the folder field only for a move. |
+| [`onCleanupMethodChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCleanupMethodChanged.m) | Show what the chosen Removed files go method does; the folder and If a file is already there only for a move. |
 | [`onCleanupBrowseDest(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCleanupBrowseDest.m) | Pick the folder the Clean up tab moves removed files into. |
 | [`onCleanupSettingsChanged(obj, why)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCleanupSettingsChanged.m) | Drop the Clean up preview when what it was made for has changed. |
 | [`onCleanupFileTicked(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCleanupFileTicked.m) | Include or exclude one file of the Clean up preview (Include column). |
 | [`onCleanupSelect(obj, how)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCleanupSelect.m) | Tick or untick the Remove files shown in the Clean up table. |
 | [`refreshCleanupScope(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshCleanupScope.m) | Say which datasets the Clean up tab acts on; drop a preview made for others. |
 | [`refreshCleanupTable(obj, part)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshCleanupTable.m) | Show the Clean up preview (CleanupPlan): its rows and the totals. |
+| [`changed = refreshCleanupMove(obj, look)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshCleanupMove.m) | Check the Move folder for the Clean up preview's files and decide what each would do (cleanupMoveTargets). |
 
 **App-wide**
 

@@ -64,7 +64,7 @@ The work itself is `out = CopySchedule.copyNew(s)`, which a script can call in i
 
 | Status | Session |
 | --- | --- |
-| `copied`, `failed`, `cancelled` | as `copySessions` reports them |
+| `copied`, `failed`, `canceled` | as `copySessions` reports them |
 | `already_present` | as `copySessions` reports it, or left alone by the run: a session copied before, whose `session_manifest.json` records a finished copy or from which Clean up removed files (it holds a `<Name>_cleanup.json`). It is left as it is even when files are missing from it: copying files back is done on the Copy tab. A recording copied on its own before its ePsych file existed is the exception: once it pairs, the run adds the ePsych file |
 | `skipped` | its source changed within `QuietMin`, or another copy batch is writing its folder at that moment |
 | `ambiguous` | an ambiguous pairing: never copied automatically |
@@ -112,7 +112,7 @@ See [File formats](File-Formats#scheduled-copy) for the JSON fields.
 | `CopySchedule:Running` | `startNow` while a run is under way |
 | `CopySchedule:Disabled` | `startNow` on a task disabled in Task Scheduler |
 
-Tested by [`test_CopySessions.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_CopySessions.m), including a real task that Windows runs; see [Testing](Testing).
+Tested by [`test_CopySessions.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_CopySessions.m), including a real task that Windows runs.
 
 ## Reference
 
@@ -125,7 +125,7 @@ Tested by [`test_CopySessions.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `Folder` | `(1,1) string` | SetAccess=immutable | the settings, the log and the last run's summary |
 | `TaskName` | `(1,1) string` | SetAccess=immutable | the Windows Task Scheduler task, with its folder |
 | `TaskFolder` | = `"\ephys_analysis"` | Constant |  |
-| `Statuses` | = `["copied", "already_present", "skipped", "failed", "cancelled", "ambiguous", "unpaired", "needs_stitching", "stitched_by …` | Constant | What a run can do with a session: copySessions' CopyStatus values, then the reasons a run leaves one alone. |
+| `Statuses` | = `["copied", "already_present", "skipped", "failed", "canceled", "ambiguous", "unpaired", "needs_stitching", "stitched_by_ …` | Constant | What a run can do with a session: copySessions' CopyStatus values, then the reasons a run leaves one alone. |
 
 #### Constructor
 
@@ -206,7 +206,7 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
   [today - LookBackDays + 1, today] are found and paired as Find sessions
   pairs them, and the paired ones are copied (IncludeUnpaired adds the
   recording-only and ePsych-only ones) with IfExists and Verify as set:
-  one whose copy did not finish (cancelled, failed, or cut off) is
+  one whose copy did not finish (canceled, failed, or cut off) is
   completed. A run leaves alone, and reports:
     already_present   a session copied before: its session_manifest.json
                       records a finished copy, or Clean up removed files

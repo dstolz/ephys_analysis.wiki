@@ -16,9 +16,12 @@ with its Epsych2 session.
 | Refresh metadata | re-parse all headers, after files changed on disk (off while a run is under way) |
 | Save the pipeline script on each run | `Project.SaveScript` (default on): each run, not a dry run, saves the config's standalone script as `<project root>\pipeline_<config name>.m`, replacing the one the previous run saved; a file of that name that no run saved is left as it is ([details](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#run)) |
 | Output root + Browse... | `Project.OutputRoot`: each dataset writes to `<root>/<Name>`, its **output folder**; blank = next to the recording, in the recording folder |
-| Name pattern + Columns | `Project.NamePattern`: how each dataset name splits into tokens ([Name pattern and token columns](#name-pattern-and-token-columns)); one checkbox per token, ticked tokens (`Project.TokenColumns`, default `SubjectID`) become table columns after Name. The label shows how many names match, or the pattern error. After a scan that found Open Ephys sessions whose names do not match, the status bar suggests `{SubjectID}_{Date:yyyy-MM-dd}_{Time:HH-mm-ss}*` |
-| Filter | one editable dropdown per name-pattern token, listing the values found (`-` = the name does not match). Rows whose token does not match are hidden; type `*` / `?` wildcards or comma-separated alternatives (case-insensitive). Filters are a view only: they are not saved, and ticks on hidden rows stay in the selection (the label shows `showing k of n (m ticked hidden)`) |
+| Tag new datasets + Choose... | (under **Scan**) `Project.AutoTag` and `Project.NewDatasetTags`: each dataset a scan finds for the first time gets these tags ([Tags for new datasets](#tags-for-new-datasets)) |
+| Name pattern + Columns | `Project.NamePattern`: how each dataset name splits into tokens ([Name pattern and token columns](#name-pattern-and-token-columns)); one checkbox per token, ticked tokens (`Project.TokenColumns`, default `SubjectID`) become table columns after Name. The label right of the **Tags:** filter shows how many names match, or the pattern error. After a scan that found Open Ephys sessions whose names do not match, the status bar suggests `{SubjectID}_{Date:yyyy-MM-dd}_{Time:HH-mm-ss}*` |
+| Filter | (right of **Tags...**) one editable dropdown per name-pattern token, listing the values found (`-` = the name does not match). Rows whose token does not match are hidden; type `*` / `?` wildcards or comma-separated alternatives (case-insensitive). Filters are a view only: they are not saved, and ticks on hidden rows stay in the selection (the label shows `showing k of n (m ticked hidden)`) |
 | All / None | **All** ticks every shown row; **None** unticks every row, shown or hidden |
+| **Tags...** | edits the tags of the datasets on the selected rows (Shift / Ctrl+click selects several), ticked or not, or of the active dataset when no row is selected; also **Dataset → Tags...** ([Dataset tags](#dataset-tags)) |
+| Tags: filter | (under the token filters) the tags picked or typed (**any of** / **all of** them), the tags to leave out (**not**) and a search over the name, key and tags, all applied, as in the [dataset browser](Dataset-Browser) ([Dataset tags](#dataset-tags)). A view only, like the token filters: not saved, and ticks on hidden rows stay in the selection |
 | **Source settings** panel (under the table) | the reader options of the **active dataset's** recording system (the [`Acquisition` section](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#acquisition)); the panel's title names the system and only its controls show. They are the config's, so they apply to every dataset of that system in the project, and a change rescans the project. **Open Ephys** ([Open Ephys sessions](#open-ephys-sessions)): what a session with several recordings is (**join recordings** = one dataset, **one dataset per recording** = part folders created in the session folder, **single recording only** = refused), **Record node** and **Stream** (blank = automatic). **TDT (Synapse)**: **Stream** (`Acquisition.TDT.Stream`: an editable list of the active block's stream stores, or a typed name; **automatic** = the stream with the most channels, the highest rate among those) and **Gain (µV per unit)** (`Acquisition.TDT.GainToMicrovolts`: blank = 1e6 for float streams, which TDT stores in volts; needed for a stream stored as integers; a value that is not a number is refused in the status bar), and a line saying what the active block reads (its tooltip lists the block's streams). Intan and binary recordings have no source settings; without an active dataset the panel says so. The Open Ephys options therefore show only once an Open Ephys dataset is scanned and active (a config file can set them before a scan) |
 | **Tools** panel (beside the table) | opens datasets in another program. The box on top chooses which: **Active dataset** (the highlighted row) or **Ticked datasets** (the ticked rows, or every dataset when none is ticked, as a run takes them); the label under it names them, and how many of several have sorted output. **Manifest viewer**: each one's `<Name>_manifest.json` in a [manifest viewer](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ManifestViewerApp.md), a window each, cascaded (the same as Dataset → View manifest...). **Analysis app**: one [analysis app](Analysis-App) on the project with those datasets selected (a new config in project mode with `Source.Selection = "list"` and their keys: it lists every dataset but ticks only these to run, the first of them active; `"all"` when they are every dataset); needs the repository's `analysis` folder on the path. **phy**: phy's template-gui on each one's associated sorted output, a window each (on only when one of them has `params.py`; the others are skipped). **Output folder**: each one's output folder in the file browser (an alert names those not written yet). Opening more than four windows at once asks first |
 
@@ -46,7 +49,9 @@ with its Epsych2 session.
    tab puts a session's behavior file, so copied sessions fill the
    **Behavior** column without any search folders. With none, or several,
    nothing is associated.
-4. It rewrites each manifest with the fresh metadata (`writeManifest`).
+4. It rewrites each manifest with the fresh metadata (`writeManifest`). A
+   dataset that had no manifest is new: with **Tag new datasets** on it first
+   takes those tags ([Tags for new datasets](#tags-for-new-datasets)).
 
 A progress dialog with **Cancel** follows the scan. A dataset whose headers
 cannot be read stays in the table with `NaN` metadata, and an alert lists the
@@ -125,15 +130,99 @@ Dur (min), Format (`traditional`, `one-file-per-signal`,
 `openephys-nwb`, `tdt` or `binary`), Probe
 (`default: <file>` when the dataset has none of its own and the config's
 default probe applies), Exclude,
-**Sorting** (units, `curated` when phy saved the labels, `auto` = found where
-Kilosort4 writes it / `manual` = a folder chosen on the Sorting tab),
+**Sorting** (the good units of the sort: `auto: 12 good units` while the
+sorter's labels stand, `phy: 9 good units` once phy saved a label, merge or
+split there, see [What phy changed](Sorting-Tab#what-phy-changed); `, manual folder`
+when the folder was chosen on the Sorting tab rather than found where the
+sorter writes it),
 **Behavior** (subject, trial count and the recorded pairing status:
-`pairing approved`, `pairing approved (auto)`, `pairing unreviewed`). A probe,
+`pairing approved`, `pairing approved (auto)`, `pairing unreviewed`),
+**Tags** (the dataset's tags, `draft, pilot`; a click on the cell edits them,
+see [Dataset tags](#dataset-tags)). A probe,
 hand-picked sorted-output folder or Epsych2 session that is associated but not
 there now (a disk or share not connected) reads `missing: <file>`
-(`missing: manual` for the sorted-output folder). Ticks are written to
+(`missing: manual` for the sorted-output folder). Each column is as wide as
+its contents (Tags has a fixed width, so an empty cell is easy to click), and
+in a window narrower than the columns the table scrolls sideways. Ticks are written to
 `Project.Datasets` as keys; with no ticks `Project.Selection` is `"all"`.
 Clicking a row makes its dataset the active one; its row is highlighted.
+
+## Dataset tags
+
+A tag is a short label you put on a dataset to group it, filter on it and
+find it again in the exports: `draft`, `pilot`, `2-shank`. Tags are
+metadata only: no step reads them, and every output is the same with or
+without them. A tag is 1 to 50 characters of letters, digits, `-`, `_` and
+`.`, stored lowercase (`Pilot` is `pilot`); a dataset holds at most 12, kept
+sorted ([tag rules](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#tags)). They are saved in the dataset's manifest
+(`tags`), written as soon as you press OK, so they survive a rescan and travel
+with the outputs. They are not part of the config: an edit never marks it
+unsaved.
+
+The tag window opens two ways:
+
+- **A click on a Tags cell** edits that one dataset (and makes it the active
+  one), whatever is selected or ticked. **Available** lists the tags in use on the
+  project's other datasets (select and **Add selected**, or double-click);
+  **New tag** takes new ones, several separated by commas (an entry that is
+  no valid tag is named in red and nothing is added); **Current** is the set
+  you are building (**Remove selected**, **Clear all**). **OK** saves it.
+- **Tags...** (beside All / None, and **Dataset → Tags...**) works on the
+  rows **selected** in the table (click one, Shift / Ctrl+click for more),
+  whether they are ticked or not: the ticks choose what a run processes,
+  not what is tagged. With one row selected it is the same single edit,
+  and with none it edits the active dataset. With two or more selected it
+  is a bulk edit: **Add to all** or **Remove from all**, the tags on every
+  selected dataset and on some of them shown above the list
+  (`On some: draft (2 of 5)`). Remove from all takes the tags you pick off
+  every dataset that has them.
+
+When adding would take a dataset over 12 tags, **If a dataset would exceed
+the limit** decides: **Cancel the whole edit** (the default) keeps the window
+open and names each such dataset, so nothing is half done; **Skip that
+dataset** first lists the datasets it will leave out and turns OK into
+**Apply to N**, and the second press applies to the others. The status bar
+then says how many were tagged, and its hint names each skipped dataset and
+why (`rec3 (14 tags, 2 over the limit of 12)`). The choice is kept until the
+app closes. A failed manifest write is reported as for any other per-dataset
+edit (the change holds until the next scan). Tags cannot be edited while a
+run is going.
+
+The **Tags:** filter above the table, under the token filters, hides rows the same way the token
+filters do. Pick a tag in the dropdown, or type several separated by commas,
+and choose **any of** (a dataset with at least one of them) or **all of**
+(with every one); a typed term that is no valid tag matches nothing. **not**
+leaves out the datasets holding any of the tags picked or typed there (a
+dataset with no tags is never left out by it). **search** keeps the datasets
+whose name, key or tags hold every word typed, ignoring case. The parts are
+combined: a row shows when it passes all of them, and an empty part passes
+every row. It is the [dataset browser](Dataset-Browser)'s filter
+(`datasetFilter`) without the subject lists. Both dropdowns list the tags in
+use, and follow every edit. The label counts the tag filter as one filter (`showing k of n (m ticked
+hidden)`).
+
+### Tags for new datasets
+
+**Tag new datasets** (under **Scan**) tags every recording as it arrives,
+`cohort-3` or `pilot` say, so you need not find and tag each one by hand.
+Tick it and type the tags in the field beside it, separated by commas, or
+press **Choose...** to pick them in the tag window from the tags in use (and
+type new ones there). From then on, each dataset a scan finds for the first
+time gets those tags. A dataset is new when it has no manifest yet, that is,
+no scan has seen it before. The tags are written to its manifest at once, so
+it gets them once: tags you take off later do not come back, and datasets
+scanned before keep the tags they have.
+
+The setting belongs to the config (`Project.AutoTag`, `Project.NewDatasetTags`),
+so each project has its own and saving the config keeps it. The field takes
+the tag rules: an entry that is no valid tag, or more than 12 tags, is
+refused with an alert and the field keeps what it had; what it takes it
+shows lowercase and sorted. The first tag you type ticks **Tag new
+datasets**, and clearing the field unticks it; ticking it while the field is
+empty opens **Choose...**. After a scan the status bar says how many new
+datasets were tagged (`Tagged 3 new dataset(s) with cohort-3, pilot.`). Runs
+outside the app do the same: `EphysPipeline` and the standalone script pass
+the tags to `EphysProject.refresh` (`NewTags=`).
 
 ## Behavior (Epsych2) sessions
 
@@ -185,5 +274,5 @@ With **Search** off the step searches no folder and matches nothing: it pairs
 and writes only the sessions already associated (by hand, or the one session
 file in the recording folder that a scan associates), and reports a dataset
 without one as `no session`. The search folders, match rule, offset and
-**Re-match existing** are greyed out, and the step button reads **Write
+**Re-match existing** are grayed out, and the step button reads **Write
 behavior for selected**.

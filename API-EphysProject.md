@@ -61,9 +61,9 @@ The report table has one row per dataset:
 | `Key` | the dataset key (below) |
 | `Metadata` | logical: step 1 succeeded |
 | `Manifest` | logical: steps 2-3 succeeded |
-| `Message` | `""`, `"cancelled"`, or `metadata: <msg>`, `manifest: <msg>` and `manifest not read (<why>), left as it is` joined by `"; "` |
+| `Message` | `""`, `"canceled"`, or `metadata: <msg>`, `manifest: <msg>` and `manifest not read (<why>), left as it is` joined by `"; "` |
 
-Failures never interrupt the loop: they warn (`EphysProject:refresh:Metadata`, `EphysProject:refresh:Manifest`) and land in `Message`. `CancelFcn` is checked before the dataset is touched, so every row from the current one onward gets `Message = "cancelled"` and both flags false; rows after the current one also have an empty `Dataset` and `Key`, because the loop stopped before filling them.
+Failures never interrupt the loop: they warn (`EphysProject:refresh:Metadata`, `EphysProject:refresh:Manifest`) and land in `Message`. `CancelFcn` is checked before the dataset is touched, so every row from the current one onward gets `Message = "canceled"` and both flags false; rows after the current one also have an empty `Dataset` and `Key`, because the loop stopped before filling them.
 
 ## Dataset keys
 
@@ -88,7 +88,7 @@ missing = idx == 0;
 
 ## Unit identities
 
-`T = unitIdentities(Among=, NamePattern=)` reports how each dataset's sorted units will be labelled, before any sorting output is read. One row per dataset in scope: `Key`, `Name`, `Subject`, `RecordingStart`, `LabelSuffix` (`<subject>_<yyMMdd>T<HHmm>`, the tail of every unit label), `Status` and `Message`.
+`T = unitIdentities(Among=, NamePattern=)` reports how each dataset's sorted units will be labeled, before any sorting output is read. One row per dataset in scope: `Key`, `Name`, `Subject`, `RecordingStart`, `LabelSuffix` (`<subject>_<yyMMdd>T<HHmm>`, the tail of every unit label), `Status` and `Message`.
 
 | `Status` | Meaning |
 | --- | --- |
@@ -190,13 +190,15 @@ pipe.run(Steps=["signals" "spikes"]);
 | [`report = refresh(obj, opts)`](#ephysprojectrefresh) | Parse headers and restore/refresh each dataset's manifest. |
 | [`infos = toBinAll(obj, varargin)`](#ephysprojecttobinall) | Stream a Kilosort4 .bin for every dataset in the project. |
 | [`dt = tracker(obj, idxOrName)`](#ephysprojecttracker) | DatasetTracker inventory for one dataset (by index or Name). |
-| [`T = unitIdentities(obj, opts)`](#ephysprojectunitidentities) | How each dataset's sorted units are labelled. |
+| [`T = unitIdentities(obj, opts)`](#ephysprojectunitidentities) | How each dataset's sorted units are labeled. |
 
 #### Static methods
 
 | Method | Description |
 | --- | --- |
+| [`[folders, names] = findOutputFolders(root, recursive)`](#ephysprojectfindoutputfolders) | Folders under ROOT that hold a dataset's pipeline outputs. |
 | [`s = normalizeKey(s)`](#ephysprojectnormalizekey) | Forward slashes, no trailing slash. |
+| [`name = outputFolderName(folder, files)`](#ephysprojectoutputfoldername) | The dataset name of a folder of pipeline outputs. |
 | [`key = relativeKey(root, folder)`](#ephysprojectrelativekey) | FOLDER relative to ROOT as a forward-slash key. |
 
 #### Method details
@@ -250,6 +252,19 @@ Source: [pipeline/@EphysProject/EphysProject.m](https://github.com/dstolz/ephys_
     T = P.gatherMetadata();        % one row per dataset
     P.toBinAll();                  % stream every dataset's .bin
   Sorting goes through EphysPipeline (runSorting).
+
+  Outputs without the recordings
+  ------------------------------
+  A root that holds no recording but the pipeline's outputs (a copy of
+  an OutputRoot, e.g. a backup) gives one dataset per output folder,
+  with a warning (EphysProject:OutputsOnly; see findOutputFolders):
+    P = EphysProject("S:\backup\EXTRACT");
+    P.refresh();                   % metadata from the outputs; nothing written
+    u = P.Datasets(1).outputs().Units;
+  Their hasRecording() is false: nothing that reads a recording runs.
+  A version folder <name>_v<n> that the pipeline's output transfer
+  made beside an earlier copy is the dataset <name> again (its key
+  keeps the folder's name): see outputFolderName.
 
   See also EPHYSDATASET.
 ```
@@ -316,7 +331,11 @@ Find every recording folder under Root (any reader).
   With Recursive false only Root and the folders directly in it
   are recordings; deeper folders are not searched. ReaderOptions
   decide what a recording folder is where a format allows
-  several (Open Ephys recording modes).
+  several (Open Ephys recording modes). When Root holds no
+  recording, its folders of pipeline outputs are the datasets
+  instead (findOutputFolders), with a warning
+  (EphysProject:OutputsOnly): their outputs can be read, but
+  nothing that reads a recording runs on them.
 ```
 
 </details>
@@ -332,6 +351,40 @@ Dataset indices for relative keys (0 where not found).
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `keys` | `(1,:) string` | *(required)* |  |
+
+##### EphysProject.findOutputFolders
+
+```matlab
+[folders, names] = findOutputFolders(root, recursive)
+```
+
+Folders under ROOT that hold a dataset's pipeline outputs.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `root` | `(1,1) string` | *(required)* |  |
+| `recursive` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  FOLDERS = EphysProject.findOutputFolders(ROOT, RECURSIVE) are
+  the folders (1 x N string, in listing order) laid out as the
+  pipeline writes <OutputRoot>/<Name>: holding a .mat, .npz or
+  .nwb named after the folder (its name, then "_", "-", "." or
+  a space, as DatasetOutputs finds them), its
+  <name>_manifest.json or <name>_artifacts.json, or a sort run
+  folder (kilosort4 or si_<sorter>) with a params.py. A version
+  folder <name>_v<n> (OutputTransfer's IfExists "version")
+  whose outputs are named after <name> counts too. RECURSIVE
+  false looks only at ROOT and the folders directly in it. Only
+  names are compared, no file is opened. discover uses this
+  when ROOT holds no recording.
+  [FOLDERS, NAMES] = ... also returns each folder's dataset name
+  (outputFolderName): its own, or <name> for a version folder.
+```
+
+</details>
 
 ##### EphysProject.gatherMetadata
 
@@ -352,8 +405,12 @@ Source: [pipeline/@EphysProject/gatherMetadata.m](https://github.com/dstolz/ephy
 ```text
   T = P.gatherMetadata() calls refreshMetadata on each dataset (header-only;
   no amplifier data is read) and returns a table with one row per dataset:
-    Name, Folder, NumFiles, NumChannels, Fs, Duration, AcqDate,
+    Name, Folder, NumFiles, NumChannels, Fs, Duration, AcqDate, Tags,
     ChannelNames, HasProbe, BinExists, HasKilosort
+
+  Tags is the dataset's tags (EphysDataset.Tags) as one string joined with
+  ";" (TagSet.ExportDelimiter), "" when it has none; TagSet.fromText(s, ";")
+  gives the set back.
 
   HasProbe/BinExists test the dataset's assigned probe and canonical .bin
   path; HasKilosort comes from the dataset's DatasetTracker (true when any
@@ -376,6 +433,35 @@ s = normalizeKey(s)
 
 Forward slashes, no trailing slash.
 
+##### EphysProject.outputFolderName
+
+```matlab
+name = outputFolderName(folder, files)
+```
+
+The dataset name of a folder of pipeline outputs.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `folder` | `(1,1) string` | *(required)* |  |
+| `files` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  NAME = EphysProject.outputFolderName(FOLDER) is FOLDER's own
+  name, except for a version folder <name>_v<n> (as
+  OutputTransfer's IfExists "version" makes them, the
+  dataset's outputs copied again beside an earlier copy):
+  when no output in it is named after the folder and one is
+  named after <name>, the dataset is <name>, so its files are
+  found (DatasetOutputs) and its units labeled from <name>.
+  NAME = EphysProject.outputFolderName(FOLDER, FILES) takes the
+  names of the files directly in FOLDER instead of listing it.
+```
+
+</details>
+
 ##### EphysProject.pushConfig
 
 ```matlab
@@ -394,7 +480,8 @@ Copy shared defaults into one EphysDataset.
   Also sets its NamePattern and DatasetKey (folder relative to Root),
   which label its sorted units, and its OutputDir:
   <OutputRoot>/<Name>, or "" (outputs next to the recording)
-  without an OutputRoot.
+  without an OutputRoot. A dataset without its recording
+  (hasRecording false) keeps "": its outputs are in its folder.
 ```
 
 </details>
@@ -417,20 +504,26 @@ Source: [pipeline/@EphysProject/refresh.m](https://github.com/dstolz/ephys_analy
 | `Force` | `(1,1) logical` | `false` |  |
 | `ProgressFcn` |  | `[]` |  |
 | `CancelFcn` |  | `[]` |  |
+| `NewTags` |  | `{}` |  |
 
 <details><summary>Help text</summary>
 
 ```text
   P.refresh() runs, for every dataset in the project (or Datasets=):
     1. refreshMetadata()  - header-only metadata (Fs, channels, duration)
-    2. applyManifest()    - restore probe, exclusions, manual artifacts,
+    2. applyManifest()    - restore probe, exclusions, tags, manual artifacts,
                             sorting and behavior associations from disk
                             (as recorded, also while their files are not
                             there); then associateFolderBehavior() - a
                             dataset with no behavior file takes the one
                             Epsych2 session file in its own folder (where
                             the Copy tab puts it)
-    3. writeManifest()    - rewrite the manifest with the fresh metadata
+    3. writeManifest()    - rewrite the manifest with the fresh metadata;
+                            a dataset that had no manifest (a scan finds
+                            it for the first time) first takes NewTags
+  A dataset without its recording (EphysDataset.hasRecording false: a
+  folder of pipeline outputs) takes its metadata from those outputs, and
+  nothing is written to its folder, which is often a backup.
   A manifest that is there but cannot be read (not JSON, or an unknown
   schema) is neither applied nor rewritten: applyManifest warns, and the
   report says so. This is what the GUI's Scan does and what scripts /
@@ -444,10 +537,22 @@ Source: [pipeline/@EphysProject/refresh.m](https://github.com/dstolz/ephys_analy
     Force          logical (default false)  re-parse headers even if cached
     ProgressFcn    ProgressFcn(i, n, name) called before each dataset
     CancelFcn      returns true to stop early (remaining datasets untouched)
+    NewTags        tags given to each dataset whose first manifest this
+                   refresh writes (default none; Project.NewDatasetTags
+                   with Project.AutoTag). Lenient, like a manifest's
+                   tags: entries that are no valid tag, and those past
+                   TagSet.MaxTags, are left out with a warning
+                   (EphysProject:refresh:NewTags). Added to the tags the
+                   dataset holds, unless that would pass TagSet.MaxTags.
 
-  Returns a table (Dataset, Key, Metadata, Manifest, Message), one row per
-  dataset refreshed: Metadata / Manifest are logical success flags;
-  failures warn and are recorded here instead of interrupting the loop.
+  Returns a table (Dataset, Key, Metadata, Manifest, New, Message), one
+  row per dataset refreshed: Metadata / Manifest are logical success
+  flags, New is true for a dataset that had no manifest and has one now
+  (it took NewTags); failures warn and are recorded here instead of
+  interrupting the loop.
+  Tags a manifest holds that are not valid are dropped by applyManifest
+  (warning EphysDataset:applyManifest:Tags); the warning's text goes into
+  that row's Message, and the row's Manifest flag stays true.
 
   See also EphysDataset.refreshMetadata, EphysDataset.applyManifest,
   EphysDataset.associateFolderBehavior, EphysDataset.writeManifest.
@@ -526,7 +631,7 @@ DatasetTracker inventory for one dataset (by index or Name).
 T = unitIdentities(obj, opts)
 ```
 
-How each dataset's sorted units are labelled.
+How each dataset's sorted units are labeled.
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |

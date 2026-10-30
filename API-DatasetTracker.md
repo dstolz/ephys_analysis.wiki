@@ -139,7 +139,7 @@ These are public so the other classes reuse one implementation of the scans they
 | 5 | has `chanMap`, or has both `xc` and `yc` | `"probe"` |
 | — | anything else, including `[]` and non-structs | `"other"` |
 
-A recording descriptor is therefore recognised before the sidecar test, which is what keeps a `recording.json` out of the probe and sidecar inventories. See [File formats](File-Formats) for each schema.
+A recording descriptor is therefore recognized before the sidecar test, which is what keeps a `recording.json` out of the probe and sidecar inventories. See [File formats](File-Formats) for each schema.
 
 ## Who uses it
 
@@ -174,7 +174,7 @@ ds = dt.recording(1, AutoMetadata=true);
 | `DatasetTracker:NoSuchRecording` | `recording("name")` found no recording with that `Name` |
 | `DatasetTracker:BadIndex` | an index passed to `recording`, `probeFile`, `binFile` or `kilosortRun` is not a whole number in range |
 
-Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_DatasetTracker.m); see [Testing](Testing).
+Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_DatasetTracker.m).
 
 ## Reference
 
@@ -283,7 +283,7 @@ Source: [pipeline/@DatasetTracker/DatasetTracker.m](https://github.com/dstolz/ep
   a uniform, read-only form so other classes and GUIs do not each have to
   re-implement the same `dir`/`jsondecode` scans. It tracks:
 
-    Recordings   folders a registered EphysReader recognises (one
+    Recordings   folders a registered EphysReader recognizes (one
                  EphysDataset's worth of raw data each)
     ProbeFiles   Kilosort4 probe .json maps (chanMap/xc/yc), including any
                  derived *_excluded.json written next to a sort
@@ -558,7 +558,7 @@ Files matching PATTERN under ROOT (recursive or top-level).
 <details><summary>Help text</summary>
 
 ```text
-  Excludes directories (a glob can match folder names too). Shared
+  Excludes directories and hidden folders (see listTree). Shared
   by every DatasetTracker scan and exposed for external callers.
 ```
 

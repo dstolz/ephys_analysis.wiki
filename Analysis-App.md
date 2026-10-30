@@ -1,25 +1,38 @@
-<!-- Generated from documentation/EphysAnalysisApp.md by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
+<!-- Generated from documentation/EphysAnalysisApp.md without "## Where the code is", "## Tests" by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
 `EphysAnalysisApp` ([source](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/EphysAnalysisApp.m))
-is the GUI for quick-look figures of datasets the pipeline has processed:
-PSTHs with rasters, rasters, evoked potentials, firing rates, tuning curves,
-heatmaps, probe maps and unit-by-unit correlation matrices. Every figure can
-be aligned to any digital line, and trials can be filtered and grouped by
-Epsych2 parameters such as `Depth`. The figures are written as PNG / EPS /
-SVG / PDF files and collected into an HTML and / or PDF report.
+is the GUI for quick-look figures of datasets the pipeline has processed.
+A *figure* puts panels of different types (a raster flush above its PSTH
+above the LFP of the same unit, a heat map, a probe map, a unit-by-unit
+correlation matrix, ...) on a grid for one unit, a channel or the dataset.
+Every figure can be aligned to any digital line, and trials can be filtered
+and grouped by Epsych2 parameters such as `Depth`. The app previews a figure
+one observation at a time (`figureCompute` and `renderFigure`), then
+generates it for every observation of the ticked datasets, or once across
+several datasets (a color per session or per subject, or a mean with an
+error band across sessions): the [Figures tab](#figures-tab). The figures are
+written as PNG / EPS / SVG / PDF files and collected into an HTML and / or
+PDF report.
 
 The app edits one [`EphysAnalysisConfig`](Analysis-Configs) (saved as
 JSON) and draws it with an `EphysAnalysisRunner`
 ([Analysis](Analysis-Scripting#runner)). It computes nothing itself: its
-previews, plans and runs are the runner's `computePlot`,
-`renderPlotFigures`, `plan` and `run`, so a preview is what a run or a
-[generated script](Analysis-Scripting#scripts) draws. It is for quick looks:
-spectra, coherence and the like belong in Chronux or FieldTrip, for which
-the pipeline's [Export step](Export-Tab#export) writes the data.
+previews, plans and runs are the runner's `computeFigure`,
+`computeSessionFigure`, `plan` and `run`, so a preview is what a run or a
+[generated script](Analysis-Scripting#scripts) draws. Its
+[spectral panels](Analysis-Configs#spectral-panels) (power spectrum,
+spectrogram, coherence) compute multitaper spectra and coherence of signals and
+spike trains straight from the extracts and units. For anything further, the
+[DatasetBrowser](Dataset-Browser#the-post-processing-script) makes the inputs
+of Chronux, FieldTrip and other toolboxes. There are five
+tabs: Data, Alignment, Figures, Export and Log.
 
-More on those exports: [Analysis toolbox exports](Analysis-Toolbox-Exports).
+More on those toolbox inputs: [Analysis toolbox exports](Analysis-Toolbox-Exports).
 
-![The analysis app, Plots tab, previewing a PSTH grouped by Depth](images/analysis-plots-tab.png)
+![The analysis app, Figures tab, previewing a unit's raster over its PSTH grouped by Depth](images/analysis-figures-tab.png)
+
+This page is the reference for every control. New to the app? Start with
+the [analysis app guide](Analysis-App-Guide).
 
 ## Quick start
 
@@ -35,44 +48,79 @@ EphysAnalysisApp("D:\EPHYS_synthetic")     % a project root processed by the pip
    datasets table to make it the **active dataset**.
 2. **Alignment**: align to `Stim` onset (first per trial) and set **Group
    by** to `Depth`. The summary on the right counts the epochs in each
-   group.
-3. **Plots**: pick a kind in the drop-down under the plot list and press
-   **Add**: a PSTH, an evoked potential (set its **Source** to `LFP`), a
-   rate plot (e.g. `RespWindow` onset → offset: set the line in its *Event
-   reference* section and the stop event in its *Epoch window* section,
-   which gives the plot its own), a tuning curve (parameter `Depth`), a
-   heatmap, a probe map and a unit correlation. Each previews on the active
-   dataset.
+   group, and the epoch diagram beside it draws how they are cut.
+3. **Figures**: press **Add** under the figure tree: a blank figure, and the
+   **New panel** window to pick its first panel (a *Raster*, say, following
+   the observed unit). **New panel...** in the Panels section puts another
+   panel next to the selected one (a *PSTH* **Below** the raster, an LFP
+   trace of the unit's channel below that), the figure's id following what
+   it holds (*Raster+PSTH+Continuous units+LFP*), and a
+   panel's rows change what it draws: a firing rate panel over the response
+   window (`RespWindow` onset → offset, set in the panel's own event
+   reference and epoch window), a tuning curve (parameter `Depth`), a heat
+   map, a probe map or a unit correlation. The preview draws the
+   observation picked over it on the active dataset.
 4. **Export**: tick png / svg / pdf, press **Run**, then **Open report**.
 5. **File → Save config** keeps the setup; **File → Generate script →
    Standalone** writes a script that draws the same figures without the
    app.
 
-A plot the dataset cannot draw says why instead of drawing (no sorted
+A figure the dataset cannot draw says why instead of drawing (no sorted
 units, no LFP extract, no paired trials, ...): see
-[Why is my plot skipped?](#why-is-my-plot-skipped)
+[Why is my figure skipped?](#why-is-my-figure-skipped)
 
 ## Launching
 
 | Call | Opens |
 | --- | --- |
 | `EphysAnalysisApp` | the last config (preference `LastConfigFile`), else the defaults |
-| `EphysAnalysisApp("D:\EPHYS")` | a new config in project mode on that root, scanned |
+| `EphysAnalysisApp("D:\EPHYS")` | the last config with its source switched to project mode on that root, scanned (with no last config, a new quick look config) |
 | `EphysAnalysisApp("D:\EPHYS", OutputRoot="E:\out")` | the same with the project's output root. `NamePattern=` and `Recordings=` (`"concatenate"`, `"separate"`, `"single"`) are taken too |
 | `EphysAnalysisApp("D:\EPHYS", Datasets=["subj1/day1" "subj1/day2"])` | the same with only those datasets selected (root-relative keys; `Source.Selection = "list"`): every dataset is listed, but only these are ticked to run, and the first of them is active; one dataset names the config. The pipeline app's Tools panel opens it this way |
-| `EphysAnalysisApp("D:\out\subj1_day1")` | a folder holding `<Name>_manifest.json` or `<Name>_extract*.mat` is one dataset's output folder: a new config in folders mode with that folder, scanned |
-| `EphysAnalysisApp("am.json")` | that analysis config (its source scanned when it exists) |
+| `EphysAnalysisApp("D:\out\subj1_day1")` | a folder holding `<Name>_manifest.json` or `<Name>_extract*.mat` is one dataset's output folder: the last config with its source switched to folders mode with that folder, scanned (with no last config, a new quick look config) |
+| `EphysAnalysisApp("am.json")` | that analysis config as it is (its source scanned when it exists) |
 | `app = EphysAnalysisApp(...)` | the same, keeping a handle |
+| `EphysAnalysisApp(..., Splash=false)` | the same without the startup window |
 
-The detection is in `openSource`. A new config made from a folder is named
-after it (`<folder> quick look`, or after the one dataset of `Datasets=`)
-and has no plots yet.
+The detection is in `openSource`. Opened on a folder, the app takes its
+last config again (preference `LastConfigFile`), its figures, defaults and
+export settings as they are, and puts the folder's source in place of the
+config's own: the title marks the config unsaved and the status bar says
+so, since **Save** would write the new source to that file (**Save As**
+leaves the file as it was). With no last config, or one that cannot be
+read (the status bar and the Log say why), it makes a new config named
+after the folder (`<folder> quick look`, or after the one dataset of
+`Datasets=`) with no figures yet.
+
+**Startup window.** While the app starts, a small window in the middle of
+the screen shows its name, its version, the step under way (each tab
+built, the preferences, the config opened, the scan, the first dataset
+loaded) and a progress bar; the main window is built hidden and shows when
+it is ready, and alerts raised meanwhile show on it then. `Splash=false`
+starts without the small window, the default under `matlab -batch`. Most of
+a start is MATLAB making the window's components (the Figures tab holds
+three quarters of them), so the hidden window is laid out once, when it
+shows, with the Data tab's contents alone: each other tab is laid out the
+first time it is shown (the Figures tab takes a few seconds then), and the
+Alignment tab's epoch count and diagram are drawn then too. A
+config's project root on a network share that does not answer within 5 s
+is not scanned when the config opens (the status bar says so): **Scan** it
+once it can be reached.
 
 **From the pipeline app.** Its **File → Open analysis app...** opens this
 app on the project root, output root, name pattern and Open Ephys recording
-mode set there; without a project root, on the analysis app's last config.
+mode set there (its Tools panel, on the datasets chosen), with this app's
+last config and figures as above; without a project root, on the last
+config as it is.
 The analysis app's **File → Open pipeline app** goes the other way. The two
 apps share no state: each keeps its own config.
+
+**On another computer.** The pipeline app's **File → Copy files for the
+analysis app...** copies just the files this app reads (manifest, behavior,
+signals, detected spikes, sorted units, probe file) for the ticked datasets
+into `<folder>\<subject>\<session>`
+([details](App-Overview#copying-files-for-the-analysis-app)). Open
+that folder here as a project root: `EphysAnalysisApp("<folder>")`.
 
 ## Tabs
 
@@ -92,7 +140,7 @@ active dataset.
 | **Name pattern** | dataset-name tokens, as in the pipeline config | `Source.NamePattern` |
 | Open Ephys drop-down | *join recordings*, *one dataset per recording* or *single recording*: what an Open Ephys session with several recordings is, as in the pipeline config's `Acquisition.OpenEphys.Recordings` | `Source.Recordings` |
 | **Output folders**, **Add...** | one dataset output folder per line (folders mode), for a machine that holds only the processed files | `Source.Folders` |
-| **Scan** | builds a new runner, which finds the datasets (and holds the data it loads) | |
+| **Scan** | builds a new runner, which finds the datasets (and holds the data it loads). A modal dialog shows it after startup (the splash does at startup): the root, dataset i of n and the time left, then the favorites, the notes and the first dataset. **Cancel** stops it while the datasets are read; the old list stays | |
 
 Match the project settings to the pipeline config that wrote the outputs,
 or the datasets' files are not found. Opening the app from the pipeline app
@@ -103,20 +151,51 @@ copies them.
 | Column | Meaning |
 | --- | --- |
 | **Run** | tick the datasets a run uses. In project mode the ticks are saved in the config: all ticked is `Selection = "all"`, otherwise `"list"` with the ticked keys. In folders mode every folder listed is ticked after a scan and the ticks are not saved |
+| **★** | the dataset is starred: tick it to star the dataset, clear it to unstar it ([Favorites](#favorites)). Written at once beside the data, never into the config |
+| **✎** | the dataset has a note. Click it to make the dataset active and open its note in the notepad ([Notes](#notes)) |
 | **Name**, **Key** | the dataset's name and key (the root-relative folder, or the output folder in folders mode) |
+| **Subject**, **Date** | the dataset's `SubjectID` from the name pattern, and the day it was recorded (a project's recording start, else the date in the name) |
+| **Tags** | the dataset's [tags](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#tags), `, `-joined (read only: tags are edited in the pipeline app's Project tab). From the manifest beside the data, read once per dataset, not the whole source. They also appear in the report (after the dataset's name, and the *Recording* table's **Tags** row) and in the sessions and population exports ([Tags](Analysis-Scripting#tags)) |
 | **LFP**, **MUA**, **SPIKE**, **AUX** | ✓ when that signal's extract exists |
 | **Units**, **Detected** | the sorting folder holds sorted units; the spikes file holds threshold detections |
 | **Behavior** | `<Name>_behavior.mat` exists |
 | **Trials**, **Pairing**, **Duration (s)** | once the dataset has been loaded (making it active loads it): the number of trials, the pairing (its recorded status, `paired`, or `not paired`) and the recording's length |
 
-Click a row to make it the **active dataset**: the Alignment and Plots tabs
-preview it. After a scan the first ticked dataset is active.
+Click a row to make it the **active dataset**: the Alignment and Figures tabs
+preview it. After a scan the first ticked dataset is active. Click a header to
+sort the rows (by Subject or Date, say); the sort is kept as the table is filled
+again, for a tick or a new active dataset, until the app closes, and right-click
+→ **Clear sort** returns to the scan order. Ticks and clicks go to the row's own
+dataset in any order. Every other table in the app (the active dataset's
+inventory, lines, parameters and units, the alignment's trials, the issues and
+the results) sorts on a header click too.
+
+**The filter**, the two rows above the table, shows only some datasets. It is
+the [Dataset browser](Dataset-Browser#the-filter)'s filter
+([`datasetFilter`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/datasetFilter.m)):
+
+| Control | Effect |
+| --- | --- |
+| **Subject** | *(any)*, a subject from the list (the subjects in use), or several typed, comma-separated; `*` and `?` are wildcards and case is ignored; a term must match the whole subject. Any other character, a regular-expression one such as `.` or `(`, stands for itself. A dataset without a subject (its name does not match the name pattern) shows only under *(any)* |
+| **not** (after Subject) | leave these subjects out (the same matching) |
+| **Search** | words separated by spaces. Every word must appear, case ignored, in the dataset's name, key, subject or tags. Applied when you press Enter or leave the field |
+| **Tags**, *any of* / *all of* | *(any)*, a tag from the list (the tags in use), or several typed, comma-separated: the datasets holding at least one of them (*any of*) or every one (*all of*). A term that is no valid tag matches nothing |
+| **not** (after Tags) | leave out the datasets holding any of these tags. A dataset with no tags is never left out by it |
+| **Tick shown only** | ticks **Run** for the datasets shown and clears it for those the filter hides; with no filter on, ticks every dataset |
+| **Untick all** | clears **Run** for every dataset, shown or hidden |
+
+With several set, a dataset must pass all of them. The filter is the table's view only:
+a hidden dataset keeps its **Run** tick, and a run uses every ticked dataset,
+shown or not. While a filter is on, the line above it (right of the scan's
+count) says *showing k of n* and, when
+hidden datasets are ticked, *(m ticked hidden)*; **Tick shown only** makes the
+ticks match what shows. The filter is not saved in the config.
 
 **Active dataset**, on the right:
 
 - the size of each signal extract and the recording's length; an extract
   larger than `PreviewMaxMB` (500 MB by default) is read for a preview only
-  when **Preview** is pressed on the Plots tab;
+  when **Preview** is pressed on the Figures tab;
 - **Files**: what `DatasetOutputs.inventory` found (kind, exists, source,
   file);
 - the digital lines: each line's interval count, mean length, first and
@@ -134,7 +213,7 @@ preview it. After a scan the first ticked dataset is active.
 ![Alignment tab: Stim onset, first per trial, grouped by Depth, with the epoch count per group](images/analysis-alignment-tab.png)
 
 Edits the config's **Defaults**: the event reference, epoch window and
-trial selection that every plot uses unless it sets its own on the Plots
+trial selection that every figure uses unless it sets its own on the Figures
 tab. [EphysAnalysisConfig](Analysis-Configs#defaults) explains each
 field; in short:
 
@@ -149,6 +228,29 @@ field; in short:
 | **Offset (s)** | added to every event time |
 | **Length (s)** | keep the intervals whose length lies in this range (`0` to `Inf`) |
 | **Time range (s)** | keep the events in this range, from the trial onset (trial scope) or the recording start |
+| **Shift by**, **unit** | a trial parameter whose value on each event's trial is added to the event, in ms (default, as Epsych2 stores times) or s: *RespWindow onset* shifted by *RespLatency* is the response. The trials without a value (misses) are left out, and the count says how many (`offsetParam`, `offsetParamUnit`) |
+| **Sequence**, **Edit...** | the events that must (or must not) follow each event above, shown as e.g. *then Trough onset*; *none* by default (`sequence`, `alignStep`: [event sequences](Analysis-Configs#event-sequences)). **Edit...** opens the *Event sequence* window (below) |
+
+**Event sequence window.** It starts at the panel's **Line** and **Edge**
+and lists the steps after it in a table: **Then** (*followed by* or *not
+followed by*), **Line**, **Edge**, **n** (the nth such event), **Within
+(s)** (how long after the event before; *Inf* = any time before the next
+trial), **Min / Max length (s)** (count only intervals of this length).
+**Add step**, **Remove step**, **Up** and **Down** edit the list (select a
+row first). **Align to** picks the epoch's event: the start, a *followed
+by* step, or *the last step* (default). **Apply** checks the sequence and
+keeps it; **Cancel** drops it. Each step looks for its event after the event
+before it: the start, or the last *followed by* step's event. With paired
+trials, no step looks past the next trial's onset. An event whose sequence
+does not complete is left out, and the count on the right says how many
+(*"; N the sequence did not follow"*).
+
+To draw a PSTH around the first Trough onset after each CR trial: **Line**
+*Trial*, **Edge** *offset*; **Sequence** *then Trough onset* (Edit...,
+**Add step**, Line *Trough*, Edge *onset*); **Response** *CR* in the trial
+selection. The trial selection goes by the trial that ended, so the epochs
+are the CR trials that a Trough onset follows, each aligned to that
+Trough onset.
 
 **Epoch window** (`Defaults.Window`)
 
@@ -157,122 +259,1456 @@ field; in short:
 | **Mode** | `fixed: [t0+pre, t0+post]`, or `between: [t0+pre, stop+post]` for a period of varying length that ends at a stop event |
 | **Pre (s)**, **Post (s)** | the window's edges from the event (in between mode, `post` from the stop event) |
 | **Stop event**, line, edge, **Stop which**, **n**, **Stop scope** | the event that ends each epoch, the first (or chosen) one after the epoch's event. Required in between mode; in fixed mode it is still marked on PSTHs and rasters and can mask a PSTH |
+| **Stop shift by**, **unit** | a trial parameter added to the stop event, from the epoch's trial: with the event at Stim onset and the stop at *RespWindow onset* shifted by *RespLatency*, each raster row marks its response and can be sorted by it |
+| **Stop sequence**, **Edit...** | the events that must follow the stop line's event, in the same *Event sequence* window: the stop at *RespWindow offset* then *Trough onset* is the first Trough onset after the response window |
 
 **Trial selection** (`Defaults.Selection`)
 
 | Control | Meaning |
 | --- | --- |
 | **Filter**, **?** | an expression over the trials table, e.g. `Depth > 0 & RespLatency < 500` or `Hit \| Miss`. **?** lists the trial columns, the response words and the functions a filter may use. The filter is compiled from its own tokens, never passed to `eval` |
-| **Response** | keep the trials that are any of the ticked response words (`Hit`, `Miss`, `CR`, `FA`, `Reward`, `Punish`, `NoResponse`, `Response`: bits of `RespCode`) |
-| **Pairing** | keep the trials with these `PairingFlag` values: `ok` (default), `partial`, `cut`, `unpaired`; none ticked keeps every flag |
+| **Response** | keep the trials that are any of the selected response words, in a list (Ctrl or Shift selects several; none selected keeps every response) (`Hit`, `Miss`, `CR`, `FA`, `Abort`, `Reward`, `Punish`, `NoResponse`, `Response`: bits of `RespCode`) |
+| **Pairing** | keep the trials with the selected `PairingFlag` values, in a list: `ok` (default), `partial`, `cut`, `unpaired`; none selected keeps every flag |
 | **Group by**, **and** | up to two trial parameters: one group per value, or pair of values |
 | **Order**, **Max groups** | the groups' order (`ascending`, `descending`, `appearance`); more groups than the maximum (12 by default) is an error |
+| **Artifacts**: **Exclude epochs**, **at least (s)** | ticked (default): leave out the epochs whose window (or a panel's baseline) touches an artifact period, the stretches the Signals step erased; unticked: keep them (their signal is the erased stretch). Only periods at least **at least (s)** long count (0 = every one); the [epoch diagram](#epoch-diagram) draws the shorter ones paler |
 
 The stop event's offset, interval length and time range, and the selection's
 explicit trial rows, have no controls: they keep the config's values through
 every edit.
 
-On the right, for the active dataset (**Active dataset** picks another):
-*"N epochs from M of T trials (scope); groups ..."*, with the epochs
+On the right, for the active dataset (**Active dataset** picks another, the
+**☆** beside it stars it, the **✎** opens its [note](#notes), and
+**Favorites** under it goes to any [star](#favorites)):
+*"N epochs from M of T trials in G groups (scope)"*, with the events
+dropped for lacking the **Shift by** parameter's value or because their
+**Sequence** did not follow, and the epochs
 dropped for having no stop event, leaving the recording or touching an
 artifact period (*"; N touch an artifact period"*), or why there are none;
-a bar of epochs per group in the group colours the plots use; and the kept
-trials with their group and number of epochs.
+a bar of epochs per group in the group colors the figures use, its count on
+top of it; and the kept trials with their group and number of epochs.
+**Show the epochs Pairing and Artifacts exclude** (off by default) counts
+the epochs of every pairing flag, with or without an artifact, and stacks
+on each group's kept epochs those the **Pairing** selection leaves out (gray) and
+those an artifact period excludes (red), with a legend; the count on top is
+then the whole bar. Right of them, the
+[epoch diagram](#epoch-diagram) draws how these defaults cut the active
+dataset into epochs, and follows every edit.
 
 A filter, response, group-by or trial scope needs paired trials: approve
 the pairing on the pipeline app's [Trials tab](Trials-Tab#trials)
 and write the behavior file. Without paired trials, align in recording
 scope with no selection.
 
-### Plots tab
+### Figures tab
 
-![Plots tab: the plot list, the editor for a PSTH and its preview](images/analysis-plots-tab.png)
+A *figure* is a grid of panels of different types (a raster, a PSTH, a
+signal trace, a probe map, ...) designed for **one observation**, a sorted
+unit, a channel of a signal or the dataset, and drawn for it: each panel
+holds *layers* of data that follow the observation or name fixed items, so a
+raster flush above its PSTH above the LFP of the same unit's channel is one
+figure. The tab edits the config's `Figures` list
+([every field and the model](Analysis-Configs#figures)) and previews
+the figure for the observation you pick, reading only that unit's spikes or
+that channel's column, so an edit redraws quickly. A figure with no panel (a
+new one, before its first panel) previews without failing, so panels can be
+added to it one by one. The three spectral panel types (*Power spectrum*, *Spectrogram* and
+*Coherence*) call Chronux, which must be on the MATLAB path
+(`toolboxes/chronux`); without it the panel says
+*Chronux is not on the path* and the rest of the figure still draws
+([Spectral panels](Analysis-Configs#spectral-panels)).
 
-Three columns: the plot list, the editor of the selected plot, and the
-preview.
+The preview draws one observation. The Export tab's **Plan** and **Run**
+draw every enabled figure for every observation of every ticked dataset, a
+page each, exported and reported ([Export tab](#export-tab)), and so do the
+generated scripts and the pipeline's Analysis step; Validate counts an enabled
+figure as something to run, so a config that holds figures and nothing else is
+accepted, and checks the figures themselves
+([Validating figures](Analysis-Configs#validating-figures)).
+**File → Generate selected figure** (**Ctrl+G**) draws the selected figure
+alone, from here (below), and the tab's **Redraw All** brings every enabled
+figure's preview up to date.
+A figure can be drawn **across several datasets** instead of once per
+dataset: tick **Across sessions** in its Sessions section ([below](#sessions-in-the-figures-tab)),
+and Generate selected figure and Run draw it once over the ticked (or listed) datasets, a
+page per matched site, cell or channel, and the preview does the same.
+A figure can also be laid out **on the probe**: tick **On the probe** in its
+Probe layout section ([below](#probe-layout-in-the-figures-tab)), and every
+unit or channel it observes is a small tile of all its panels at its site on
+the probe, one page per dataset, in the preview, Generate and Run alike.
+**File → Save config**
+keeps the figures, and **Help → Help for this tab** opens this section.
 
-**The plot list.** Each entry reads `<id> (<kind>)`; disabled plots are
-marked *(off)*. The list order is the run and report order.
+Three columns: the figures, the editor of the selected one, and the preview.
+
+**The figure tree.** The figures are a tree under groups, headed *Figures (ticked = enabled)*. **Group by** (below) sorts
+them by what each is drawn for, by enabled or off, or not at all. A group
+header reads `Per unit  (2)` (*Per unit*, *Per channel* or *Per dataset*, the
+kind of data its Observe row names, with a figure across sessions grouped by its
+observation too, then *On the probe* for the figures laid out on the probe; or
+*Enabled* and *Off*, with the number of figures in it);
+only groups with a figure are listed, in that order. A figure reads
+`<id>  (<n> panels)`, with `, per <kind>` added unless the groups are by what
+the figures observe (the group says it; under *On the probe* it is added, and
+under the other groupings a figure on the probe adds `, on the probe`) and *(off)* after it for a disabled
+figure unless the groups are by status. Within a group the figures keep the
+run order. A group collapses under its header (which are collapsed is
+remembered), and the selected figure's group is always open: it opens when the
+selection moves to a figure in it and when the tree is rebuilt. A gray hint
+under the buttons says that File → Generate selected figure draws the figure for each observation and
+that Run (Export tab) draws the enabled ones.
+
+Every node has a check box, ticked while the figure is **Enabled** (`enabled`)
+and, for a group, ticked when all its figures are, half-filled when some are,
+empty when none. **Click the box** to tick or untick a figure; a click on a
+group's box ticks all its figures, or unticks them when all are ticked. A click
+anywhere else on a node only selects it: a figure opens in the editor, and a
+group's header leaves the selected figure selected. (The boxes are icons: MATLAB's check-box tree selects one node at a time, and the
+click's place is tested against where MATLAB draws a node's icon.) A change of
+the box is a change of `enabled`: the editor's **Enabled** box follows, the
+status bar says *"2 of 3 figures enabled."*, and the preview is not redrawn,
+since being enabled changes the run, not what a figure draws. Under **Group by**
+*Enabled / off* the figure moves to the other group.
+
+The tree drives the preview: the figure selected in it is the one the editor
+and the preview show, and a figure selected any other way (a favorite, **Go to
+setting**, Undo or Redo, Add, Duplicate, Remove, a config opened) is selected in
+the tree. The nodes are marked (`markFigureTree`): the figure shown is **bold**;
+a figure whose kept preview is out of date is *amber and italic* (its figure,
+the defaults it uses, the active dataset or its observation changed since it was
+drawn, or it waits for **Preview**); one whose preview failed is red; one not
+drawn is gray (not shown yet, dropped from the kept previews, or the dataset
+cannot draw it). An edit of one figure marks only that figure; another dataset,
+or a scan, marks every figure, and the dataset chosen back makes the previews
+drawn on it current again.
+
+**Each figure keeps its preview.** The preview has a container per figure
+(`syncFigureView`), so a figure you switch away from keeps its drawing, badge,
+status line and *Figure:* pick, and switching back shows it at once, without
+computing or drawing it again, unless it is out of date: then it is drawn as
+after an edit (at once with **Auto**, else marked *Out of date*). The eight
+figures shown last keep theirs (`EphysAnalysisApp.MaxFigureViews`, a constant:
+each holds its computed result and its graphics); a figure beyond them is drawn
+again when it is shown. Removing a figure frees its container, and another
+config drops them all. Choosing a design redraws every kept preview in it (no
+computing). The editor too comes back as the figure left it: which sections and
+supersections are open or collapsed, how far it is scrolled, and the selected
+panel and layer (`saveFigureEditorState`). A figure shown for the first time
+gets its first panel and the sections as they are; the collapsed sections the
+app starts with are still the preferences `FigureSectionsCollapsed` and
+`FigureSupersectionsCollapsed`, and the editor states last until the app
+closes. The observation picker comes back as the figure left it as well (its
+list, count line and pick, `keepFigurePicker`): the list is not made again
+unless what it is made from changed (the figure's observe block, event, trial
+selection or sorting, the dataset or the ticked ones). A scan, another config
+or a star or note set or cleared forgets the kept lists, so each is made again
+when its figure is shown. The editor sets only what changes between the two
+figures (its rows' places, lists and heights are compared first), so a switch
+is mostly the rows that differ. While a preview computes, selecting another
+figure shows it in the editor at once and in the preview once the running one
+is drawn.
 
 | Control | Effect |
 | --- | --- |
-| kind drop-down, **Add** | adds a plot of that kind ([Plot kinds](#plot-kinds)) with the next free id (`psth_1`, `psth_2`, ...) and selects it |
-| **Remove**, **Duplicate** | removes the selected plot; copies it with a new id |
-| **Up**, **Down** | moves it in the list |
+| **Group by** | how the tree sorts the figures: *What it observes* (the default: per unit, per channel, per dataset), *Enabled / off* or *None* (one flat list). The choice is remembered (`FigureGroupBy`), and the selected figure stays selected |
+| **All**, **None**, **Invert** | above the tree: tick every figure (enable them all), untick every figure (they stay in the config) or flip each. They act on every figure, whatever the groups; the status bar says how many are enabled |
+| **Add** | adds a blank figure (one empty cell, observing the dataset) with an automatic id (*Blank dataset*), selects it and opens the [New panel window](#the-new-panel-window) on it: **OK** adds its first panel, which its id and its **Observe** choice then follow (*PSTH units*); **Cancel** leaves it blank, to fill with **New panel...** later. The app offers no template (scripts still have `addFigure`'s, [EphysAnalysisConfig](Analysis-Configs#figure-ids)) |
+| **Remove**, **Duplicate** | removes the selected figure; copies it, with its remembered looks and its observation, right after it as *&lt;id&gt; (2)* (the next free number: *PSTH units (3)* when *(2)* is taken), and selects the copy. An automatic id copies as automatic (the copy's id follows its own panels from then on), an id of your own as your own; a *(n)* the id ends in is not doubled (*unit_card (2)* copies as *unit_card (3)*) |
+| **Up**, **Down** | swaps it with its neighbor in its group of the tree (the whole list when ungrouped), which shows as one step and moves it in the config's run order; a figure of another group between the two keeps its place. Off for a figure with no neighbor in its group |
+| **Copy settings...** | under the list, on with a figure selected: copies a figure's settings, one by one, onto other figures (one or many) or into a plot design ([Copy settings to other figures or a design](#copy-settings-to-other-figures-or-a-design)). Each figure copied onto keeps its id (an automatic one follows), title and enabled, and every setting left unticked |
 
-**The editor.** On top: the plot's kind (with a line on what it draws),
-**Enabled** (a disabled plot is kept but not run; `enabled`), **Id**
-(unique; it names the exported files, `{Plot}`; `id`), **Title** (blank =
-automatic, `<Kind>: <line> <edge> (<n> epochs)`; `title`), **Source**
-(`source`) and **Layout** (`layout`). Then sections that collapse under
-their headers (**▼** / **►**; which are collapsed is remembered):
+**The editor.** On top, always open: **Id** with **auto** beside it (unique among figures; it names the figure's files, `{Plot}`; `id`, `autoId`; below), **Title** (blank = automatic: the id, the
+observation, the event and the epoch count; a title of your own names no
+observation, so the top-left panel names it; `title`), **Size** (the page the figure
+is exported on, below; `size`), **Enabled** (a
+disabled figure stays in the config and is still drawn by the preview and by
+**Generate selected figure**, but the Export tab's **Run** and **Redraw All** skip it; `enabled`) and a gray summary (*"2 rows x 1
+column, 2 panels; per unit"*).
+
+**The id.** A new figure's id is *automatic* (**auto** ticked, the id in
+gray): it names the figure's active panel types in grid order and the data it
+draws, *Raster+PSTH units*, *Continuous LFP*, *Raster+PSTH+Continuous
+units+LFP* ([the rule](Analysis-Configs#figure-ids)), and follows every
+edit of them: a panel added, removed or of another type, a layer's source, the
+**Observe** choice. A second figure of the same content gets *(2)*, a third
+*(3)*. Typing an id makes it yours (**auto** unticks, the id turns black): it
+stays whatever the panels; ticking **auto** goes back to the automatic id
+(the status bar names it). A typed id another figure has, or a blank one, is
+refused. What refers to a figure by its id follows an automatic rename: the
+observation it last showed, the right-click editor of its preview or of its
+**Open in window** figure (looks remembered there reach it), and the Spacing
+window opened on it; runs, the Export tab, the pipeline's Analysis step and
+**Copy settings...** read the ids when they run, and the tree and the editor hold
+the figure itself, so none of them can point at a stale id. The figure's file
+names (`{Plot}`) follow the id.
+
+Then sections that collapse under their
+colored headers (**▼** / **►**), grouped under three **supersections**, each a
+dark full-width header in capitals that collapses all its sections at once:
+**FIGURE** (what the figure is drawn for and how its epochs are cut, and its
+grid), **PANEL** (the selected panel; its header names it, *PANEL  psth_1
+(PSTH)*, or says none is picked) and **LOOK**. The sections, in this order,
+with the key of each in brackets:
 
 | Section | Rows |
 | --- | --- |
-| Units & channels (*Channels* for a signal) | unit classes (sorted units: `su`, `mua`, `uns`, `noise`; none ticked = every class; `units.classes`), **Good units only** (sorted units: `units.quality.enabled`, the units that meet the config's good-unit criteria, [UnitSelection](Analysis-Configs#unitselection)); **Responsive only** with the test (vs baseline, tuned, either, both, or auROC: the units the auROC calls modulated over the response window, with its own *auROC from*, window, step and bin (ms) and *Modulated if* rows, and *Unit test* for a per-unit test; [auROC](Analysis-Configs#auroc)) and direction, the test windows (baseline and response, s from the event) and the test options (tuning parameter, correction, alpha), for spike sources (`units.response`; the settings are enabled while the box is ticked; [response statistics](Analysis-Scripting#response-statistics)); unit ids (sorted units) or channels (detected), e.g. `3 5 8:12` (`units.ids`), max units (`units.maxUnits`), shanks (`units.shanks`), channels (spike sources: the recording channels kept, `units.channels`; signals: the extract's columns drawn, `channels`) |
-| Event reference, Epoch window, Trial selection | the Alignment tab's controls, for this plot (`ref`, `window`, `selection`) |
-| Bins & baseline (*Baseline* without bins) | bin and smoothing (ms; smoothing is a Gaussian SD, 10 ms by default, 0 = none; `bins.BinSec`, `bins.SmoothSec`), mask after the stop event (`maskAfterStop`), **Measure** (*rate*, *count* or *probability*; `measure`), baseline mode and window (`baseline.Mode`, `baseline.Window`). Baseline *auroc* (PSTH, spike heatmap; `auroc`) adds *auROC from* (PSTH bins, each epoch) and the windows (tiled, sliding), the window and step (ms), the call window (s), *Modulated if* (95% CI as the paper, taken over the plot's units of one dataset, so it needs many of them; `populationAnalysis` pools every dataset's ([population analysis](Analysis-Scripting#population-analysis)); a fixed threshold, a per-unit test, none) with the threshold, *Unit test* (bootstrap, ranksum, shuffle; resamples, correction, alpha) for a per-unit test, and *Calls*: **Mark them**, **Modulated units only** ([auROC](Analysis-Configs#auroc)) |
-| *Kind* options | PSTH and raster: **Sort raster by** (blank = trial order, stop latency or a trial parameter; `rasterSort`); PSTH: **Raster above each PSTH** (`withRaster`), **PSTH as** bar or line (`histStyle`), normalization (none, unit peak, group peak; `normalize`), **Filled** and its opacity (blank = automatic; `fill`, `fillAlpha`), **Stack groups** and its spacing (a row per group, labelled by value on the left and by peak rate on the right; `stack`, `stackSpacing`); tuning: parameter and series (`param`, `seriesParam`); probe map: value (`value`); heatmap: row order (*probe*, *peak*, and *modulation* with the auROC baseline; `order`); unit correlation: epoch rate (mean or peak; `metric`) and correlation (Pearson or Spearman; `correlation`) |
-| Appearance (`style`) | tiles per page (`MaxTiles`), grid spacing (*loose*, *compact*, *tight*, *none*; `TileSpacing`) and **Labels on corner tile only** (`CornerLabelsOnly`), font size, line width, site size (probe map), y limits (blank = automatic, or two numbers such as `0 40`), group colours (*lines*: the trial selection's colours; a colormap; or one colour such as *black* or `#1f77b4`, typed in; `Colormap`), heat colours (*auto*: parula, or blueWhiteRed for unit correlations; `HeatColormap`), **Sort by** depth and / or shank (`SortDepth`, `SortShank`: units and channels top of the probe first, by shank first), **Label with** depth and / or shank (`LabelDepth`, `LabelShank`), and **Show** SEM, stop marks, legend, grid |
-| Unit waveform | rasters, and PSTH and tuning grids, of spikes: **Show** (*Off*, *Mean*, *Subsample*, *Mean + subsample*) each unit's waveform on its peak channel in its tile, and how many spikes the subsample draws (a sorted unit's mean is over them); **Location** (*North-east* by default; north is the top edge), **Axis box** (an outline on a pale ground; unticked, the waveform alone) and its size (1x = a third of the tile). Sorted units' spikes are cut from the sorted `.bin` (their templates when it is not there); detections need the Spikes step's *Waveforms* option (`waveform`; [Unit waveforms](Analysis-Configs#unit-waveforms)) |
+| **FIGURE** (Alt+1) | the sections below, down to Panels, indented under it |
+| Observations (1) | what the figure is drawn for. **Observe** (`observe.data`): *Sorted units* (each sorted unit), *Detected spikes (per channel)* (each channel's threshold detections), *LFP*, *MUA*, *SPIKE*, *AUX* (each channel of that extract) or *The dataset* (one figure per dataset). The data types the active dataset holds come first, then *The dataset*, then the ones it lacks, each marked *(not in subj1_day1)*: those can still be picked (the figure is meant for other datasets too), and switching datasets never changes a figure's choice. A new figure (**Add**: blank) observes the dataset; a figure that observes the dataset and gets its first layer that follows the observation (its first panel from the New panel window, a heat map made a PSTH) observes what that layer reads from then on (when the active dataset holds it, else the first type the dataset holds, in the order above), since a following layer has nothing to follow in a dataset figure (the status bar says so; *The dataset* picked while layers already follow is kept). **Starred only** (`observe.starred`, under it, for every kind) keeps only what is [starred](#favorites): the starred units of the sort in use, the starred channels (a detection channel by its channel) or, for a figure of the dataset, a starred dataset; the picker, **<** **>**, Generate and Export runs then draw just the favorites, and a star set or cleared lists them again at once. Across sessions it keeps a matched observation starred on any of its sessions, still drawn on every session. The rows under it follow the choice. For sorted units: unit classes, **Unit ids**, **Good units only**, **Responsive only** with its test (*vs baseline*, *tuned*, *either*, *both* or *auROC*), direction, windows and options, **Max units**, **Shanks** and **Channels**: the unit filter ([UnitSelection](Analysis-Configs#unitselection)), the response test run over the figure's epochs (`observe.units`); for detected spikes the same rows without classes and quality. For a signal: **Channels** (the extract's columns, blank = all). For the dataset: nothing more. **Per trial group (one figure per group)** (`observe.perGroup`; hidden for a figure across sessions, whose trial groups follow its **Trial groups** row) draws each observation once per trial group of the figure's trial selection (its **Group by**): the picker lists every observation and group (the observation's label, a middle dot, the group's label), and each figure keeps that group's epochs only, with the group in its title, its caption and its file name (`{Group}`); it needs a **Group by**, and a panel with a trial selection of its own keeps its own groups ([One figure per trial group](Analysis-Configs#panel-types)). A count line ends it (*"14 units on subj1_day1."*; with Per trial group, *"14 units x 3 trial groups on subj1_day1."*; with Starred only, *"3 units on subj1_day1, starred only."*, or *"subj1_day1 is not starred: no figure (Starred only)."* for a figure of the dataset) |
+| Event reference (2), Epoch window (3), Trial selection (4) | the figure's alignment: the [Alignment tab](#alignment-tab)'s controls, for this figure (`ref`, `window`, `selection`), each with **Use default** in its header; **Epoch Diagram** sits under the Epoch window. Hidden when every panel of the figure is of a type that is not aligned to events (probe map, unit waveforms) |
+| First-spike latency | the figure's [latency block](Analysis-Configs#first-spike-latency) (`latency`), one for every panel that reads it: a note naming those panels (*read by raster_1 (marks), psth_1 (box plot, onset line)*), **Method** (*First spike in the window*, *Poisson surprise (Legendy & Salcman 1985)*, *Baseline Poisson count (Chase & Young 2007)*), **Detect (ms)** from / to (blank: each panel's window's end), **Baseline** (*Before the event* or a **Window (ms)** of its own, its fields enabled with it), **Baseline rate** (*The unit's* or *Each trial's own*; the Poisson methods), **Burst** (the least surprise and the fewest spikes; *Poisson surprise*), **Alpha (p below)** (*Baseline Poisson count*), and the response onset's CUSUM: **Onset bins (ms)** with how long it must last, **Onset threshold** in baseline SDs with the allowance a bin. Each row is a named edit (*Undo Method*). Shown while the figure has a raster, PSTH or heat map panel; no key |
+| Sessions | **Across sessions**, and with it ticked which datasets, how the sessions are colored, the error band, how the observed unit is matched, the minimum sessions and the trial groups: the figure drawn once over several datasets instead of once per dataset ([Sessions in the Figures tab](#sessions-in-the-figures-tab)); no key; collapsed until opened. Its place in the Figure supersection, above the Panels section: it decides what the figure is drawn over |
+| Probe layout | **On the probe**, and with it ticked the layout, the overlap strategy, which shanks, channels and depths are laid out, the most tiles and units per site, the tiles' size, scale and labels, shared y, the scale tile, the sites and the leaders: the figure drawn once per dataset, every unit or channel a tile at its site ([Probe layout in the Figures tab](#probe-layout-in-the-figures-tab)); no key; collapsed until opened. Below Sessions: it too decides what the figure is drawn over, and the two exclude each other |
+| Panels (5) | the schematic of the grid, **New panel...** (the [New panel window](#the-new-panel-window)), the selected panel's **Row span**, **Column span**, **Row height**, **Column width**, **Panel size** and **Align in cell**, **Spacing** with **Spacing...**, **Remove panel** and **Move** (below) |
+| **PANEL** (Alt+2) | the sections below, down to Overlays: the selected panel's. Its header names the panel and its type |
+| Selected panel (6) | **Type** (a change starts the panel afresh: below), **Title** (blank = none), **Box** (*auto (the design's)*, *on* or *off*: the frame around the panel's axes; *on* and *off* win over the design, the remembered looks and the figure's own rules; `box`), **X axis** and **Y axis** (every type: the axis' label, blank = the type's own, and its side, *bottom* or *top*, *left* or *right*; `xLabel`, `yLabel`, `xSide`, `ySide`; the y side grayed out on a stacked line panel (PSTH, continuous, spectrum, coherence, tuning), which has a y axis on each side; a stack of time panels with its x axes on top tells the time once, at its top; the sides, not the label texts, go to every panel with Options' **Apply to all panels**, or from the right-click menu's **Move every panel's X axis to top** (*Axis labels*, below)) and **Group shown** (heat map, unit correlation and spectrogram panels, and a coherence panel drawn over time: which of the figure's trial groups they draw, 1 = the first; `options.group`; a heat map of trials and a stacked panel draw every group, so the row hides) |
+| Panel alignment (7) | the selected panel's own event reference and epoch window (an aligned type only), with **Same as the figure** in the header, and the panel's trial selection, the [Trial selection](#alignment-tab) rows under the **Trial selection as the figure** box (an aligned type only). **Apply to all panels** and **Re-link all panels** (below) |
+| Layers (8) | the selected panel's layers: the list with **Add** (a source the type draws), **Remove**, **Up** and **Down**, and the rows of the layer picked (below) |
+| Options (9) | all of the panel's own options: its type's rows, under the type's name (*Raster options*, *PSTH options*, ...; below), and **Apply to all panels** |
+| Waveform | the selected panel's unit waveform (`options.waveform`), titled *Waveform on psth_1*: the inset of a raster, PSTH, firing rate or tuning curve panel, or the drawing of a unit waveforms panel ([The Waveform section](#the-waveform-section), below). Shown for every panel type whose layers may be spikes; on a heat map, probe map, unit correlation or spectral panel it holds only a note saying why that type draws no waveform. No key |
+| Text note (0) | the selected panel's `note`, titled *Text note on psth_1*: a block of descriptive text on the panel ([Panel notes](Analysis-Configs#panel-notes)). **Text** (a new line starts a new line; blank draws nothing), **Place** (*Below*, *Above*, *Right of* or *Left of the panel*, which give up a band of the panel's tile beside its axes; nine places *Over the panel*, in its axes; or *At x, y*), **At x, y** (0-1 across and up the panel's axes; on with *At x, y*), **Align** (across and up), **Rotation**, **Font** and its size, **Style** (*Bold*, *Italic*, *Outline*), **Colors** (text and ground) and **Interpreter** (*As typed* or *TeX*). Every row but the text is grayed out until the text has words. In the preview a note over the panel is a component the right-click editor lists; one in a band beside it is not (its looks still apply, and the figure's rules still reach it). Collapsed until opened |
+| Overlays | the selected panel's `overlays`, titled *Overlays (2) on psth_1* once it has some ([Panel overlays](Analysis-Configs#panel-overlays)). A list of the panel's lines and semitransparent patches, with **Add line**, **Add patch**, **Duplicate** (the picked one, look and all, named *name copy*) and **Remove**. A new or duplicated overlay gets a name no overlay of the figure has, on this panel or any other (*Line 1*, *Line 2*, ...: a look remembered for a name reaches every overlay of that name). The rows of the one picked: **Name** and **Enabled**; **Draw** (a vertical or horizontal line, a patch between two x or two y values); **At** or **From / to**; the **Layer** (*Over* or *Under the data*); a line's **Color** and opacity, or a patch's **Fill** color and opacity and **Outline**; the **Line** style and width. There is no *Show on* row: a panel's overlays are all drawn on its own axes, in its axis' units. No key; collapsed until opened |
+| **LOOK** (Alt+3) | the two sections below: how the figure looks |
+| Appearance | the figure's `style` (below); no key; collapsed until opened |
+| Looks | how many looks are remembered for the figure (*"1 remembered look(s); right-click the preview to edit."*) and **Forget**, which drops them and redraws; no key; collapsed until opened |
 
-Only what the selected plot uses is shown (`syncPlotEditor`): its kind,
-source and layout decide. A probe map has no event, window, selection or
-baseline, and a raster no baseline; bins are for PSTHs, rasters, spike
-heatmaps and unit correlations; the measure for PSTHs, rates, tuning curves
-and spike heatmaps; y limits only where a rate or amplitude axis takes them
-(PSTHs, rates, tuning curves, the evoked butterfly and grid); tiles only for
-paged grids; grid spacing and corner labels for every kind but rates; sort
-and label options for every kind but probe maps; line width for PSTHs,
-evoked potentials and tuning curves; group colours, legend and SEM only
-where groups are drawn as lines or bars; heat colours only for heatmaps,
-probe maps and unit correlations; the unit waveform for rasters and PSTH
-and tuning grids of spikes. The window modes offered are the kind's
-(*between* only for rates, tuning curves and unit correlations), and so are
-the baseline modes ([Plot kinds](#plot-kinds)). Rows that another option
-switches off stay in place, greyed out: the opacity until *Filled*, the
-spacing until *Stack groups* (a stack has no y limits or legend), the
-baseline window until a baseline mode, a unit correlation's bins until its
-*peak* rate, the mask and stop marks until the window has a stop event,
-*n* until *nth*, the raster sort until *Raster above each PSTH*, the
-waveform's spikes, location, axis box and size until **Show** is not
-*Off*; under the auROC baseline the step until *sliding*, the threshold
-until a fixed cutoff, the resamples for ranksum, the calls without a
-cutoff, and smoothing and normalization (the auROC compares the bins as
-counted, on its own 0-1 scale).
+Each of the seventeen headed sections has a title color of its own (steps along
+`turbo`; Waveform's lies between Options' and Text note's, First-spike latency's
+between Trial selection's and Sessions') and ten a key: **Ctrl+1** to **Ctrl+9** and **Ctrl+0**
+(**Cmd** on a Mac; the number pad too) go to the section of that number, in
+the order above: Observations is 1, Event reference 2, Epoch window 3, Trial
+selection 4, Panels 5, Selected panel 6, Panel alignment 7, Layers 8, Options 9
+and Text note 0. First-spike latency, Sessions, Probe layout, Waveform, Overlays, Appearance and Looks have no key (the
+search finds them). The key opens the section, and its supersection, if
+collapsed, scrolls the editor to it and puts the keyboard focus on its
+header. **Alt+1**, **Alt+2** and **Alt+3** (**Option** on a Mac) go the same
+way to the FIGURE, PANEL and LOOK supersections. A click on a supersection's
+header (or Space or Enter on it) collapses or expands every section under it;
+each section keeps its own state inside. Keys work with the Figures tab
+showing; for a section the figure does not show (no panel is picked, say) the
+status bar says so and nothing moves. Which sections and supersections are
+collapsed is remembered.
 
-**Use default**, in the header of the Event reference, Epoch window and
-Trial selection sections: ticked, the section shows the Alignment tab's
-values and the plot uses them. The controls stay editable: an edit gives
-the plot its own values (the defaults with the edit) and unticks the box;
-ticking it again goes back to the defaults. A probe map aligns to nothing,
-so it has none of the three.
+**Finding a setting.** Over the editor, **Find a setting by name** (**Ctrl+F**
+goes there) searches the editor's rows as you type: each word typed, in any
+order and case, must be part of a row's label, its other words (a check box's
+text, *opacity*, *resamples*) or its controls' tooltips; the supersections and
+the sections' titles are found too, so *layers* finds the Layers section. The
+matches are listed under the field as *Supersection > Section > Row*, the
+section named as its header reads now (*Panel > PSTH options > Bin (ms)*): first
+the labels that start with the text as a word (*bin* lists **Bin (ms)** before
+**Binding**), then those that start with it, then labels with every word, then
+tooltip matches; within each, what the figure shows before what it hides, in
+the editor's order (at most 40; the status bar counts them all). **Enter** goes
+to the first match (**Down** and **Up** pick another while you type; **Tab**
+moves into the list, where the arrows show each match in the editor and
+**Enter** goes there), and so does a click on a match: its supersection and
+section open, the editor scrolls to it, its control takes the keyboard focus
+and its label is highlighted in yellow for a moment; the status bar names it,
+adding *grayed out* when another setting switches it off. A row the figure,
+the selected panel or the picked layer does not show is listed too, but going
+there leaves the editor as it is and the status bar says why: *Bin (ms) is an
+option of PSTH, heat map and unit correlation panels, not of raster panels:
+pick such a panel.*, *Unit classes is for sorted units: pick Sorted units in
+Observe.*, *Marker is for an events layer drawn as marks.*, or for a panel's
+section with no panel picked *... is a panel's: pick a panel in the schematic
+(Ctrl+] steps through them).* **Escape** clears the search. The list is made
+from the rows as the editor builds them, so a new row is found without more
+work.
 
-**The preview** draws the selected plot on the active dataset through the
-runner, so it is what a run exports.
+**Keyboard.** The Figures tab can be worked with the keyboard alone. **Tab**
+and **Shift+Tab** move through the controls top to bottom: the figure list and
+its buttons, the search field, then the editor in its order (the supersections'
+and sections' headers among them; what is collapsed or hidden is skipped), then
+the preview's controls. **F6** and **Shift+F6** jump to the next or previous
+column (the figure list, the editor, the preview's Observation drop-down); the
+section and supersection keys, **Ctrl+F**, and the panel and observation keys
+below move within them. The **?** button right of the search field (also
+**Help → Figures tab keys**) lists every key in a window that stays on top;
+**Escape** or **Close** closes it.
+
+| Key | Does |
+| --- | --- |
+| **Alt+1**, **Alt+2**, **Alt+3** | the FIGURE, PANEL or LOOK supersection |
+| **Ctrl+1** ... **Ctrl+9**, **Ctrl+0** | a section (above) |
+| **Ctrl+F** | the search field; then **Enter**, **Down** / **Up**, **Escape** |
+| **F6**, **Shift+F6** | the next or previous column |
+| **Ctrl+]**, **Ctrl+[** | the next or previous panel of the figure, in its panel order (round at the ends) |
+| **Ctrl+Alt+arrows** | the panel above, below, left or right of the selected one: the nearest wholly on that side whose columns (rows) overlap it, the one overlapping most when several are as near; with none there the status bar says so (*No panel below continuous_1.*). A graphics driver that turns the screen with Ctrl+Alt+arrows takes these keys: use Ctrl+] and Ctrl+[ |
+| **Page Up**, **Page Down** | the previous or next observation (**<**, **>**) |
+| **Ctrl+P**, **Ctrl+R** | **Preview**, **Redraw All** |
+| **Ctrl+G** | **File → Generate selected figure** (the menu's accelerator, on any tab) |
+| **Ctrl+U** | the Export tab's **Test report** |
+| **Ctrl+T** | **Auto**, ticked or unticked |
+| **Ctrl+K** | **Export preview** |
+| **Ctrl+E**, **Ctrl+W** | **Export code**, **Open in window** |
+| **Escape** | cancels a panel drag in the schematic; clears the search |
+| **Ctrl+Z** | undo the last edit of the figures (**Edit → Undo**: [Undo and redo](#undo-and-redo)) |
+| **Ctrl+Y**, **Ctrl+Shift+Z** | redo the last edit undone |
+| **Ctrl** held while you edit | the edit is made, then **Apply to figures** offers it to the other figures ([Apply a change to other figures](#apply-a-change-to-other-figures)) |
+| **Ctrl+Shift+A** | the same for the last edit (**Edit → Apply last change to figures...**) |
+
+A panel picked with the keys is picked as a click in the schematic picks it:
+the editor shows it, and the preview outlines it (below) without computing or
+drawing the figure again.
+
+**What shows.** Only what the figure, the selected panel and the picked layer
+use is shown (`syncFigureEditor`). The Observations rows follow the data
+the figure observes; the sections from Selected panel to Options, and Waveform, Text note and
+Overlays, need a panel picked (Waveform one whose type draws spikes); Panel alignment is grayed out, with a note, for a type that is not
+aligned to events, and its trial selection rows are too while **Trial selection
+as the figure** is ticked; a layer's rows follow its source and binding; the
+Options rows follow the panel's type. A section left with no row is hidden.
+A linked panel's Panel alignment rows are locked and show the figure's
+values while **Same as the figure** is ticked. The Options rows are always the
+panel's own.
+Rows that another option switches off stay in place, grayed out: the binding
+until the layer's source and the panel's type let it follow the observation,
+*Draw as* on an event-trace panel (which draws its lines its own way; elsewhere
+it offers a spike train only on a raster, PSTH or heat map), a span's line
+until *Draw as* is a line from onset to offset, an event-trace panel's bar
+outline until bars, its level line until a line, its group bands until a
+sub-row per epoch and its baseline's look until **Draw** is ticked, the
+response test's rows until *Responsive only*, the baseline window until a
+baseline mode, the fill's opacity until *Filled*, the sort event until the
+sort is *event*, the jitter until the *points* display, the waveform's rows
+until its mode is not *Off*, a unit correlation's bins until its *peak*
+rate, the mask until the window has a stop event, the stack spacing while
+**Stack** is *Off*, the auROC
+step until *sliding* windows, its threshold until the *fixed threshold* cutoff,
+its resamples until the test is not *ranksum*, its **Calls** boxes until a
+cutoff, and the error and legend rows until their boxes. The auROC rows show only
+with the *auroc* baseline (the **Unit test** row only with the *per-unit test*
+cutoff), in a PSTH's or heat map's Options.
+
+**The arrangement.** The schematic in the Panels section draws the grid
+in proportion (each row's relative height, each column's relative width, and
+the gaps between them as **Spacing** sets them, px against the export figure's
+size, at least a sliver): a box per panel at its own size in its cell and where
+**Align in cell** puts it there, tinted by its type and naming it and how many layers it has;
+the selected panel has a dark edge and its id; cells no panel covers are
+dotted. Click a box to pick the panel; the sections from Selected panel to Options
+then show it, and the preview outlines it. **Drag** a box to move the panel (press on it, move, release):
+a dashed outline follows the pointer and the place it would go is shaded.
+
+| Drop on | Effect |
+| --- | --- |
+| an empty (dotted) cell | the panel moves there, to that row and column; its spans are clipped to the grid, and the status bar says so (*"Moved psth_1 to row 3, column 1. Its spans became 1 x 1 to fit the grid."*). A cell the panel would not fit in, its clipped spans still overlapping another panel, is not shaded and is no target: releasing there moves nothing and the status bar says why (*"... does not fit at row 2, column 2: it would overlap raster_1. Shrink its spans first, or drop it beside a panel."*) |
+| the middle of another panel's edge | the outer third of the panel, along the middle third of its top, bottom, left or right edge, shades the edge band: the panel is taken from its place (as **Remove panel** does, closing a row or column it leaves empty) and put *above*, *below*, *left* or *right* of that panel (as **New panel...** places one, in a new row or column). The moved panel keeps its id, type, options and layers and its place in the figure's panel order (so the draw order, and which panel the legend takes its first entries from, are unchanged), and is selected. Taking it away first drops any row or column no other panel starts in, so a panel that spanned such a row loses that span: with *A* over rows 1-2 beside *C* over *B*, dragging *B* above *C* drops row 2 and *A* spans one row |
+| anywhere else (the panel itself, another panel's middle or corners) | no target: the release only picks the panel |
+
+**Escape**, or a release outside the schematic, cancels the drag, and nothing
+moves (the status bar says *"Drag canceled."*, or *"... released outside the
+arrangement."*); a right or double click only picks the panel, and a release
+over another panel's middle or corner leaves it where it was and says where a panel
+can be dropped. The drag follows the pointer however
+the editor was scrolled before the press (the schematic's scale is read again at
+every move), but not a scroll during the drag; Escape works on any tab. A move ends like any
+structural edit: the schematic, the editor and the preview follow, and the config is
+unsaved. The buttons below still work: a drop beside a panel is a **Remove panel**
+and a **New panel...** placement in one, and a drop in an empty cell moves a panel where **Move**
+cannot (it only swaps with a same-shaped neighbor).
 
 | Control | Effect |
 | --- | --- |
-| **Active dataset** | the dataset previewed (the same one as on the other tabs) |
-| **Preview** | computes now, also for a signal extract above `PreviewMaxMB` |
-| **Auto** | redraw after every edit while a preview takes under 2 s; a slower one says so (*"slow, so edits wait for Preview"*) |
-| **<**, **>** | the pages of a paged grid |
+| **New panel...** | opens the [New panel window](#the-new-panel-window): the new panel's type, name, title, place next to the selected panel and key parameters. *Above* and *Below* make a new row of the grid, as high as the selected panel's row, and the new panel takes the selected panel's columns; *Left* and *Right* make a new column, as wide as its column, and the new panel takes its rows. Panels past the new row (column) move down (right) by one, and those whose span crosses it grow by one. The first panel of a figure goes to row 1, column 1. The new panel holds the type's default layer, so it draws at once (a *Coherence* panel two, the observed unit and its channel's LFP, a spike-field coherence), and is selected ([Editing the grid](Analysis-Configs#editing-the-grid)) |
+| **Row span**, **Column span** | how many rows and columns the panel covers, from its own cell; refused, with the reason in the status bar, past the grid's edge or over another panel (`rowSpan`, `colSpan`) |
+| **Row height**, **Column width** | the relative height of the panel's first row and width of its first column against the others (1 = equal; steps of 0.25), for every panel of that row or column: the rows' plot areas take exactly these shares (`grid.rowHeights`, `grid.colWidths`) |
+| **Panel size** | the selected panel's own width and height, % of its cell (1 to 100; `size`): this panel only, not the others of its row or column. A panel narrower than its column keeps its own time tick labels |
+| **Align in cell** | where a panel smaller than its cell sits in it: *left*, *center* or *right* (on while it is under 100 % wide), *top*, *middle* or *bottom* (on while under 100 % high) (`align`, `valign`) |
+| **Spacing**, **Spacing...** | the gap between the panels, the clear space between neighboring panels' labels: *loose*, *compact* or *tight* (24, 12, 6 px), *none (flush)* (0: stacked time panels share their edges) or *custom* (`grid.spacing`). **Spacing...** opens the Spacing window (below) for the gaps themselves |
+| **Remove panel** | removes the panel, then every row and column in which no remaining panel starts, so it exactly undoes the Add that made them (a blank row or column that was there before closes too) |
+| **Move** (arrows) | swaps the panel with the panel of the same shape above, below, left or right of it; an arrow is off when there is none |
 
-The line under the preview names the plot, the dataset and the time taken,
-or says why the plot cannot be drawn (the runner's
-[skip reasons](#why-is-my-plot-skipped)) or failed.
+<a name="the-new-panel-window"></a>
 
-**Plot aesthetics.** Right-click any part of the preview (a line, band,
-bar, text, legend or axes) and pick **Edit aesthetics...** to change
-colours, line styles and widths, markers, opacity and fonts in a modal
-window. It lists every component of the plot, shows each change at once,
-applies it to that component, the same one in every tile, every group of
-its role or the ticked rows, and has **Reset**, **Cancel** and **OK**.
-**Remember for future plots** keeps the changes with this plot (its
-`aesthetics`, saved with the config, so runs and reports match the preview)
-or for every plot of the kind (your preferences, group `PlotAesthetics`);
-its **Remembered** tab lists both sets and forgets rules. See
-[Plot aesthetics](Analysis-Scripting#plot-aesthetics).
+**The New panel window** (**New panel...**, and **Add** after it makes a blank
+figure; *New panel*, modal) adds one panel to the selected figure. On the left a
+tile per [panel type](Analysis-Configs#panel-types), all thirteen
+(`EphysAnalysisConfig.panelTypes()`: a type added there shows here too), each a
+small representative plot of the type over its label (the type's description is
+its tooltip): the type drawn by its real draw function on a small synthetic
+dataset, its text stripped (`analysis/icons/panels/<type>.png`, made by
+`tools/makePanelThumbnails`; a type without one shows a gray placeholder).
+Click a tile to pick the type (it turns amber; *PSTH* is picked when the window opens); the
+right side follows it:
+
+| Control | Effect |
+| --- | --- |
+| the type's label and description | what the type draws |
+| **Name** | the panel's id (`<type>_<n>`, the first free, until you type one; another panel of the figure's name is refused with a red line, the window staying open) |
+| **Title** | the panel's own title (blank = none) |
+| **Place** | *Below*, *Above*, *Right of* or *Left of* the selected panel (named); off for a figure's first panel, which goes to row 1, column 1 |
+| **Key parameters** | **Reads** (the first layer's source, among the sources the type draws; a *Coherence* panel's **Seed** and **Partner**) and **Binding** (*Follows the observation* or *Fixed*; fixed and grayed out where the layer cannot follow), for every type but *Event traces*; then the type's own: *Raster* **Sort rows by** (trial order, the stop event or a trial parameter); *PSTH* **Bin (ms)**, **Smooth (ms)**, **Measure**, **Display** (trace or heat map); *Continuous signal* **Display** (lines or stacked rows), **Error band**; *Heat map* **Rows** (the layer's units or channels, or one unit's epochs: the binding then follows the observation), **Bin (ms)**; *Unit waveforms* **Layout**; *Probe map* **Value**; *Unit correlation* **Epoch rate**, **Correlation**; *Firing rate* **Measure**, **Display**; *Tuning curve* **Parameter**, **Series**; *Power spectrum* **Frequency (Hz)**, **Scale**; *Spectrogram* **Frequency (Hz)**, **Moving window (s)**; *Coherence* **Frequency (Hz)**; *Event traces* **Lines** (the active dataset's lines, several picked with Ctrl+click: an events layer and a row each) and **Draw as**. Every other option keeps the type's default and is in the editor's sections |
+| **OK**, **Cancel** | **OK** adds the panel (`onNewPanel`, `EphysAnalysisConfig.placePanel`) and selects it: the schematic, the editor and the preview follow, a figure that observed the dataset observes what a following layer reads, and an automatic id follows the panel; the status bar says what was added (*"Added psth_1 (PSTH) below raster_1 with units, follows the observation."*). **Cancel**, or closing the window, adds nothing |
+
+The key parameters, and the panel's other options, start from the
+[options you last set on a panel of the type](#remembered-panel-options)
+rather than the type's defaults, when you have set some; the status bar
+then names them.
+
+**The Spacing window** (**Spacing...**; *Panel spacing: figure_1*) sets the gaps
+between the selected figure's panels. A gap is the clear space between
+neighboring panels' labels: 0 makes them touch, so stacked time panels whose
+inner tick labels are dropped are flush ([the layout](Analysis-Configs#renderfigure)).
+
+| Control | Effect |
+| --- | --- |
+| **Spacing** | a preset (*loose*, *compact*, *tight*: 24, 12, 6 px; *none (flush, 0 px)*), every gap the same, or *custom*; the rows below are on with *custom* (`grid.spacing`) |
+| **Units** | *px* (pixels at the size drawn; an export is drawn at its own size) or *% of the panels' size*: a row gap is a share of the mean row's plot height, a column gap of the mean column's plot width, so the figure keeps its look at any size (`grid.gapUnits`) |
+| **Between rows**, **columns** | one gap each way (vertical and horizontal); a change fills every gap of the table that way (`grid.rowGap`, `grid.colGap`) |
+| the table | every gap of the grid, *rows 1 and 2*, ..., *columns 1 and 2*, ...: edit one to set it apart from the others (a value under 0 or not a number is refused). The gaps are kept as lists only when they differ from the one gap each way (`grid.rowGaps`, `grid.colGaps`); a preset shows its value, read-only |
+| **Apply**, **OK**, **Cancel** | **Apply** gives the figure the gaps (the editor, the schematic and the preview follow) and keeps the window open; **OK** applies and closes it; **Cancel** closes it, what was applied staying. The gaps go to the figure the window was opened on (named in its title), whichever is selected by then |
+
+Adding a panel in a new row or column gives a gap list the gap where the new
+row or column goes, on both sides of it; removing a panel takes its row's (or
+column's) gap away ([Editing the grid](Analysis-Configs#editing-the-grid)).
+
+**Changing a panel's type** (Selected panel → **Type**) starts its options afresh from
+the new type's ([Panel options](Analysis-Configs#panel-options)),
+keeping the values both types have (bins, the baseline when the new type
+takes its mode, measure, the mask after the stop event, y and color limits,
+the group shown, and the waveform inset from a raster, PSTH, firing rate or
+tuning curve panel to another of them); a unit waveforms panel's waveform, or
+an inset from or to one, starts over. It drops the
+layers the new type cannot draw (a unit waveforms panel draws no LFP layer), makes the
+layers it keeps fixed where the new type draws only fixed ones, and adds the
+type's default layer when none is left. A type that is not aligned to events
+(unit waveforms, probe map) goes back to the figure's event reference, epoch
+window and trial selection. The status bar says what changed (*"psth_2 is now a heat map
+panel (was a PSTH panel): options reset; ..."*).
+
+**Panel alignment.** With **Same as the figure** ticked the panel uses the
+figure's event reference and epoch window and shares its time axis, so time
+panels stacked in a column are labeled once, at the bottom
+([shared time axis](Analysis-Configs#shared-time-axis)). The rows then
+show the figure's event and window, locked (grayed out). Unticking the box
+copies the figure's current event reference and window into the panel as its
+own, both, and opens the rows to edit: its own epochs, cut with its trial
+selection (the figure's, unless the next box says otherwise), and an x axis of
+its own; ticking the box goes back and drops the panel's own. With the figure's
+selection the panel's groups must match the figure's by label, or it is
+skipped.
+
+Under the event and window rows, the **Trial selection as the figure** box (an
+aligned type only) does the same for the panel's trial selection, with the
+Alignment tab's selection rows under it (**Group by**, **Filter**, the order,
+...). Ticked, the panel uses the figure's groups, colors and legend, and the
+rows show the figure's, locked. Unticking it copies the figure's selection (its
+own, else the defaults') into the panel and opens the rows: the panel then cuts
+its own epochs and groups, which are not matched to the figure's (and not cut by
+**Per trial group**), colors them apart from the figure's and lists them in a
+legend of its own inside the panel, titled with its grouping (*by Depth*, *all
+trials* when it groups by nothing) when that differs from the figure's. It still
+shares the time axis while **Same as the figure** is ticked: the selection does
+not change the event or window. Ticking the box again drops the panel's own;
+an edit in the rows while it is ticked is not taken. Two buttons sit above the
+rows: **Apply to all panels** (on while **Same as the figure** or **Trial
+selection as the figure** is unticked) makes this panel's event reference, window
+and trial selection the figure's and links every panel to them
+(`adoptPanelAlignment`); **Re-link all panels** (on while any panel has its own
+event, window or selection) sets every panel back to the figure's event,
+window and trial selection; the panels' options stay their own
+(`relinkPanels`). The status bar says what changed. A unit
+correlation, firing rate or tuning curve panel's own window may also be a
+*between* window (a fixed window is the only other mode).
+
+**Layers.** The list names the panel's layers (*units, follows the
+observation*, *LFP, fixed: ch 3 5*, *events: Stim offset (marks)*; a name of
+your own comes first, *(off)* ends an unticked one).
+**Add** adds a layer of the source in the drop-down beside it, which offers
+only what the panel's type draws
+([source categories](Analysis-Configs#source-categories), and *events
+(a line)* only on a panel that shares the time axis: a raster, PSTH, continuous
+signal, heat map or spectrogram, no longer a firing rate, tuning curve, power
+spectrum or coherence panel); the layer is bound as the
+type binds a new one, and fixed where it cannot follow the observation. **Remove**, **Up**
+and **Down** edit the list; the order is the drawing order (the first
+layer's first unit is a raster's top rows). A type that draws one layer
+(heat map, unit waveforms, probe map, unit correlation) says in
+red when it has more: only the first enabled one is drawn (a unit waveforms
+panel in the *probe* layout takes more: the first layer is drawn, the others
+frame their units in red). A *Spectrogram* is a one-layer type too (its first
+signal or spike layer: LFP, MUA, SPIKE, AUX, sorted units or detected spikes).
+A *Coherence* panel takes exactly two layers, the seed first and
+its partner second (Validate refuses any other number): the seed's first
+channel or unit is paired with each item of the partner, so *Up* and *Down*
+swap their roles. A *probe* layout whose first layer follows the
+observation draws one unit, and Validate warns: bind the first layer to fixed
+units and add a layer that follows the unit to frame it. The rows below the
+list edit the layer picked:
+
+| Row | Effect |
+| --- | --- |
+| **Name**, **Enabled** | the legend and aesthetics label (blank = the unit's, channel's or event's own); unticked, the layer is kept and not drawn (`name`, `enabled`) |
+| **Source** | what the layer reads: only the sources the type draws (`source`) |
+| **Binding** | *Follows the observation*: reads the unit or channel picked over the preview (for the other spike source, the detections or units on its channel; for a signal, the column that records the unit's channel, or the observed column; AUX has no recording channel, so it can follow only a figure that observes AUX). *Fixed*: reads the items named below (a signal's **Channels** blank: every column, so an AUX layer fixed with no channels draws every AUX channel beside the unit's panels). Only spike and signal layers on a raster, PSTH, continuous signal, unit waveforms, firing rate or tuning curve panel (and a heat map's spike layer while its **Rows** are the unit's epochs) may follow; events layers, and any layer of the other types, are fixed, and so is an AUX layer under a figure that observes units or another signal (and any other layer under a figure that observes AUX): the editor sets it to *Fixed* and grays the binding out. A gray line says what the layer draws for the figure's observation ([What a layer reads](Analysis-Configs#what-a-layer-reads); `binding`) |
+| fixed units or detected spikes | unit classes (units), **Unit ids**, **Good units only**, **Responsive only**, **Max units**, **Shanks** and **Channels** (the recording channels kept): the Observations rows, for the layer's own units (`units`) |
+| fixed LFP, MUA, SPIKE or AUX | **Channels**: the extract's columns drawn, blank = all (`channels`) |
+| **Aggregate** | a fixed layer of a raster, PSTH, continuous signal, firing rate or tuning curve panel with several units or channels: *each* one on its own, or *their mean* with a band across them; a fixed LFP, MUA, SPIKE or AUX layer of a power spectrum, spectrogram or coherence panel: *each channel*, or *their vector magnitude* as one item (each channel's 2 s running mean out first: e.g. a 3-axis accelerometer's movement, for a unit's coherence with it; [Spectral panels](Analysis-Configs#spectral-panels)). Changing the panel's type sets an aggregate the new type does not offer to *each* (`aggregate`) |
+| events | **Line** and **Edge** (the dataset's lines are listed; one can be typed), **Sequence** with **Edit...** (the *Event sequence* window), **Draw as** (*marks*: a mark at each event on a raster's rows, a line at each trial group's median latency on a PSTH or signal panel; *a spike train of its own*: the events drawn as a unit would be, on a raster, PSTH or heat map only; *a line from onset to offset*: on each raster row a line from each interval's onset to its offset, elsewhere a line per trial group from the median onset to the median offset, near the top; grayed out on an event-trace panel), for marks the **Marker**, its size and **Mark color**, and for a span **Mark color** (the line's color) and **Span line** (its style, width and opacity) (`event`, `eventsAs`; [Raster event marks](Analysis-Configs#raster-event-marks)) |
+| **Color**, **Line style** | *auto*: each trial group's color, and the line style by the layer's order (solid, dashed, dotted, dash-dot); or one color and line style for the layer's traces. On an event-trace panel, *auto* is a palette color per line and the panel's level line style. Event marks and spans have their own (`color`, `lineStyle`) |
+
+**Options** are the panel type's rows (`options`; the fields are in
+[Panel options](Analysis-Configs#panel-options)):
+
+| Panel type | Rows |
+| --- | --- |
+| Raster | **Sort rows by** (blank = trial order, *stop*, *event*, *latency* = the figure's first-spike latency (its **First-spike latency** section), none last, or a trial parameter) and its direction, **Sort event** and **Sort sequence** (with *event*), **Rows by group first**, **Colors** (the ticks' color: *groups* = each trial group's color, as the PSTH colors its traces, or one color for every tick, which a layer's own **Color** overrides; and **bands** behind the rows: *none* (the default), *groups* (a pale band of each group's color) or one color for every group), **Tick width** (points; 0 = the plot design's width; `options.tickWidth`), **First spike** (a summary beside **First-spike marks...**, below), **Onset line** (*Off*, *One line (every epoch)* or *A line per trial group*: the unit's response onset, `options.onsetLine`), **Show y ticks** (off by default: the y axis has no tick marks or epoch numbers, only its label; `options.yTicks`), **Mask after the stop event**; its waveform inset: the [Waveform section](#the-waveform-section) |
+| PSTH | **Bin**, **Smooth**, **Measure**, **Baseline** (with *auroc*) and its window, the auROC rows (with the *auroc* baseline), **Mask after the stop event**, **Display** (*trace* or *heat map*), **PSTH as**, **Fill** and its opacity, **Normalize**, **Stack** (*Off (overlaid)* or *One row per group*, with its **spacing**, the row step in row heights), **Latency box** (a summary beside **Latency box plot...**, below), **Onset line** (as a raster's), **Trial count** (*Off*, *Text in the plot (n = 24)* or *In the legend entries*: the trials each group has, [Trial counts](Analysis-Configs#trial-counts)), **Y limits** (the mode, and in a stack the rows' scale); its waveform inset: the [Waveform section](#the-waveform-section); as a heat map, **Colormap** and **Color limits** instead of **PSTH as**, **Fill**, **Stack**, **Latency box** and **Y limits** |
+| Event traces | **Draw as** (*solid bars (onset to offset)* or *a logic level (a line)*), **Trials** (*every epoch overlaid in the line's row*, translucent, or *a sub-row per epoch*, with **group bands**), the sub-rows sorted as a raster's rows by the raster's **Sort rows by** (and its order), **Sort event**, **Sort sequence** and **Rows by group first** (grayed out while overlaid), **Color by** (*line*: the layer's Color, else a palette color; or *trial group*), **Height** (a share of the row) with its **opacity** (blank: 0.3 overlaid, 1 in sub-rows), **Bar outline** and its width (bars), **Narrowest bar** (bars: points; a bar drawn narrower, a zero-length interval too, also gets a tick this wide through its middle; 0: none), **Level line** style and width (a line; a layer's own Line style wins), **Baseline** (**Draw**, its color) and **Baseline line** (style, width), **Row spacing**. Its layers are events layers only, one line each, a row each ([Event traces](Analysis-Configs#event-traces)) |
+| Continuous signal | **Baseline** and its window, **Stack** (*Off (overlaid)*, *One row per group* or *One row per channel*, with its **spacing**), **Signal** (mean or median; as recorded, rectified, or *Vector magnitude*: the layer's channels as one trace, √(x² + y² + z²) in each epoch after the baseline, e.g. a 3-axis accelerometer's AUX channels with Baseline *subtract*), **Error band** (off, mean ± SEM, mean ± SD, bootstrap 95% CI or interquartile range), **Trials** (*Off*, *Faint, behind the mean* or *Only the trials*) with **at most** (the most epochs drawn, 100 by default, picked evenly over their order; the traces sit under every band and mean; grayed out while *Off*), **Y limits** |
+| Heat map | **Bin**, **Smooth**, **Measure** and **Mask after the stop event** (a spike layer), **Baseline** (*auroc* for a spike layer, with the auROC rows; the map is then of auROCs in the diverging colormap), **Rows** (*the layer's units or channels*, or *one unit's epochs (trials)*), **Row order** (*probe*, *peak* or *modulation*, the last only with the auROC baseline), **Stack** (*One image row per group*: a block of rows per group, **Group shown** hidden), **Color limits**; the group drawn is in the Selected panel section. With *one unit's epochs (trials)* a row is an epoch of one unit, every group at once, sorted as a raster's rows: the raster's **Sort rows by** and its direction, **Sort event** and **Sort sequence** (with *event*) and **Rows by group first** show, **Row order** and **Group shown** hide, and the layer may follow the observation (its Binding row opens for a spike layer; otherwise fix it to one unit). The map is one unit's epochs: a layer that follows the observation through a channel (a channel observation, or the other spike source) keeps every unit on it, which Validate refuses, and a layer that still keeps several is skipped with *A heat map of trials draws one unit: this layer keeps n*. The groups are a color strip along the left edge, the y label names the sort, and the auROC baseline is refused |
+| Unit waveforms | **Layout** (*grid*: the unit, or several overlaid; *probe*: every unit of the first layer at its place on the probe, with the units of a further layer framed in red), **Y limits** (what is drawn, its scales and label: the [Waveform section](#the-waveform-section)) |
+| Probe map | **Value** (*rate*, *nSpikes* or *nUnits*), **Unit labels, with arrows** (each unit's name beside its shank, clear of the units, an arrow to each; the channel numbers are left off then), **Color waveforms by value** (`waveColor`: with the units drawn as waveforms, each glyph takes the color of its unit's rate or spike count in the color scale, with a color bar; off by default), **Color limits**; its units drawn as waveforms instead of circles: the [Waveform section](#the-waveform-section) |
+| Unit correlation | **Epoch rate**, **Correlation**, **Fisher z transform**, **Baseline**, **Bin** and **Smooth** (for the *peak* rate), **Color limits** |
+| Firing rate | **Measure**, **Baseline** (*none*, *subtract*, *ratio* or *zscore*) and its window, **Display** (*bars (mean, error bar)*, *boxes* or *points (each epoch)*), **Y limits** (its waveform inset: the [Waveform section](#the-waveform-section)) |
+| Tuning curve | **Measure**, **Baseline** (as the firing rate panel's) and its window, **Parameter** (the trial parameter on the x axis; blank: the figure's first group-by parameter, else the first numeric one) with **series** (one curve per value of another trial parameter; blank: one curve), **Stack** (*One row per series*), **Y limits** (its waveform inset: the [Waveform section](#the-waveform-section)) |
+| Power spectrum | the Chronux rows: **Time base** (*the panel's epochs* or *segments of the recording*, with **Range (s)** and **Segment (s)**), **Tapers** (*TW and K* or *W (Hz) and p*, with **TW, K** or **W (Hz), p**), **Pad**, **Frequency range**, **Error** (*none*, *theoretical* or *jackknife*) with its p-value, **Detrend**, **Scale** (*dB*, *log axis* or *linear*), **Spike rate (Hz)** (with a spike layer), **Stack** (*One row per group*) and **Y limits** |
+| Spectrogram | **Tapers** (as above), **Pad**, **Frequency range**, **Detrend**, **Scale** (*dB* or *linear*), **Spike rate (Hz)** (with a spike layer), **Moving window (s)** with its step, **Baseline** (*none*, *db*, *percent*, *zscore* or *ratio*) with **Baseline (s)**, whose window must lie inside the panel's window, **Stack** (*One image row per group*, **Group shown** hidden) and **Color limits**; the group drawn is **Group shown** in the Selected panel section |
+| Coherence | **Time base** with **Range (s)** and **Segment (s)**, the tapers, **Pad**, **Frequency range**, **Error** with its p-value (*jackknife* gives the band and the confidence level, *theoretical* the level), **Detrend**, **Spike rate (Hz)**, **Show phase (under the magnitude)**, **Stack** (*One row per group*: the magnitude's rows, or over time an image row each) and **Y limits** (blank: 0 to 1); **Over time (a coherogram)** swaps the error, phase and y limits for **Moving window (s)** and **Color limits**, adds **Group shown** and, on the panel's epochs, puts the image on the figure's time axis; it takes spike layers as well as signals (spike-field and unit-unit coherograms). Its two layers may be signals at different rates (an AUX layer and an LFP layer): the faster one is resampled to the slower one's rate |
+
+#### The Waveform section
+
+The **Waveform** section (in the PANEL supersection, under Options) holds the
+selected panel's unit waveform, `options.waveform`
+([Panel options](Analysis-Configs#panel-options)): on a raster, PSTH,
+firing rate or tuning curve panel an inset, the panel's first unit's waveform
+on its peak channel drawn in a corner of the panel, in the panel's data units
+as the Review tab draws it (a layer drawn as its units' mean has none); on a
+unit waveforms panel the panel itself; on a probe map each unit's glyph
+(*Off*: a circle per unit, colored by its value). It shows for every panel type whose
+layers may be spikes, titled with the panel's id, and starts with a note on
+what it sets there. A heat map, unit correlation or spectral panel
+draws no waveform: the section holds only the note, which says why and
+suggests a Unit waveforms panel beside it (the search, asked for one of its
+rows, says the same). A panel of signals or events only (continuous, event
+traces) has no Waveform section.
+
+| Row | What it sets |
+| --- | --- |
+| Show | *Off* (no inset; a probe map's circles; a unit waveforms panel cannot be off), *Mean*, *Individual spikes* (thin, pale), *Mean + individual spikes* or *Template* (a sorted unit's: no spikes read; `mode`: `off`, `mean`, `subsample`, `both`, `template`), and at its right the mean's error band, *No band*, *± SD* or *± SEM* (`band`: over the spikes the mean is over; open with *Mean* or *Mean + individual spikes*). A unit whose spikes cannot be read draws its template as the mean, and says so |
+| Spikes drawn | how many of the unit's spikes are drawn one by one, at random but the same each time; a sorted unit's mean is over them, so it counts for *Mean* too (`maxSpikes`) |
+| Time (x, ms) | the x scale: the span drawn, from and to, ms from the spike; a blank field is the cut's edge, both blank the whole cut (`timeMs`: `[]`, or `[from to]` with `-Inf` / `Inf`). A span that misses the waveform draws all of it |
+| Amplitude (y) | the y scale: *Each unit's own range* (the waveform fills its box or tile), *One range for the units drawn* (a unit waveforms panel: the units' sizes can be compared, with a scale bar on the probe), or *Fixed range* with the range at its right in the waveform's units, µV for most (`ampScale`: `unit`, `common`, `fixed`; `ampLim`); a fixed range is the same for every observation, and an inset or probe glyph cuts what lies beyond it at its edge. On a unit waveforms panel in the grid layout the panel's own **Y limits** (Options), when not *Auto*, win |
+| Size | the inset's **width** and **height**, each a factor of its default, a third of the panel's (0.25 to 3); on a probe map or a unit waveforms panel in the probe layout each glyph's (`width`, `height`) |
+| Inset location | where the inset sits (a compass point; `location`) and **Axis box** (its outline and pale ground; `box`): an inset only |
+| Label | **Peak-to-peak** (the mean's, over the whole cut; `showPP`) and **Spike count** (the unit's spikes in the whole recording; `showCount`); not on a probe map (its **Unit labels**, in Options, name the units) |
+| On the probe | **Sites** (the probe's sites behind the waveforms; `showSites`) and **Unit names** (`showNames`): a unit waveforms panel in the probe layout only |
+
+Every row but **Show** is grayed out while it is *Off*, **Spikes drawn** with
+*Template*. **Apply to all panels**
+(Options) copies the inset to every raster, PSTH, firing rate and tuning
+curve panel of the figure, and a type change from one of these to another
+keeps it. The inset's mean and spikes take their colors and line widths from
+the right-click editor's looks (`waveMean`, `waveSpikes`).
+
+**Y limits** (every panel with a y axis of values) is a drop-down beside the
+limits' field, which is open only for *Fixed*: *Auto* (the axis fits the data;
+in a stack each row fits itself), *Shared by rows* (a stack's rows on one
+scale), *Shared by batch* (every observation of a **Generate selected figure** or Export
+**Run** of the figure on one range, the union over the run's datasets: the
+preview draws its own range, and its status line says so) or *Fixed* (the two
+values typed: `yLimMode`, `yLim`; [Y limits](Analysis-Configs#y-limits)).
+
+**Stack** draws a panel's trial groups in rows of their own instead of
+overlaid, the first on top (as a raster lists them): a PSTH's, a continuous
+panel's (or its channels: *One row per channel*), a heat map's, a tuning
+curve's series, a spectrum's, a spectrogram's and a coherence panel's. Line rows
+name their groups on the left axis and each row's top (a PSTH's peak) on the
+right, so their **Y axis** side grays out; image rows (heat map, spectrogram,
+coherogram) share the time axis and one color bar, each with its group's color
+strip, and **Group shown** hides. The **spacing** is the row step in row heights
+(1: the rows touch). A single group is not stacked, a second layer is drawn into
+the rows, and a raster panel above a PSTH shows the groups' rasters. A raster
+(its groups are blocks already), a firing rate panel (its groups along x), and
+waveforms, probe map, unit correlation and event-trace panels show no **Stack**
+row; going to it from the search says why ([Stacks](Analysis-Configs#stacks)).
+
+**First-spike marks...** (a raster's **First spike** row) and **Latency box
+plot...** (a PSTH's **Latency box** row) open a modal window on the selected
+panel's [first-spike latency](Analysis-Configs#first-spike-latency)
+look; the row beside each button sums it up (*off*, or e.g. *on, ◆ red*). How
+the latencies are found -- the method, its window and baseline -- is the
+figure's, in its **First-spike latency** section, one for every panel; the
+window's note says it (*The latencies are the figure's ...: the first spike in
+[0 ms to the window's end]*). Both windows have the on box (*Mark each
+epoch's first spike*, *Draw the box plot of the first-spike latencies*) and the look: the raster's
+**Marker** and its size, **Color** (*groups*: each trial group's color, or a
+color name or #RRGGBB; its swatch opens the [color chooser](#picking-a-color)) and **Filled**; the PSTH's **Color**, **Line** (style and
+width of the box's outline and whiskers), **Box height** (each box's lane, a
+share of the PSTH's height), **Fill opacity** and **Outliers** (marker and size;
+*none* hides them). The rows under the on box are grayed while it is off. **OK**
+gives the panel the settings as one edit, named in the Edit menu (*Undo
+First-spike marks*, *Undo Latency box plot*). **Cancel** changes
+nothing. The raster then marks each epoch's first spike on its row, over the
+ticks, in every block; the PSTH draws a box plot of the latencies per trial
+group in a band above its traces, or with **Stack** in each row. **Apply to all
+panels** takes them to the other panels of the same type.
+
+**Display** *heat map* draws a PSTH panel's unit as an image instead: a row
+per trial group, the first on top, labeled with the groups' values, each bin
+colored by its rate (after measure, smoothing, baseline and normalize). The
+colors span that unit's rows only, not the other units', so each unit's
+preview fills the scale; **Color limits** fixes the scale (an auROC is on 0
+to 1) and **Colormap** picks the colors (*auto*: **Heat colors** in
+Appearance, else the design's; or a colormap function's name). A color bar
+in the measure's unit is the legend. With several units or layers the first
+is drawn and the others are noted on the panel. Switch back to *trace* to
+see the bars or lines again; every other option is kept. A firing rate
+panel draws the trial groups along x; a tuning curve draws the parameter's
+values along x, a curve per series with error bars, and takes a
+*between* window in Panel alignment as a unit correlation panel does. A
+firing rate or tuning panel's layers may follow the observation, as a PSTH's
+do, and a fixed layer may *aggregate* to its mean.
+
+Every Options row is the panel's own. The **Baseline** modes a type offers are
+its own: a PSTH and a heat map of spikes *none*, *subtract*, *zscore*, *percent*
+and *auroc*; a firing rate and a tuning panel *none*, *subtract*, *ratio* and
+*zscore*; a continuous or unit correlation panel (and a heat map of a signal)
+only *none* and *subtract*. With the *auroc* baseline the auROC rows show:
+**auROC from** (the PSTH's bins or each epoch) with the windows (*tiled* or
+*sliding*), the window, step, **Call window (s)** and **Modulated if** (the 95%
+CI, a fixed threshold, a per-unit test or none; **Unit test** with its
+resamples, correction and alpha for the test), and **Calls** (*Mark them*,
+*Modulated units only*); the windows must be whole numbers of the panel's bins,
+which Validate checks.
+
+**Apply to all panels**, at the top of Options, copies this panel's values of
+the rows several types share -- **Bin** and **Smooth**, **Measure**, **Baseline**
+with its window and auROC rows, **Mask after the stop event** and the waveform
+inset -- to every other panel whose type has them, the baseline only where that
+type takes the mode (a PSTH's *zscore* does not reach a continuous panel, which
+keeps its own); and the panel's other options (a PSTH's *PSTH as*, *Fill*,
+*Normalize* and *Y limits*, a raster's sort, a waveforms panel's waveform, ...)
+onto the other panels of its own type; and the panel's **X axis** and **Y axis**
+sides onto every other panel, of any type (its label texts stay its own, like its
+title; `adoptPanelOptions`;
+[Copying options between panels](Analysis-Configs#copying-options-between-panels)).
+The status bar names each panel that changed and the options (and `xSide`,
+`ySide`) it took, and the panels that kept their baseline (*"psth_1's options went to raster_1 (waveform),
+heatmap_1 (bins, baseline); continuous_1 kept their own baseline (their type
+does not take "zscore")."*), or says that the others have the values already.
+It is on when the figure has another panel. So a stack's time axis goes to the
+top in one step: set the X axis side to *top* on one panel and apply it (or use
+**Move every panel's X axis to top**, below).
+
+**Appearance** is the figure's `style`: font size, line width, site size
+(probe maps), group colors, heat colors (heat map, probe map and unit
+correlation panels, a PSTH drawn as a heat map), **Sort by** and **Label with** depth and shank (they
+order and label the observation picker too), **Show** error, stop marks,
+the artifact note (under the title, how many of the drawn epochs touch an
+artifact period when **Artifacts: Exclude epochs** is off), legend and grid, the legend's place, orientation and box, **Error** (its type
+and the bootstrap's resamples), **Band fill** and **Band edge** ([Error bands](Analysis-Configs#error-bands)). It has no tiles per page, grid spacing
+or y and color limits: a figure is one observation, the spacing is the
+Panels section's, and each panel has its own y and color limits among its
+Options.
+
+**The preview** draws the selected figure for the observation picked, on the
+active dataset: `figureObservations` lists the observations,
+`EphysAnalysisRunner.computeFigure` computes the one picked (no graphics;
+only that unit's spikes or that channel's column are read) and
+`renderFigure` draws it, so it is what a script calling them draws.
+
+| Control | Effect |
+| --- | --- |
+| **Dataset** | the active dataset (the same one as on the other tabs, which list it the same way), with what it holds of spikes: *subj1_day1  (14 units)* (its sorted units, counted the first time it is opened in the session: they are read for the Data tab then, so nothing more is read and a share's folders are never walked for the counts; until then the name alone), *(detected only)* (no sort, a spikes file) or *(no sorting)*. Grayed out for a figure across sessions, which is drawn over the ticked (or listed) datasets, not the active one |
+| **Observation** | what the figure is drawn for: the units, channels or dataset the Observations section keeps, in probe order (*su12  ch 7  -320 µm  (5,210 spikes)*: a sorted unit ends in its number of spikes, a detection channel in its number of detections; a signal's channel and the dataset have no count). With **Per trial group** it lists a row for each unit and trial group (the unit's rows together, in group order, the label ending in a middle dot and the group's label, then the unit's count), the preview draws that group's epochs only, and **>** steps from a unit's group to its next one. Each figure remembers its pick until the app closes, by label (without the count), so it stays through a filter change or another dataset while that label is in the list, else the first is picked. Picking one draws it, whether or not Auto is on. For a figure across sessions it lists the sites, cells or channels matched across the sessions, each ending *(across 3 sessions)* ([below](#sessions-in-the-figures-tab)) |
+| **Open in window** | (**Ctrl+W**) at the right of the status line under the preview, right of **Export code**: draws the figure as previewed into a new regular MATLAB figure window (`figure`), named *figure id: observation (dataset)* and the shape of the figure's export page at its true size on screen ([the page](#the-page-a-figure-is-exported-on); Ctrl+Click on a panel selects it in the editor), with the right-click aesthetics editor and its Design submenu (what it remembers for the figure reaches the config while the app is open). A drawn preview is used as it is; an *Out of date*, canceled or missing one is previewed first, and the status bar says why when that draws nothing. The window is independent of the app: later edits do not follow into it, and closing the app leaves it. Off with no figure selected |
+| **Redraw All** | (**Ctrl+R**) computes and draws again the preview of every enabled figure (and the shown one, enabled or not), each for its own observation on the active dataset, so that every figure's kept preview is current after an edit of the defaults, a dataset or a scan (see **Redraw All** below). It sits under **Preview**, in the same colors, and is off with no figure selected, while a run goes and while it goes itself. Writing the selected figure's files for every observation is **File → Generate selected figure** (**Ctrl+G**, see **Generate selected figure** below) |
+| **<**, **>** | the previous and next observation (**Page Up**, **Page Down**: a figure has no pages), side by side at the bottom of the column of buttons; off at either end of the list |
+| **☆** / **★** | right of **Dataset**: stars the active dataset. Right of **Observation**: stars what the preview shows -- the sorted unit (with its sort), the channel (a detection channel's star is its channel's) or, for a figure of the dataset, the dataset; off for a figure across sessions. A starred dataset, unit or channel starts with **★** in its drop-down; the pick is still remembered by its label without the mark ([Favorites](#favorites)) |
+| **✎** | right of each star: opens the notepad on the same thing, the active dataset or what the preview shows, and the notepad then follows it as you pick or step. Yellow when it has a note (its first line in the tooltip); a dataset, unit or channel with a note shows **✎** in its drop-down, after any **★** ([Notes](#notes)) |
+| **Favorites** | under **Observation**: a filter field and a drop-down of every starred dataset, channel and unit of the scanned datasets. Picking one makes its dataset active and, when the selected figure observes units (for a unit) or channels or detection channels (for a channel), picks and draws it ([Favorites](#favorites)) |
+| **Export code** | (**Ctrl+E**) left of **Open in window**, at the right of the status line under the preview: opens the code behind the preview in the MATLAB editor, as a new unsaved script (`EphysAnalysisScript.preview`, [Generated scripts](Analysis-Scripting#a-previewed-figure-as-a-script)). It names the active dataset (a figure across sessions: the ticked or listed datasets), writes the figure's settings out as `spec` (`figureFor`'s, every *default* resolved), finds the observation picked again in `figureObservations` (by its unit id or the extract's column; with **Per trial group**, its group too; across sessions, by its label), loads the data as plain variables to analyze -- every event line, the trials, every spike train, the preview's epochs (`E`, `G`: `figureEpochs`), each unit's spikes and each line's onsets and offsets in every epoch (`spikesIn`, `onsets`, `offsets`), a figure of channels its signal cut into the epochs too; across sessions one `data(j)` per session -- then calls `figureCompute` (`figureSessionCompute` across sessions, keeping the **Figure:** pick) and `renderFigure` into a figure window the size of the preview, in the design chosen. Run it to load the data and draw the figure without the app; change `spec` or pick another row of `obsT` to make it your own. Nothing is computed when you press it, so the preview need not be drawn; the code holds the figure as the editor shows it then, and later edits do not follow into it. Without the desktop's editor (`matlab -batch`) it writes the script to `tempdir` and the status bar names the file. Off with no figure selected |
+| **Export preview** | (**Ctrl+K**) under **Redraw All** in the column of buttons, and again left of **Export code**, at the right of the status line under the preview. A spot check of the [Export tab](#export-tab)'s settings before a run: the selected figure, for the observation picked (a figure across sessions: the **Figure:** pick too), drawn as a run draws it -- the page at the export size, in the design chosen -- and written in each format ticked, at its dpi, under the name the file-name pattern gives it, but into a preview folder (`ExportPreviewFolder`, `tempdir\ephys_export_preview`, emptied each time), never the figure folder. The Export controls count as they are, saved or not, and **Write figure files** need not be ticked. An *Out of date* preview is computed first. The *Export preview* window shows the PNG as written (one at the dpi is written for it alone when png is not ticked), under the files' names, the page's size in cm, the dpi and the pixels, and the folder a run writes them to (and whether files are there already: kept or replaced, as **Overwrite existing** says); **Open the files** opens each in its own program, **Open the folder** the preview folder. One window, reused by the next preview. Off with no figure selected and while a run goes |
+| **Preview** | (**Ctrl+P**) computes now, also for a signal extract above `PreviewMaxMB`, which otherwise waits for it. It is the button at the top left, heading a column of buttons (**Preview**, **Redraw All**, **Export preview**, **Auto**, **<** **>**) left of **Dataset**, **Observation** and **Favorites**, and turns orange while the figure is *Out of date* |
+| **Auto** | (**Ctrl+T**) redraw after every edit while a preview takes under 2 s; a slower one says so (*"slow, so edits wait for Preview"*). On by default, because one observation is quick; remembered. It does not apply to a figure across sessions, which computes every session: an edit leaves its preview *Out of date* until **Preview** (or a pick in the observation list) draws it. The first figure drawn after the app starts is not timed, since it also loads the graphics, so that warm-up does not make the edits after it wait. The 2 s is the app's `FigureAutoPreviewSeconds` property (a public property, not a preference; set it on the app object before editing, for example to `Inf` to redraw however long a preview takes, which the app's tests do so a loaded machine cannot leave a preview out of date) |
+| **Design:** | the look every figure is drawn in (Default, Tufte, Journal, Night, Talk, Gray panel, and yours; the Design menu offers the same): picking one redraws the preview, and every other figure on screen, at once; runs draw their figures in it. It sits right of the **Dataset** drop-down, with **Save look as design...** under it, right of **Observation** |
+| **Template:** | the row above the preview: your figure templates ([Figure templates](#figure-templates)). The list (read again each time it opens; its tooltip gives the picked template's description, its shape -- *2 x 1: raster, psth; observes units* --, when it was saved and what reading it reported; *(!)* after a name that reported something; right-click it for **Open my templates folder**, **Keep my templates in...** and the template issue and feature items), then **Apply...** (green: into the figures you tick, or as a new figure), **Save as...** (the figure shown as a new template), **Update** (the template picked made again from the figure shown, after asking), **Remove** (red, after asking), **Import...**, **Export...** and **Report issue** (a GitHub issue about templates, prefilled). Apply, Update, Remove and Export are off with no template |
+| **Apply last change...** | at the right of the template row, in the same colors as **Preview**: **Edit → Apply last change to figures...** (**Ctrl+Shift+A**) as a button ([Apply a change to other figures](#apply-a-change-to-other-figures)). On and off with the menu item (with Undo, while that edit has something other figures can take; off for a panel moved), its tooltip naming the edit it would give (*Apply last change to figures: Font size (Ctrl+Shift+A)*), as the Undo tool's names its step |
+| **Save look as design...** | keeps the preview's look -- every property of every component, its ground and its group colors -- as a design of yours, and picks it. The look is read per panel type, from the panels as the preview drew them (not the config, which may have changed since): the rules of a heat map, probe map, unit correlation or spectrogram panel's tile (those axes are drawn their own way) go under the design's `kinds` for that panel type, and those of the figure's other panels are common rules (the same attribution as the preview's right-click **Save this look as a design...**). It saves nothing while the preview is *Out of date* (the status bar says *Preview first: the drawing is out of date*) |
+
+**The selected panel** is outlined in the preview: a blue frame, 3 px wide,
+round its axes and the room their tick labels, axis labels and title take (a
+coherence panel's phase strip too), a few pixels out. It moves at once when
+another panel is picked (in the schematic, with **Ctrl+]** / **Ctrl+[** or
+**Ctrl+Alt+arrows**), with nothing computed or drawn again, follows the figure
+when it is laid out again (the window resized), and is hidden while the
+preview shows another figure or an older drawing without that panel. It
+belongs to the app, not the figure: **Open in window**, Generate selected figure, Run and the
+exports never have it, and the aesthetics editor, **Save look as design...**
+and the data tips do not see it. A redraw by the aesthetics editor leaves it
+out until the next pick or preview.
+
+**Ctrl+Click a panel** in the preview (or in an **Open in window** figure) to
+select it: the figure editor picks that panel (as a click on it in the
+schematic does), the Panel supersection and its **Selected panel** section open
+if they were collapsed, the editor scrolls to the section and the outline moves.
+Cmd+Click on a Mac. A right-click still opens the aesthetics menu: MATLAB reports
+a Ctrl+Click as the same button, so the click is told apart by the Ctrl key
+(the figure's `CurrentModifier`, and the app's own record of the key). Picking a
+panel is not an edit: no undo step is made, and the Ctrl held for the click does not
+open **Apply to figures** (that follows an edit made with Ctrl down). In a
+window of its own the click also brings the app forward on the Figures tab.
+
+#### The page a figure is exported on
+
+The **Size** row under **Title** sets the page the figure is exported on and
+the shape of the preview. Its drop-down is editable: pick a suggestion or type
+a size.
+
+| Entry | Page |
+| --- | --- |
+| *Export tab size* (the default) | the Export tab's **Size (cm)**, taller when the figure's rows need it (`size.source` `"export"`) |
+| *700 x 800 px* | the page the shared y range of a run is measured on |
+| *Journal 1 column (3.5 x 3 in)*, *1.5 column (5 x 4 in)*, *2 column (7 x 4.5 in)* | common journal widths |
+| *Slide 16:9 (13.33 x 7.5 in)*, *Square (4 x 4 in)* | |
+| *Fit preview* | the preview area's shape and size as it is now (an own size in the units shown) |
+| typed: `6 x 4 in`, `1200x800 px`, `15 x 10 cm`, `150 x 100 mm` | that size; with no unit, the units shown. Text that is no size is refused, and the status bar says so |
+
+The **Width x height** row shows the page in **px**, **in** or **cm**, whichever
+the units box says: **px** are pixels of the exported PNG (so inches at the
+Export tab's **Dpi**: a *1200 x 800 px* page is 8 x 5.33 in at 150 dpi and its
+PNG is exactly 1200 x 800), **in** and **cm** are print sizes. Editing the width
+or the height gives the figure a size of its own (`size.source` `"own"`); with
+**Lock ratio** ticked the other side follows, keeping the aspect ratio.
+Changing the units converts the numbers and keeps the page the same size. A
+figure with the Export tab size shows that page in the units, and follows the
+Export tab when it changes. Every export of the figure -- a run, Generate,
+**Export preview**, the generated scripts -- draws on that page
+(`figureExportSize`, `newExportFigure`).
+
+The preview represents the page: it is drawn at the page's aspect ratio, as
+large as fits the preview area and centered in it (the gray round it is the
+ground). It is drawn as the export is and then scaled by the same factor as
+the page (the width drawn over the page's width at 96 dpi, kept between 0.35
+and 3; `renderFigure`'s `Scale`): every font size, line width, marker size,
+error bar cap, probe-map site and legend token, and the layout's margin and
+gaps, whatever set them -- the Appearance settings, the panel type's own
+markers, the design, the remembered looks or the figure's own -- so everything
+has the proportion to the page it has in the exported files and in the report
+(which shows the exported pages). The aesthetics editor shows and sets the
+sizes as exported, whatever the scale the preview is drawn at. A size edit is
+one undo step (*Undo Size*): the preview takes the new shape at once and, when
+it was current, is drawn again from the figure it holds without
+computing anything; an out-of-date one waits as after any edit. Edited with Ctrl
+held it also offers **Apply to figures**. **Open in window** opens a figure of
+the page's shape at its true size on screen (96 dpi; scaled down to fit when it is
+larger than the screen). The y range a run shares (*Y limits: Shared by batch*) is
+still measured on a 700 x 800 px page.
+
+An edit draws only what it changed: what an earlier preview computed on the
+same data is taken again (an edit of the looks -- titles, labels, places,
+notes, colors, fonts, the grid -- computes nothing; an edit of one panel's data
+computes that panel), and the panels the edit leaves as they were stay drawn,
+the others drawn again around them (`EphysAnalysisRunner.computeFigure`
+`Reuse=true`, `renderFigure` `Reuse=true`). A scan forgets what was computed.
+An edit of text alone -- a panel's x or y label or title (its own, before and
+after), the figure's own title -- with Auto on is set on the drawn preview
+itself: nothing is computed or drawn again and no busy card shows, however
+long the last preview took (`renderFigure` `InPlaceOnly=true`); the badge stays
+**Drawn**. A label or title that shows nothing before or after (a panel's first
+title of its own, one cleared) is drawn as any other edit.
+
+The line under the preview names the figure, the observation, the dataset and
+the time taken (*"figure_1, su12  ch 7  -320 µm on subj1_day1 (0.4 s);
+right-click to change colors, lines and fonts"*), or says why the figure
+cannot be drawn: the runner's [skip reasons](#why-is-my-figure-skipped) (no
+sorted units, no LFP extract, no paired trials, ...), or that no unit or
+channel passes the Observations filter. A layer that cannot be drawn for the
+observation is kept: its panel draws the other layers and prints the reason
+in small gray text. A colored badge at its left says where the preview is:
+
+| Badge | Means |
+| --- | --- |
+| **Computing** (amber, spinning) | the figure is being computed for the observation picked on the active dataset |
+| **Drawing** (blue, spinning) | the result is being drawn |
+| **Drawn** (green) | the preview is the figure as it is now, for the observation picked |
+| **Out of date** (amber) | the figure, the defaults or the dataset changed and the preview was not redrawn (Auto is off, the last preview took 2 s or more, the edit was on another tab, or another tab's preview was computing): press **Preview** |
+| **Press Preview** (blue) | a layer, or the observed signal, reads an extract larger than `PreviewMaxMB` |
+| **Cannot draw** (gray) | the active dataset cannot draw the figure, or no observation passes the filter; the line says why |
+| **Failed** (red) | computing or drawing it failed; the line and the Log tab say why |
+| **Canceled** (gray) | you pressed **Cancel** on the card while it computed; auto-preview leaves it until you press **Preview** |
+| **No preview** (gray) | no figure is selected, or nothing is scanned or active |
+
+While it computes, a card over the last drawing says what (*"Computing
+figure_1 (su12 ...) on subj1_day1 ..."*) and has a red **Cancel** button. The
+compute stops at its next checkpoint, within about one unit's or one
+channel's work; reading an extract finishes first, and drawing cannot be
+stopped. Edits made while it computes do not start a second preview; they
+leave the one that finishes *Out of date*. Closing the app stops it too.
+A preview and a run share the runner's computing and refuse each other (see
+**Generate selected figure** below). The toolbar's **Preview** shows this tab first, lists the
+selected figure's observations and previews it with **Preview** pressed (so a
+slow preview is seen computing), whichever tab was showing.
+
+**Redraw All** (**Ctrl+R**) makes every enabled figure's preview current in
+one press: the shown figure first, then the others in the list's order, each
+selected in turn (the editor and the observation picker follow it) and
+computed for its own observation as **Preview** computes it (a large signal
+extract is read too). A figure whose kept preview is still current (the tree
+shows it plain, not *Out of date*) is left as it is, nothing computed, so a
+second press costs next to nothing. The status bar counts it (*"Redrawing 3
+of 7: figure_3 ..."*) and then sums it up (*"Redraw All: 4 drawn, 2 already
+current, 1 not drawn (figure_5: the preview says why) (6.2 s)"*); the shown
+figure is selected again at the end. Changing the **Design** needs no Redraw
+All: it redraws every drawn preview in place. At most eight previews are kept
+(`MaxFigureViews`), so with more enabled figures it draws the shown one and
+those shown most recently (then the list's order) up to eight, and the status
+bar adds *"; 2 more enabled figure(s) are drawn when shown (8 previews are
+kept)"*. The toolbar's **Cancel** (and the Export tab's, or the card's
+**Cancel** over the preview) stops it: the figure computing is canceled and no
+other is drawn (*"Redraw All canceled: ..."*); picking another figure
+meanwhile stops it too, and that figure stays shown.
+
+**Generate selected figure** (**File** menu, **Ctrl+G**) draws the selected figure once per observation on every dataset
+ticked on the Data tab, as the Export tab's **Run** would for this figure
+alone: the same validation (errors in the config stop it, and the table on the
+Export tab lists them), the same progress dialog and the same files, in the
+Export tab's folder with its file-name pattern, a file set per observation
+([Export tab](#export-tab)). It makes no report. A file that exists is kept unless **Overwrite existing** is on. It
+reads the controls as they are, so unsaved edits are drawn. A figure that is
+off (its **Enabled** box unticked) is drawn all the same, for that run only:
+the config keeps it off and the status bar says so. **Cancel** on the
+progress dialog, the Export tab's **Cancel** and the toolbar's **Cancel run**
+stop it before the next observation; the observations left are *canceled*. One
+run goes at a time: while Generate runs, Validate, Plan, Run, Generate selected figure, Redraw All and
+Export preview are off, and the previews compute nothing and mark a drawn preview *Out of date*;
+a preview that is computing (or Redraw All going) makes Generate wait too (the status bar says so).
+When it ends, the Export tab's results table holds the
+figure's rows (one per dataset, `Kind` `figure`, `<n> observation(s)` as the
+`Message`, every file in `Files`), **Open figure folder** (also the
+toolbar's) is on, and **Open report** is off, since no report was written.
+The status bar then reads *"Generated figure_1: 12 observation(s) on 2
+dataset(s), 24 file(s) in D:\EPHYS\...\analysis"* (with *"in 2 folders (the first: ...)"*
+when the datasets' folders differ), or *"Generating figure_1 was canceled:
+..."* with what was drawn before it stopped. After it come, when they apply,
+*"; 1 dataset(s) skipped (no sorted units)"* (or no LFP extract, no
+observation, ...), *"; n dataset(s) failed (the Export tab's results say
+why)"* and *"; figure_1 is off, so it was switched on for this run only"*. With
+no dataset ticked it says so and draws nothing. A figure across sessions is
+the exception: Generate selected figure runs it as `run(SessionFigures=<id>)`, once across the
+ticked (or listed) datasets rather than on each, into `Export.SessionsFolder`
+([Sessions in the Figures tab](#sessions-in-the-figures-tab)). A figure on the
+probe draws one page per dataset, every tile on it, and the status bar counts
+pages and tiles: *"Generated Probe card: 2 pages (46 tiles) on 2 dataset(s), 2
+file(s) in ..."* ([Probe layout in the Figures tab](#probe-layout-in-the-figures-tab)).
+
+**Test report** (on the Export tab, between **Plan** and **Run**; **Ctrl+U**
+on the Figures tab) is a spot check: the report for one unit without generating
+the full report. It runs as the Export tab's **Run** does (the same
+validation, progress dialog and **Cancel**, one run at a time), but on the
+active dataset only, for the unit or channel picked over the preview only
+(`run(Observation=)`), with no figure files. Each enabled figure (and the
+selected one, even when it is off, for this report only) draws what matches
+the pick: on a figure of the same data, the unit itself (with **Per trial
+group**, each of its groups); on a figure of a signal's channels or of
+detection channels, or of sorted units when a detection or a channel is
+picked, what is on the same recording channel; a figure of the dataset draws
+the dataset, as a run does. With a figure of the dataset selected (the
+dataset picked) only the figures of the dataset draw. A figure with nothing on
+that channel is left out: the report lists it as skipped with the reason
+(*"no LFP channel on channel 7 (...)"*), and so does the status bar. The
+figures across sessions are left out too -- each matches its observations
+across the datasets, so one dataset's unit is not enough -- and listed as
+skipped under *Across sessions* (*"it is drawn across the sessions, not for
+one dataset's observation"*). The report is HTML whatever **Format** says, in
+the report's **Order** (by unit: the unit's figures under its label, then the
+dataset's figures under the dataset's name), titled *<config name>: test
+report, <unit> on <dataset>*, and written to a new temporary folder
+(`tempname`, its run record too), so the output folder is not touched. It
+opens in the browser when it is written; the Export tab's results table then
+shows its rows and **Open report** reopens it until the next run. The status
+bar reads *"Test report for su12  ch 7  -320 µm: 4 figure(s) drawn; left out:
+lfp (no LFP channel on channel 7 (...)). C:\...\test_report.html"*. With a
+figure across sessions selected the button is off (its observations are
+matched across the datasets): pick a figure drawn per dataset. It is off too
+without a dataset or an observation picked, and while a run goes.
+
+**Go to setting.** Right-click a part of the preview and pick **Go to setting** to
+find what controls it: the error band goes to **Show > Error**, the stop dots to
+**Stop marks**, a tile's title to the panel's **Title**, the legend to **Legend**,
+the colorbar to **Heat colors** (on a PSTH drawn as a heat map, to its **Colormap**). The part's panel is selected, its supersection and
+section open, the editor scrolls to the row, the control takes the keyboard focus
+and its label is highlighted for a moment. A part with no setting of its own goes
+to the Appearance section; a setting the panel does not show (an option of another
+panel type) is named in the status bar. A figure opened with **Open in window**
+does the same while the app is open. On a panel's x or y label it goes to the
+panel's **X axis** or **Y axis** row.
+
+**Axis labels.** Right-click a panel's x or y label in the preview for its own
+items: **Edit label text...** asks for the panel's own label (blank: the type's
+automatic one; `xLabel`, `yLabel`), and **Move to top** / **Move to bottom** (an
+x label) or **Move to right** / **Move to left** (a y label) puts that axis'
+ticks and label on the other side (`xSide`, `ySide`; a stacked line panel's y label has
+no side to move to). Each edit goes into the config as the editor's own do: the
+panel is selected, its rows follow and the preview is drawn again (or marked out
+of date), and it is a step of the Edit menu's undo (**Undo Label text**, **Undo
+Axis side**). In a figure opened with **Open in window** the
+window is drawn again with the edit, and while the app is open the edit reaches
+its config too.
+
+Each label's menu also has **Move every panel's X axis to top** (or *bottom*;
+**Move every panel's Y axis to right** or *left* on a y label): that axis of every
+panel of the figure goes to that side in one step (**Undo Every panel's axis
+side**); the status bar names the panels that moved, or says they were there
+already. A stack of time panels whose x axes all go on top tells the time once,
+at its top.
+
+The same items are on the menu of a panel's axes itself (right-click the plot
+area, off any line), beside **Edit aesthetics...**, **Go to setting** and
+**Design**: **Edit X label text...**, **Edit Y label text...**, **Move X axis to
+top** / *bottom*, **Move Y axis to right** / *left* (not on a stacked line panel, which
+has a y axis on each side) and the two every-panel moves. So a label that shows
+nothing can be set too: a label the time stack hides (an inner panel's x label,
+which has no menu of its own) keeps the text you give it, and the status bar says
+the stack does not show it (the panel that tells the time is labeled with its own
+text, *Time (s)* when that is blank). The axes' items work in a figure opened with
+**Open in window** as the labels' do.
+
+**Aesthetics.** Right-click any part of the preview (a line, band, bar, text,
+legend or axes) and pick **Edit aesthetics...** to change colors, line styles and
+widths, markers, opacity and fonts in a modal window, *Figure aesthetics*: it
+lists every component of the figure (a panel's by its id, `raster_1`, `psth_1`),
+shows each change at once, applies it to that component, the same one in every
+tile, every group of its role or the ticked rows, and has **Reset**, **Cancel** and
+**OK**. **Remember for future figures** keeps the changes with *This figure
+(saved in the config)* (its `aesthetics`, saved with the config so runs and reports
+match the preview, and counted by the Looks section) or for *Every figure (my
+preferences)* (group `PlotAesthetics`, one rule set per panel type and one for
+`"figure"`); its **Remembered** tab lists both sets, *This figure* and *My figures*,
+and forgets rules. A look remembered for PSTH panels dresses every PSTH panel of
+every figure. See [Plot aesthetics](Analysis-Scripting#plot-aesthetics).
+
+**Data tips.** Click a point of the preview (a PSTH line, a raster tick, a bar, a
+heat map cell) for a data tip that says what it is, not a bare X and Y: the time
+from the event (*Time from Stim onset: 0.125 s*), the panel's quantity in its unit
+(*Rate: 42.1 Hz*, a z-score, µV, power), a heat map cell's value and its row (the
+unit, channel or epoch), a raster tick's trial and trial group, the unit or channel
+the trace draws, the layer, the panel (*psth_1 (PSTH)*), the observation and the
+dataset. Right-click the preview and pick **Data tip fields...** (also at the end of
+the **Design** menu) to choose what the tips show: a check box per field, grouped as
+*Point* (X value, Y value, Cell value, Row), *Trial* (Trial, Trial group, Trial
+parameters: the trial's values) and *Source* (Unit / channel, Layer, Panel,
+Observation, Dataset, Part: what was drawn), with **All**, **None** (MATLAB's X and Y
+only), **Reset** (the defaults: all but Trial parameters and Part), **Cancel** and
+**OK**. OK keeps the choice as your preference (group `FigureDataTips`) and shows it
+at once on the preview and every other figure on screen; figures drawn after use it
+too. The figures a run draws (invisible, for the files) have no tips; a figure you
+draw yourself with `renderFigure` into a visible window has them.
+
+**Plot designs.** A design is a whole look: the ground behind the figure, the
+group colors, the heat maps' colors, and fonts, axes, ticks, box, grid, lines and
+marks. **Tufte** follows Edward Tufte's data-ink (an off-white page, serif type, no
+box or grid, quiet axes, gray data with muted color); **Journal** is print-ready and
+color-blind safe; **Night** is dark; **Talk** has big type and thick lines for slides;
+**Gray panel** looks like ggplot2. Pick one in the **Design:** list above, the
+**Design** menu, or the right-click **Design** submenu of any figure. To make your
+own, style the preview as you like (the Appearance rows, **Edit aesthetics...**) and
+press **Save look as design...**: the design keeps everything the preview shows, and
+what it does not show (a tuning curve's marks, say, when the preview is a PSTH) comes
+from the design it was drawn in. Your designs are JSON files in your designs folder
+(**Design → Open my designs folder**); copy one to a colleague, who adds it with
+**Import a design file...**, or keep them all in a shared folder (**Keep my designs
+in...**). Your rules and the figure's own rules still win over a design, and a figure's
+own group or heat colors win over the design's. The design you pick is your
+preference, not part of the config. See [Plot designs](Analysis-Scripting#plot-designs).
+
+**Epoch Diagram**, under the figure's Epoch window, opens the
+[epoch diagram](#epoch-diagram) in its figure mode: the figure's event reference,
+epoch window and trial selection (its own or the defaults), cut as the
+compute cuts the figure's epochs, with the incomplete ones and those that
+touch an artifact period dropped and the baseline windows of the panels on
+the figure's alignment tested too. A figure with no panel aligned to events
+says it has no epochs. The window follows the selected figure and redraws on
+every edit.
+
+#### Undo and redo
+
+**Edit → Undo** (**Ctrl+Z**) takes back the last edit of the figures, and
+**Edit → Redo** (**Ctrl+Y** or **Ctrl+Shift+Z**) does it again. The items
+name the edit: **Undo Add panel**, **Undo Remove figure**, **Undo Move
+panel**, **Undo Spacing**, and for a control of the editor its row's label
+(**Undo Bin (ms)**, **Undo Title**). Every edit of the figures counts: the
+editor's controls, the arrangement (New panel, Remove panel, Move, a drag in
+the schematic, spans, Spacing...), the panel type, the layers, Apply to all
+panels and Re-link all panels, the figure list (Add, Remove, Duplicate, Up /
+Down, Copy settings..., the tree's check boxes), a look remembered or forgotten
+from the preview, and Pick... for a session figure. A quick run of edits of
+one field (each under a second after the last) is one step; one typed back
+to where it started is none. The toolbar's **Undo** and **Redo** tools do the
+same, with the step in their tooltips. Every path names its step: the dialogs
+and buttons that edit the figure outside a labeled row say what they did
+(**Undo Event sequence**, **Undo Sort sequence**, **Undo Add overlay**,
+**Undo Pick datasets**, **Undo Panel span**, **Undo Figure id**); a plain
+**Undo Edit** is only the last resort.
+
+Only the figures are kept (the config's `Figures`), so undoing a figure edit
+leaves the Data tab's source, the Alignment tab's defaults, the Export tab
+and the config's name and description as they are now. The editor goes back
+to the figure, panel and layer the edit was made in (a figure or panel that
+an undo brings back is selected), and the list, the observation picker, the
+epoch diagram and, with Auto on, the preview follow, as after the edit
+itself. Undone back to the figures as saved, the title loses its `*` (when
+nothing else changed). A new edit after an undo drops what was undone; at most
+100 steps are kept. Opening a config or starting a new one clears the
+history; saving keeps it.
+
+The items work with the Figures tab showing: on another tab they are grayed,
+so Ctrl+Z there does nothing in the app. Undo acts on edits entered: a value
+typed in a field becomes a step once Enter, or leaving the field, enters it.
+
+#### Apply a change to other figures
+
+An edit of the editor changes the figure (and panel) it is made in, nothing
+else. Hold **Ctrl** (**Cmd** on a Mac) while you make it, for example while
+you pick *One row per group* in a PSTH's **Stack**, and the edit is made and
+then the **Apply to figures** window opens: the other figures, or panels,
+that can take the change, each with its value now, as the control shows it
+(*Off (overlaid)*). Tick the ones to change and press **Apply**.
+
+| Part | What it does |
+| --- | --- |
+| the table | one row per figure for a figure's setting (Appearance, Observations, the figure's event, window and selection, Sessions, the spacing); one row per panel for a panel's (an Option, the box, the axis sides, the panel's own alignment, the text note's look), with the panel's id and type. Only those that can take it are listed: a panel whose type has the option and takes the value (a stack of *One row per channel* only on continuous panels; a baseline mode only where the type offers it; a type's own option, a PSTH's **PSTH as**, only on panels of that type), the selected figure's other panels too. A row that has the value already is gray, marked *(has it)*, and cannot be ticked |
+| the column headers | click one to sort the table by it (again to reverse) |
+| the filters | above the table: a text field (live; the figure's id or title, the panel's id or type, the value now), the **panel type**, the **figure type** (the panel types the figure holds, *psth + raster*) and **Show** (all rows, those that *Will change*, those that *Has it already*). A row a filter hides keeps its tick, as sorting does |
+| **All**, **None** | tick every row shown that can change, or clear the rows shown (the rows a filter hides are left as they are); the count says how many of all will change |
+| **Replot the changed figures now** | unticked (the default), nothing is drawn again: the changed figures, and the one shown, are marked out of date in the tree (amber), and each is drawn when you show it or press Preview. Ticked, the figure shown and the changed figures that have a kept drawing are drawn again at once, one after the other (each shown in turn, then the figure you were on); a session figure still waits for Preview |
+| **Apply** | gives the ticked rows the value, as one step of the undo history (**Undo Stack to 3 panels**), its own apart from the edit itself; the status bar names each panel or figure changed |
+| **Cancel** | the edit stays with its own figure, which is drawn as after any edit |
+
+The ticks are remembered for the next time, with the Replot box (and kept
+with the app's preferences): a figure or panel ticked last time is ticked
+again, one unticked stays unticked, and one never listed before is ticked.
+
+What stays with each figure is never offered: its id, title and enabled, a
+panel's title, axis label texts, place and size, its layers, overlays and
+note text, the grid's rows, columns and their sizes, and the looks
+remembered from the preview. An edit of one of those made with Ctrl held
+opens no window; the status bar says it stays with its figure. A field of an
+event reference, window or selection given to a figure (or panel) that uses
+the Defaults' (or its figure's) makes it its own, the one it used with that
+field changed, as editing the row in that figure would.
+
+**Edit → Apply last change to figures...** (**Ctrl+Shift+A**), or the
+**Apply last change...** button above the preview, opens the same
+window for the last edit of the figures, so you can decide after the edit,
+for a value typed in a field, or to give an edit already applied to more
+figures (an Apply is skipped back over to the edit it gave). It says so on
+the status bar when that edit was changed again since. The menu item and the
+button are off when that edit has nothing another figure can take (a panel
+moved or resized, a title, a layer: each figure's own), the button's tooltip
+saying so.
+
+`onApplyToFigures` does it: `EphysAnalysisConfig.figureEditChanges` names
+what the edit changed, `changeTargets` lists the figures and panels that can
+take it (`panelTakes`, the rule **Apply to all panels** follows too) and
+`applyChanges` gives it to those ticked.
+
+#### Copy settings to other figures or a design
+
+**Copy settings...** under the figure list copies a figure's settings, as
+many or as few as you tick, onto other figures, or its look into a plot
+design. Where [Apply to figures](#apply-a-change-to-other-figures) gives one
+edit to others, this gives a figure's settings as they are now.
+
+| Part | What it does |
+| --- | --- |
+| **From** | the figure copied from, any of them (the one selected first), by id and panel count. Another one lists its settings and the other figures |
+| **Copy to** | *The figures ticked* (the list at the right), a design of yours (*Design: Lab look*) or *A new design*, named in **New design's name** (one of yours of that name is replaced) |
+| the settings | a tree of check boxes, one per setting, each with its value now (*Font size = 9*), under the parts: *Observations* (each field: the data observed, the unit filter, the channels, starred only, once per trial group), *Alignment* (event reference, epoch window, trial selection), *Arrangement and panels* (*Grid and panels*: the grid with every panel, its type, options, own alignment and layers, panel ids too; *Spacing between panels*: the spacing and custom gaps), *Panel settings* (per panel of the figure, its settings in groups: *Axes and limits*, the box, axis sides, y-limits mode, y and color limits, y ticks, scale; *Colors and lines*; *Display and stacks*; *Marks and insets*, first spike, latency box, unit waveform; *Data and analysis*, every other option; *Size and alignment*, its size and place in its cell, its own event, window and selection, its note's look), *Appearance* (the Style fields in groups: *Lines and error bands*, *Colors*, *Text and legend*, *Marks*, *Sorting and labels*), *Remembered looks* (each look, one by one) and *Across sessions* (each field). Ticking a part or a group ticks everything under it. Into a design only what a design holds is shown: the group colors (unless *lines*), the heat colors (when set) and each remembered look |
+| **Find** | shows only the settings whose name, group or value holds the text (*limits*, *color*); the ticks of those it hides stay, and copy |
+| **All**, **None**, **Expand**, **Collapse** | tick every setting shown or none; open or shut every part and group |
+| **Copy onto** | a check box per other figure (the one selected is marked *shown*), with **All** and **None**: one or many. The count says how many settings go onto how many figures |
+| **Copy** | gives the figures ticked the settings ticked, as one step of the undo history (**Undo Copy settings from PSTH units to 3 figures**); the status bar names them. Only the figure shown is drawn again, when it changed, as after any edit (Auto); the other figures changed are marked out of date in the tree (amber) and drawn when you show them |
+
+A setting goes where it fits. The figure's settings go to each figure as
+they are (an event reference the figure uses from the Defaults becomes its
+own when one field of it is copied, as with Apply to figures). A remembered
+look is added to the figure's own, replacing the look it covers. A panel's
+setting goes to the panels of each figure that take it, as Apply to figures
+decides it (an option the panel's type has and takes the value of: a PSTH's
+y limits only to PSTHs; *fixed* y limits to another type only when it has
+limits of its own): a panel takes the settings of the panel copied from
+with its id and type, else of the first panel of its type, else of the
+first panel that gives it one. With *Grid and panels* ticked too, the
+panels are copied first and the panel settings then have nothing left to
+change.
+
+Into a design, the figure's group colors become the design's (a colormap's
+name: its sequential colors and a palette of 7 sampled from it; one color:
+its single color and palette), its heat colors the design's heat colors,
+and each remembered look ticked a rule of the design's, for every plot. A
+new design starts from the design chosen now. Nothing is drawn again unless
+it is the design chosen; choose it in the Design list to draw in it.
+
+The ticks are remembered while the app is open: a setting left unticked
+starts unticked next time (a panel's setting by its panel type), and the
+figures ticked are ticked again.
+
+`onCopyFigureSettings` does it, with the window `private/copySettingsDialog`:
+`analysis/figureSettingItems` lists a figure's settings (under
+`figureSettingParts`), `analysis/copyFigureSettings` copies them over Apply
+to figures' `changeTargets` and `applyChanges`, and
+`analysis/figureLookToDesign` puts a figure's look into a design.
+
+#### Figure templates
+
+A *figure template* is a figure's settings kept under a name of yours, to give
+to other figures, in this config or another: what it observes, its event
+reference, epoch window and trial selection, its page size, the grid with every
+panel (type, place, size, options, own alignment, layers, text note, overlays,
+waveform), the spacing, the Appearance, the looks remembered from the preview
+and the Sessions settings. It leaves out what makes a figure that figure: its id
+(and whether the id is automatic), its title and whether it is enabled. An
+event reference, window or selection the figure takes from the Defaults stays
+*default* in the template, so a figure it is applied to takes its own config's.
+
+The controls are the **Template:** row above the preview.
+
+| Control | What it does |
+| --- | --- |
+| the list | your templates, by name; pick the one the buttons act on |
+| **Save as...** | asks for a name (the figure's id is offered) and a description, and keeps the figure shown as a template. A template of yours with that name is replaced only if you agree |
+| **Apply...** | opens **Apply figure template**: every figure of the config with a box (the figure shown ticked; **All**, **None**), the parts of a figure's settings with a box each (*Observations*, *Alignment*, *Arrangement and panels*, *Panel settings*, *Appearance*, *Remembered looks*, *Across sessions*; all ticked: untick a part to keep the figures' own), and **Also add it as a new figure** (ticked when the config has none). **Apply** copies the template into the figures ticked as one step of the undo history (**Undo Apply template Unit card to 3 figures**) |
+| **Update** | makes the template picked again from the figure shown (its description kept), after asking. The figures it was applied to keep their settings until you apply it to them again |
+| **Remove** | deletes the template picked, after asking; the figures it was applied to keep their settings |
+| **Export...**, **Import...** | Export writes the template picked to a `.json` file you name, to share it; Import copies one or more template files into your templates folder (asking before replacing one of yours of the same name), named by the name inside the file |
+| **Report issue** | the [issue window](#reporting-an-issue), titled *Figure templates:*, with the system info, the template picked (its file) and the Log tab to send. **Help → Request a figure template feature...** (or the list's right-click menu) asks for what templates do not do yet |
+
+**Applying copies once.** A template is not linked to the figures it was
+applied to: changing or removing it later changes no figure. To give figures a
+template's new settings, apply it to them again; ticking them all in the window
+does that at once. Each figure keeps its id (an automatic one follows its new
+panels), title and enabled. The parts copy as **Copy settings...** copies them
+([Copy settings to other figures or a design](#copy-settings-to-other-figures-or-a-design)):
+*Arrangement and panels* gives the template's grid with every panel, and
+*Panel settings* alone gives each panel's settings to the panels of the figure
+that take them, so a template's appearance or a PSTH's options can go to figures
+whose panels you keep. The template's remembered looks replace the figure's own
+(Copy settings adds them), so the figure looks as the template does. A new
+figure is the whole template, with an automatic id, and is shown. The figure
+shown is drawn again when it changed (Auto); the other figures changed are
+marked out of date in the tree.
+
+**Example: one look for every unit figure.** Set up a raster over a PSTH as you
+want it (bins, the PSTH's *Shared by rows* y limits, a 6 x 4 in page, larger
+fonts in Appearance), then **Save as...** *Unit card*, *raster over PSTH for the
+lab meeting*. In another config, pick *Unit card*, press **Apply...**, tick
+**Also add it as a new figure** and **Apply**: the figure is there, observing
+units, its event reference the new config's default. Later, change the bins in
+one figure, **Update** *Unit card* from it, then **Apply...** with every figure
+that should follow it ticked: one step, one Undo. To share it, **Export...**
+*Unit card.json* and send it; your colleague's **Import...** adds it to their
+list.
+
+Templates are files, one per template, in your templates folder:
+`EphysFigureTemplates` beside MATLAB's preferences folder, next to your designs
+folder (**Open my templates folder** in the list's right-click menu), or a
+folder you choose (**Keep my templates in...**, one the lab shares say; the
+preference `FigureTemplate`, `Folder`). The file is `<name>.json`:
+
+```json
+{
+  "schema": "ephys-figure-template",
+  "version": 1,
+  "name": "Unit card",
+  "description": "raster over PSTH for the lab meeting",
+  "saved": "2026-10-26 14:05",
+  "from": "Raster+PSTH units",
+  "figure": { "size": {...}, "observe": {...}, "grid": {...}, "panels": [...], "ref": "default", ... }
+}
+```
+
+`figure` is a `Figures` entry of the config as **Save config** writes it
+([Figures](Analysis-Configs#figures)), without `id`, `autoId`, `title` and
+`enabled`. A template is read through the code of the day: its figure is
+normalized as a config's figures are, so a setting added to the figure editor
+after the template was saved takes its default, and what the code no longer
+knows -- a field dropped or renamed, a file from a newer version -- is dropped
+and said (on the status bar and in the Log tab when it is applied or imported,
+in the list's tooltip, the list marking it *(!)*), never an error. Import also
+runs the config's checks of the template's figure (`FigureTemplate.check`) and
+says its errors. Only a file that is not a template, or a value the config
+itself refuses, cannot be read. Templates are a preference of yours, not part
+of the config, like designs.
+
+Templates here are yours, saved from figures; the starting figures **Add** and
+`cfg.addFigure("rasterPsth")` offer (`EphysAnalysisConfig.figureTemplates`) are
+built in and separate. In a script, `FigureTemplate` does the same
+([Figure templates](Analysis-Scripting#figure-templates)).
+
+<a name="remembered-panel-options"></a>
+
+#### Remembered panel options
+
+The app remembers the options you set on a panel, per panel type: a PSTH's
+**Y limits** *Shared by rows*, its stack spacing, a raster's **Tick width**,
+every option of the Options section (and the first-spike and latency box
+windows). A new panel of that type starts from them, over the type's
+defaults: one from **New panel...** (its window's key parameters show them)
+and so the first panel of a figure from **Add**. They are a preference of
+yours, kept with the app's (`PanelOptions`), not part of any config: the
+panels you have keep their options, and a config opened elsewhere is drawn
+as saved. Only what you set is remembered (the other options keep the
+type's defaults), and only by editing a panel: a panel added, removed or
+given another type, Undo and Redo remember nothing, and a panel whose type
+changes (**Type**) keeps its own values, not the remembered ones (it is not
+new).
+
+Options that name things of one dataset or one figure are left out: a
+raster's sort by an event (and that event), the trial group shown (**Group
+shown**) and a spectrum's or coherence's recording range. A sort by a trial
+parameter (**Sort rows by**) and a tuning curve's **Parameter** and
+**Series** are remembered, but a new panel takes them only when the active
+dataset has that parameter; elsewhere they start blank. A remembered value
+the type no longer has, or of another kind (a preference written by older
+code), is not used.
+
+**Edit → Reset panel options to defaults** gives the selected panel its
+type's default options (its layers, place, title and note stay), as one
+step of the undo history (*Undo Reset panel options*), and forgets what is
+remembered for its type, so the next new panel of the type starts from the
+defaults too. **Edit → Forget remembered panel options** forgets every
+type's at once; it changes no panel. A script's `onNewPanel(Type=...)` uses
+the type's defaults unless it passes `Remembered=true`.
+
+<a name="picking-a-color"></a>
+
+#### Picking a color
+
+Every color field of the editor has a swatch at its right: a layer's
+**Color** and an event's **Mark color**, a raster's **Colors** (ticks,
+bands), an event-trace panel's **Bar outline** and **Baseline**, a text
+note's **Colors** (text, ground), an overlay's **Color**, **Fill** and
+**Outline**, the Appearance's **Group colors** and the error band's **Band
+fill** and **Band edge**, and the **Color** of the First-spike latency and
+Latency box plot windows. The swatch shows the field's color (a word such as
+*groups*, *auto* or *none*, which names no one color, shows *...*) and is
+grayed with the field. Click it to open MATLAB's color chooser
+(`uisetcolor`) on that color: the color picked goes into the field as
+`#rrggbb`, as if typed, one step of the undo history named after the row
+(*Undo Colors*); Cancel changes nothing. The field still takes a name
+(*red*, *gray*), a code or a word typed. The swatch is `private/colorSwatch`
+(`syncColorSwatches` keeps it in step); the chooser is the app's
+`ColorPicker` property (`@uisetcolor`; the tests put a function of their
+own in its place, as the chooser is modal).
+
+#### Sessions in the Figures tab
+
+The **Sessions** section of the editor (in the FIGURE supersection, above the Arrangement; collapsed until opened, no key)
+makes the selected figure a *session figure*: drawn **once across several
+datasets** instead of once per dataset, an observation computed on every
+session and each panel's layers merged, a color per session or subject. The model, the
+matching and the merge are under
+[Session figures](Analysis-Configs#session-figures). The rows:
+
+| Row | Effect | Config field |
+| --- | --- | --- |
+| **Across sessions (one figure over several datasets)** | ticked, the figure is a session figure: Generate and Run draw it once across the datasets and write it to the sessions folder; the Export tab's Run no longer draws it per dataset | `sessions.enabled` |
+| **Datasets** | *The ticked datasets* (those ticked to run on the Data tab) or *These datasets*, a list of their own. **Generate selected figure** draws across the listed datasets whether or not they are ticked; the Export tab's **Run** still needs at least one ticked dataset before any session figure runs | `datasets` |
+| **Keys**, **Pick...** | with *These datasets*: the keys (read-only), and the window that picks them from the scanned datasets (**Use**, **Name**, **Subject**, **Date**, **Key**, pre-ticked from the figure's keys: [Picking the datasets](#picking-the-datasets-and-editing-the-mapping)). **OK** writes the keys, and the observation list and the preview follow; **Cancel** changes nothing | `datasetKeys` |
+| **Figures** | *One for all the sessions* or *One per subject* | `facet` |
+| **A color per** | *Session*, *Subject (its sessions averaged)* or *Nothing (all sessions averaged)* | `series` |
+| **Colors** | *The design's palette*, or *By date (sequential)* | `colorOrder` |
+| **Show each session faintly under its mean** | with a color per subject or one mean: each session's own trace, pale | `showMembers` |
+| **Error band** | with a color per subject or one mean: *mean ± SEM*, *mean ± SD*, *95% CI* (Student's *t*; Statistics and Machine Learning Toolbox, else 1.96 × SEM) or *None* | `error` |
+| **Units matched by** | for a unit observation: *Site* (the unit's recording channel; a session with several units on it draws the first in probe order) or *Mapping* (a table names each cell's units). A channel observation matches by recording channel and the dataset one needs no match, so the row hides | `match` |
+| **Mapping file**, **Browse...**, **Edit...** | with *Mapping*: the CSV, the file dialog and the table editor ([below](#picking-the-datasets-and-editing-the-mapping)), for the figure (its columns are the keys the figure lists, or the ticked datasets'; saving sets the box and sends the preview *Out of date*) | `mappingFile` |
+| **Min. sessions** | an observation is drawn only when at least this many sessions hold it, and each figure of a trial group only when at least this many hold that group | `minSessions` |
+| **Trial groups** | *Pool them (a color per session)*, *A figure per group* or *Combine (a line style per group)* ([trial groups](Analysis-Configs#trial-groups-in-a-session-figure)) | `trialGroups` |
+
+A gray note under the rows says what Generate and Run draw it for (*each
+recording channel with a unit (a site)*, *each cell of the mapping file*, *each
+recording channel* or *the datasets together*) and which of the figure's panels
+are not merged across sessions. With **Across sessions** unticked only the box
+shows; ticked, every row does (the keys with *These datasets*, **Units matched
+by** for a unit observation, the mapping rows with *Mapping*), the error band
+and the faint sessions are enabled unless there is a color per session, and
+the Observations section's **Per trial group** row hides (the trial groups
+follow **Trial groups**).
+
+**The preview.** A session figure ignores the active dataset: the **Dataset**
+drop-down is grayed out and the figure is drawn over the ticked (or listed)
+datasets.
+
+- The **Observation** list holds what is matched across them, each entry ending
+  *(across 3 sessions)*, and the count line says how many (*"12 sites matched
+  across 2 sessions (at least 1 each)"*; for a dataset figure *"The datasets
+  together: one figure across 2 sessions."*; with no dataset ticked or listed, it
+  asks you to tick some). A list that cannot be matched (an unreadable mapping
+  file) says why there and in the preview.
+- **Preview**, or a pick in the list, computes that observation on every
+  session and merges it (`EphysAnalysisRunner.computeSessionFigure`), with the
+  card and its **Cancel** as for any preview. An **edit does not recompute** it
+  (the sessions are all read): the preview goes *Out of date* and says *"A
+  figure across sessions computes every session: press Preview to draw it."*
+  The Auto box does not apply to it. Unticking (or ticking) a dataset on the Data tab,
+  when the figure draws across *The ticked datasets*, builds its observation list
+  again for the datasets ticked now and marks a drawn preview *Out of date* (it was
+  drawn over the old datasets, and the kept figures are forgotten).
+- **Figure:** a drop-down at the right end of the line under the preview, shown
+  when the observation makes several figures (one per subject, or per trial
+  group), picks which of them is drawn. They are all kept, so picking another
+  draws it without computing; the pick is kept by its label through the next
+  Preview. The kept figures are forgotten, and the drop-down hidden, when
+  another figure is selected or this one is edited, so an entry never redraws
+  a result that is no longer current (press **Preview** again). A figure that
+  could not be made (too few sessions drew it, or hold the trial group) is
+  *Cannot draw*, with the reason.
+- The line under the preview reads *"card, site ch 7 -320 µm across sessions: 3
+  merged, 1 skipped (SYNTH-02 2026-09-09: no site ch 7  -320 µm here) (4.2 s);
+  right-click to change colors, lines and fonts"*. The right-click editor
+  works as for any figure.
+- A panel type that cannot be merged (probe map, unit correlation map, power
+  spectrum, spectrogram, coherence) is noted in the preview and the rest of the
+  figure is drawn; Validate refuses such a figure and Plan and Run skip it as a whole.
+  An event-trace panel is merged: it draws every session's epochs (overlaid, or
+  a sub-row each), the sessions (or subjects) as its groups.
+
+**Generate and Run.** **File → Generate selected figure** draws the selected session figure as
+`run(SessionFigures=<id>)`, with no per-dataset figures or report: a
+page per matched observation (or per figure of a facet and trial group) into
+`Export.SessionsFolder`, named as a figure's observations are, with `{Name}`
+the facet (a name this run already wrote gets `_2`, `_3`, ...). With *These
+datasets* it draws across the listed ones whether or not they are ticked (it
+says so when none is scanned). The status bar reads *"Generated card across the
+sessions: all: 12 observation(s); 24 file(s) in D:\EPHYS\...\sessions"*, with an
+entry per facet (and trial group), such as *"SYNTH-01: 12 observation(s),
+SYNTH-02: 9 observation(s); 36 file(s) in ..."*, followed by
+*"; not drawn: ..."* with what was skipped or failed and *"; card is off, so it
+was switched on for this run only"* when it was. The Export tab's results table
+gets a row per figure (`Dataset` `sessions: all`, a subject, or a subject and
+trial group; `Kind` `figure`; `<n> observation(s)`), and **Open figure
+folder**'s tooltip names the sessions folder. The Export tab's **Plan** lists a
+row per session figure and facet, and **Run** draws the enabled session figures
+after the datasets' own figures.
+
+#### Picking the datasets and editing the mapping
+
+**Pick...** opens a window over the scanned datasets in date order: a table
+of **Use**, **Name**, **Subject**, **Date** and **Key**, pre-ticked from the
+figure's keys, with **All** and **None**. **OK** writes the keys (and
+the **Keys** box) and the figure goes *Out of date*; keys the scan
+lacks are dropped, and the window says how many. **Cancel** leaves them.
+
+**Browse...** picks the mapping file; **Edit...** opens it in a table, a
+row per cell. The window's columns are `cell` and one column per included
+dataset, headed by its key: the keys the figure lists, or, with *The
+ticked datasets*, the ticked ones in date order. Type a cell's name and,
+under each dataset, the unit id(s) it has there (a number, or `3 7` for two
+units that are averaged; blank when the cell was not found). **Add row**
+adds an empty cell, **Remove row** drops the rows of the selected fields,
+**Save** writes the CSV and **Cancel** discards the edits. **Save** refuses a
+row with ids but no name, and two rows of one name, and leaves the window
+open. Columns of other datasets that the file already holds are kept, matched
+to the rows by cell name (a cell renamed here loses its ids in those
+columns). An empty **Mapping file** box asks for a path first
+(`unit_mapping.csv` beside the config is offered). Saving sets the box and
+sends the preview out of date. The format:
+[Unit mapping CSV](File-Formats#unit-mapping-csv).
+
+#### Probe layout in the Figures tab
+
+The **Probe layout** section of the editor (in the FIGURE supersection, below
+Sessions; collapsed until opened, no key) makes the selected figure a *probe
+figure*: drawn **once per dataset**, every unit (or channel) it observes a
+small *tile* of all the figure's panels, on the figure's grid, at that unit's
+site on the probe. To lay out a figure you also want page by page, **Duplicate**
+it and tick **On the probe** on the copy. The layouts, the overlap strategies
+and what a page holds are under
+[Probe figures](Analysis-Configs#probe-figures). The rows:
+
+| Row | Effect | Config field |
+| --- | --- | --- |
+| **On the probe (every unit or channel at its site, one page per dataset)** | ticked, the figure is a probe figure: the preview, Generate and Run draw one page per dataset with every tile on it | `probe.enabled` |
+| **Layout** | *Schematic (rows of sites)*: each shank a column, its sites in rows equally spaced, the depth written at the rows, so the tiles never overlap; *Physical (µm)*: the tiles where the sites are, sized from the site pitch | `layout` |
+| **Overlap** | physical: *Slide apart along the shank* (in order, a leader to the site), *Lanes beside the shank*, *Shrink the tiles* or *Allow* | `overlap` |
+| **Lanes** | with *Lanes beside the shank*: how many lanes each shank's tiles alternate across | `lanes` |
+| **Shanks** | the shanks (kcoords) whose sites are laid out, a list as the Observations section's **Shanks** (`1 2`, `1:3`); blank = all | `shanks` |
+| **Channels** | the recording channels whose sites are laid out, likewise; blank = all | `channels` |
+| **Depth range (µm)** | the probe y kept, `lo hi` (lo below hi); blank, or anything else, = all | `depthRange` |
+| **Max tiles** | the most tiles on the page: more observations keep every k-th in probe order | `maxTiles` |
+| **Per site** | the most units drawn on one recording channel's site (the first in probe order) | `maxPerSite` |
+| **Tile width**, **Tile height** | a tile's share (0.1-1) of its column's width and of its row's height (physical: of the median site pitch); a value under 0.1 set in the config is kept until the spinner is changed | `tileWidth`, `tileHeight` |
+| **Tile scale** | physical: multiplies the tiles' size | `tileScale` |
+| **Labels** | each tile's label: *Short* (the unit's short label, *ch 7*), *Full* (the observation's label) or *None* | `labels` |
+| **Shared y** | every tile's panel of one id on one y range | `sharedY` |
+| **Scale tile** | the bottom-left tile keeps its ticks and axis labels, as the page's scale | `scaleTile` |
+| **Show sites** | the shanks and their sites drawn pale behind the tiles | `showSites` |
+| **Leaders** | physical: a line from a moved tile to its site | `leaders` |
+
+A gray note under the rows says what the active dataset gives: *"23 tiles: 23
+units on 2 shanks; 3 left out (1 without a position, 2 over 3 per site)."*
+(`figureProbeTiles`; also *outside the shanks, channels or depth range* and
+*over 64 tiles*), *"Scan and pick a dataset to count the tiles."* before one is
+open, or why they cannot be counted. With **On the probe** unticked only the box
+shows; ticked, every row does, **Overlap**, **Tile scale** and **Leaders** enabled
+with *Physical* and **Lanes** with *Lanes beside the shank*, and the
+Observations section's **Per trial group** row hides (a probe figure has no
+trial-group pages). **On the probe** and the Sessions section's **Across
+sessions** exclude each other: one ticked grays the other out. Each row is a
+named edit: *Undo Probe layout* for the box, *Undo Probe layout: Max tiles* for
+a row.
+
+**The preview.** The **Observation** list holds one entry, *"the probe: 23
+units on 2 shanks"*, and the count line reads *"Laid out on the probe: 23
+tiles; 3 left out (1 without a position, 2 over 3 per site)."*; **<** and **>**
+are off, and the entry has no star or note (the toggles beside it are off). A
+dataset where nothing has a site laid out lists none and the preview says so.
+**Preview** computes every tile on the active dataset
+(`EphysAnalysisRunner.computeProbeFigure`): the card counts them, *"Computing
+tile 3/23 (su12  ch 7  -320 µm) on subj1_day1 ..."*, and its **Cancel** stops
+between two tiles. What earlier previews computed is taken again (the figure's
+epochs are one step every tile shares, and a look-only edit computes nothing).
+The page is then drawn whole (`renderFigure` hands it to `renderProbeFigure`),
+and the line under the preview reads *"Probe card on subj1_day1: 23 tiles, 3
+left out (4.2 s); right-click to change colors, lines and fonts"*. The
+Auto box applies as for any figure: a probe figure that took
+`AutoPreviewSeconds` or more waits for **Preview**. The selected panel is not
+outlined (it is in every tile). **Open in window** draws the page at its export
+size (as tall as its rows of tiles need); **Export preview** writes it as a run
+does, named with `{Unit}` *probe*; **Export code** writes the code for the
+whole page, no observation picked. The Export tab's **Test report** is off for
+a probe figure.
+
+**Generate and Run.** **File → Generate selected figure** draws a probe figure
+as any figure, one page per ticked dataset holding every tile, into the Export
+folder; the status bar reads *"Generated Probe card: 2 pages (46 tiles) on 2
+dataset(s), 2 file(s) in D:\EPHYS\..."*, and the results table's row says
+*"23 tile(s)"*. A dataset without a probe map, or where nothing has a position
+on it, is skipped with why.
+
+### Epoch diagram
+
+The epoch diagram draws how an event reference, epoch window and trial
+selection cut the active dataset into epochs. It gets the epochs from
+`epochTable`, as `figureCompute` does, so they are exactly the figure's
+epochs. It redraws on every edit, on a change of the active dataset, and
+when a config is opened. It shows in two places:
+
+- the [Alignment tab](#alignment-tab) draws it right of the epoch count,
+  for the defaults;
+- **Epoch Diagram**, under the Epoch window in the figure editor, opens it
+  in a window for the selected figure (`onShowEpochs`): the figure's own
+  values or the defaults, the baseline windows of its panels, and what it
+  drops; a figure with no panel aligned to events says it has no epochs.
+  The window is not modal: it stays above the app while you edit, follows
+  a change of figure, and closes with the app.
+Top to bottom:
+
+| Part | What it shows |
+| --- | --- |
+| heading | the figure and the dataset, and whether the event, window and selection are the figure's own or the defaults |
+| the rule | in words, e.g. *Time 0 is the first Stim onset in each trial. Each epoch runs from 0.2 s before it to 0.8 s after it. Trials kept: pairing ok; grouped by Depth.* |
+| the count | how many epochs there are, from how many trials. It also gives how many trials the selection leaves out, and how many events are dropped and why: no stop event, outside the recording, or touching an artifact period; and how many were left out before, for lacking the **Shift by** value or because their sequence did not follow. When there are no epochs, the count is red and says why |
+| **The recording** | a stretch of the recording, one row per digital line involved, each drawn as its TTL trace: **Trials** (each trial in its group's color, or blue without groups; the ones the selection leaves out gray), the event's line (**▲ event**) and the stop event's line (**▼ stop**). With an event **Sequence**, every line of it gets a row (*· sequence*), ▲ sits on the step time 0 is aligned to, and ○ marks where the sequence starts, joined to the ▲ by a dotted line. ▲ marks the edge each event is picked at. A line in the event's group color runs through every row at time 0. An event moved by **Offset** or **Shift by** has an arrow from its edge to time 0. The stop event is ▼ with a dotted line. Each epoch's window is shaded across the rows and drawn as a bar on the **Epochs** row, numbered `#1`, `#2`, ... as the figure numbers them. An epoch the figure drops is gray and dashed, with ✕ and the reason. Under each bar is the baseline; on the event's line, the **Time range** searched (yellow); behind everything, the artifact periods (red; paler when shorter than the selection's **at least (s)**, so they exclude nothing) and the stretches outside the recording (gray). A legend under the axes names each mark |
+| **Aligned to the event** | the same epochs, one row each, on the time from their event: the window, the event's line as the epoch sees it, the stop event (▼) and the baseline, with dashed lines at *pre* and *post*. This is what the figure stacks and averages |
+| **◀ Previous**, **Next ▶**, **Show** | step through the events, and set how many to draw at a time (5 by default). The axes' toolbars zoom and pan |
+
+A value that gives no epochs is reported in red, and the lines are still
+drawn, so you can see why. Examples: a fixed window with *pre* after
+*post*, a line the dataset lacks, or a scope it cannot use.
 
 ### Export tab
 
@@ -282,13 +1718,13 @@ its **Remembered** tab lists both sets and forgets rules. See
 
 | Control | Meaning | Default |
 | --- | --- | --- |
-| **Write figure files** | export each plot's pages (`Enabled`) | on |
+| **Write figure files** | export each [figure's](#figures-tab) observations (`Enabled`) | on |
 | **Formats** | any of `png`, `eps`, `svg`, `pdf` | png, svg |
 | **Folder**, **Browse...** | a folder pattern with `{OutputFolder}` (each dataset's output folder), `{OutputRoot}`, `{Root}`, `{Name}`, `{Date}` | `{OutputFolder}\analysis` |
-| **File names** | a file-name pattern with `{Name}` `{Plot}` `{Kind}` `{Group}` `{Unit}` `{Index}` `{Date}`. A paged plot adds `_p<page>` unless the pattern tells its pages apart ([Exported figure names](File-Formats#exported-figure-names)) | `{Name}_{Plot}` |
+| **File names** | a file-name pattern with `{Name}` `{Plot}` `{Kind}` `{Group}` `{Unit}` `{Index}` `{Date}`. A figure writes a file set per observation ([Exported figure names](File-Formats#exported-figure-names)): `{Plot}` is its id, `{Unit}` the observation's short label (`su12`, `ch7`, `dataset`), `{Index}` its number, and `_<Unit>` is added when the pattern names neither ([Figures in an export](Analysis-Configs#figures-in-an-export)) | `{Name}_{Plot}` |
 | **Dpi (png)** | the PNG resolution | 150 |
 | **Overwrite existing** | off: a page whose files all exist is not written again | on |
-| **Size (cm)** | the figure's width and height (a page of many tiles is made taller) | 18 × 12 |
+| **Size (cm)** | the figure's width and height (a page of many tiles is made taller, and a figure's page grows with its rows: 3.5 cm each plus 2 cm); a figure with a [size of its own](#the-page-a-figure-is-exported-on) keeps that | 18 × 12 |
 
 **Report** (config `Report`):
 
@@ -298,211 +1734,295 @@ its **Remembered** tab lists both sets and forgets rules. See
 | **Title** | `{Name}` = the config's name, `{Date}` = today | `{Name}` |
 | **Folder**, **Browse...** | folder tokens as above | `{OutputRoot}\analysis` |
 | **File name**, **One per dataset** | `.html` / `.pdf` is added; one report per dataset is named `<FileName>_<dataset>` | `analysis_report`, off |
-| **HTML images**, **Dpi** | PNG (base64) or inline SVG in the HTML; the PNG resolution | png, 110 |
-| **Summary tables**, **Plot parameters**, **The config** | what the report holds besides the figures | all on |
+| **HTML images**, **Dpi** | PNG (base64) or inline SVG in the HTML; the PNG resolution, for a page whose PNG the figure files do not hold (with png ticked above, the HTML embeds that PNG, at its dpi, rather than write the page again) | png, 110 |
+| **Summary tables**, **Figure parameters**, **The config** | what the report holds besides the figures | all on |
+| **Order** | *By figure (a figure's units together)*: each figure with all its observations in turn; *By unit (a unit's figures together)*: each unit, channel or the dataset under a heading, with all the figures drawn for it in turn ([Report order](Analysis-Configs#report-order)) | by figure |
+| **Per page**, paper, orientation | figure pages on one sheet, 1 to 16; *Letter* or *A4*; *Best fit*, *Portrait* or *Landscape*. 1 gives each page its own, at the size it was drawn. More puts up to that many on each sheet of the PDF, in the rows and orientation that draw them largest, all at one scale and never enlarged, and sets them side by side in the HTML ([Figures per page](Analysis-Configs#figures-per-page)) | 1, Letter, Best fit |
 
 **Running**:
 
 | Button | Effect |
 | --- | --- |
 | **Validate** | lists the config's issues (Section, Field, Severity, Message) in the table; errors stop a run |
-| **Plan** | one row per ticked dataset and plot (Dataset, Plot, Kind, Source, Enabled, Reason): whether it will run, and why not ([skip reasons](#why-is-my-plot-skipped)). Cheap: no signals or spikes are loaded |
-| **Run** | validates, then runs every enabled plot on every ticked dataset with a cancelable progress dialog: compute, export, report. A failing plot is an error row and the rest still run |
-| **Cancel** | stops before the next plot; the plots left are *cancelled* |
-| **Open report**, **Open figure folder** | after a run: the report files written, and the first dataset's figure folder |
+| **Plan** | one row per ticked dataset and [figure](#figures-tab) (Dataset, Subject, Date, Plot, Kind, Source, Enabled, Reason): `Plot` its id, Kind `figure`, Source what it is drawn for (`unit`, `channel` or `dataset`), Enabled whether it will run, and the Reason, why not ([skip reasons](#why-is-my-figure-skipped): no sorted units, no LFP extract, no line X, ...); then one row per [session figure](#sessions-in-the-figures-tab) (Dataset `sessions: all`, or `sessions: <subject>`; a figure with *Across sessions* ticked is listed there and not per dataset). Every figure is listed, enabled or not. Cheap: no signals or spikes are loaded, so a unit filter or channel list that leaves nothing to draw shows only when the figure runs. The status bar counts the rows that will draw: *"Plan: 4 of 6 figure run(s) and 2 of 2 session figure run(s) will draw."* (a row whose Dataset starts `sessions: ` is a session figure run; the session part is left out when the plan lists none) |
+| **Test report** | a spot check of one unit (or channel): every enabled figure of the active dataset, drawn for the unit or channel picked over the Figures tab's preview only, and the figures of the dataset for the dataset, as an HTML report in a temporary folder that opens in the browser, in the report's **Order**; no figure files ([Figures tab](#figures-tab), **Test report**; **Ctrl+U** there). Off without a dataset or an observation picked, for a figure across sessions or on the probe, and while a run goes |
+| **Run** | validates, then runs every enabled figure on every ticked dataset, and then every enabled [session figure](#sessions-in-the-figures-tab) over them, with a cancelable progress dialog: compute, export, report. A figure is drawn once per observation (a unit, a channel or the dataset), a page each, and the dialog names the observation (`<dataset>: <figure> (3/12)`) and, once 1% of the run is done and 5 s have passed, the time left (`<dataset>: <figure> (3/12) · about 4 min left`); writing the report shows its sections and pages (*Writing the report: page 3/12*) in a share of the run of its own. A failing figure is an error row and the rest still run. **File → Generate selected figure** is this run for one figure alone, with no report ([Figures tab](#figures-tab)); its rows land in this table |
+| **Workers** | right of **Cancel**: how many process workers draw and write a run's pages (Parallel Computing Toolbox; `EphysAnalysisRunner.Workers`). They start once a run has 20 pages, which takes about half a minute once, and stay open for the next runs; the figures are computed here meanwhile, and the dialog shows `<dataset>: <figure> drawing page 3/12` while it waits for them. 0 draws every page in this MATLAB. Each worker takes about 1-2 GB of memory. 4 by default, remembered (preference `ReportWorkers`) |
+| **Cancel** | stops before the next figure observation; what is left (the rest of that figure's observations too) is *canceled*. It also stops a Generate selected figure, which is a run, and the Figures tab's **Redraw All** |
+| **Open report**, **Open figure folder** | after a run: the report files written, and the first dataset's figure folder. After a run with session figures the button's tooltip names the sessions folder (`Export.SessionsFolder`) too; the button itself still opens the first dataset's folder |
 
-The results table has one row per dataset and plot: `Dataset`, `Plot`,
-`Kind`, `Status` (`done`, `skipped`, `error`, `cancelled`), `Message`,
-`Files`, `Seconds`. The label above it counts each status.
+The results table has one row per dataset and figure: `Dataset`, `Subject`,
+`Date`, `Plot`, `Kind`, `Status` (`done`, `skipped`, `error`, `canceled`), `Message`,
+`Files`, `Seconds`. A figure's row has `Kind` `figure` and, when it is done,
+`<n> observation(s)` as its `Message` and every observation's files in `Files`;
+it is `skipped` with the reason, or with `no observation` when its unit filter or
+channel list leaves nothing. The label above it counts each status. A session figure's
+rows read `sessions: all` (or `sessions: <subject>`, or `sessions: <subject> /
+<trial group>`) in the `Dataset` column, with the Subject and Date blank, and
+list its figure files and, with `Export.Data.Enabled`, its data file.
 
 ### Log tab
 
 What the scans, previews and runs reported, one time-stamped line each
-(the last 2000 lines are kept): the datasets found, each plot done with its
-file count and time, the plots skipped with the reason, failures with the
+(the last 2000 lines are kept): the datasets found, each figure done with its
+file count and time, the figures skipped with the reason, a version 1 config's migration notes, failures with the
 error, and the report files written.
 
-## Plot kinds
+### Favorites
 
-The eight kinds of `EphysAnalysisConfig.plotKinds()`; the first layout
-listed is the default.
+A plain star (on or off) marks a dataset, a channel or a sorted unit you want
+to find again. Stars are kept **beside the data**, one small file per dataset,
+`<Name>_favorites.json` in its output folder (where its `<Name>_*.mat` outputs
+are; [the file](File-Formats#favorites-name_favoritesjson)), so they travel
+with the data to the lab's share, another PC or another user, and the config
+holds none. **Scan** reads them; each toggle writes its file at once.
 
-| Kind (label) | Sources | Layouts | Windows | Baseline modes |
-| --- | --- | --- | --- | --- |
-| `psth` (PSTH) | units, detected | grid, overlay | fixed | none, subtract, zscore, percent, auroc |
-| `raster` (Raster) | units, detected | grid | fixed | none |
-| `evoked` (Evoked potential) | LFP, MUA, SPIKE, AUX | stack, butterfly, grid | fixed | none, subtract |
-| `rate` (Firing rate) | units, detected | bar, box, points | fixed, between | none, subtract, ratio, zscore |
-| `tuning` (Tuning curve) | units, detected | grid, overlay | fixed, between | none, subtract, ratio, zscore |
-| `heatmap` (Heatmap) | all six | groups | fixed | spikes: as the PSTH; signals: none, subtract |
-| `probemap` (Probe map) | units, detected | shanks | no alignment | none |
-| `corrmap` (Unit correlation) | units, detected | groups | fixed, between | none, subtract |
+| Where | What it stars |
+| --- | --- |
+| Data tab, **★** column | the dataset of that row |
+| **☆** right of **Dataset** (Alignment and Figures tabs) | the active dataset |
+| **☆** right of **Observation** (Figures tab) | what the preview shows: a sorted unit, a channel (a detection channel is starred as its recording channel, so the star shows on its LFP, MUA and SPIKE channels and on its detections alike), or the dataset for a figure of the dataset |
 
-How each is computed: [Compute](Analysis-Scripting#compute).
+A unit's star belongs to the **sort** it was set on: the file records the
+sorting folder (relative to the output folder) and the size of its
+`spike_times.npy` with the cluster ids. When the dataset is sorted again --
+into another folder, or over the same one with other spike times -- the old
+stars stay in the file but mark none of the new sort's units, so a star never
+jumps to another unit; curating in phy keeps `spike_times.npy`, so units it
+leaves alone keep their stars (merged or split units get new ids and none).
 
-### PSTH
+Starred items start with **★** in the Dataset and Observation drop-downs and
+are ticked in the Data tab's **★** column. **Favorites** (Alignment and Figures
+tabs) lists every star of the scanned datasets, in dataset order: *subj1_day1*,
+*subj1_day1 · channel 5 · 850 µm*, *subj1_day1 · unit 12 · su · ch 5 · 850 µm*.
+A unit's class, channel and depth and a channel's depth show once its dataset
+has been opened this session (its units and probe map are then in memory;
+nothing is read just to label the list), so a dataset not opened yet lists
+*subj1_day1 · unit 12* until you open it. Type in the filter field
+left of it to narrow the list as you type (every word must appear, in any
+case: *day2 unit*). Picking an entry makes its dataset active; a unit or
+channel is then picked in the Figures tab's **Observation** list when the
+selected figure observes that kind -- drawn at once on the Figures tab, waiting
+for it from the Alignment tab -- otherwise the status bar says why it is not
+(the figure observes something else, or its Observations filter leaves it out).
 
-The peri-event firing rate per unit, groups overlaid, with a raster above
-each unit.
+A figure across sessions marks a matched observation **★** when it is starred
+on any of its sessions (for a site, any unit on it). **Starred only** in the
+Observations section draws a figure for the favorites alone, and the report
+captions say how many observations are starred (*12 observations (sorted
+units; 3 starred)*) or that the figure keeps the starred only.
 
-![A PSTH grid: one tile per unit, a raster above each, groups by Depth](images/analysis-example-psth.png)
+A dataset whose output folder cannot be written (a read-only share, a folder
+that is gone) keeps its stars as they were: the toggle goes back and the status
+bar and the Log say why. A favorites file that cannot be read gives no stars
+and is never written over (the Log names it). Reports and data exports carry
+the stars ([Favorites in exports](Analysis-Scripting#favorites-stars)). Scripts
+read and set them with `DatasetFavorites`. The pipeline app does not show them
+yet.
 
-- **Bin** (10 ms by default) is the bin width. The bins are whole
-  multiples of it from the event, half-open, and the window shrinks to the
-  whole bins inside it (the caption says so).
-- **Smooth** is the SD of a Gaussian applied to each epoch before
-  averaging, renormalized at the window's edges (10 ms by default; 0 = off).
-- **PSTH as** `bar` draws one bar per bin, `line` a trace through the bin
-  centres; **Filled** fills the bars or the area under the line (half
-  transparent where groups overlap unless the opacity is set). The SEM band
-  is drawn behind either.
-- Layouts: `grid` is one tile per unit (**Tiles per page** per page);
-  `overlay` is one panel with the mean over units (± SEM across units).
-- **Normalize**: *unit peak* divides a unit's PSTHs by their largest
-  absolute value over every group, *group peak* each PSTH by its own. **Stack groups**
-  draws one row per group instead of overlaying them.
-- Baseline: `subtract`, `zscore` or `percent`, per group from the spikes
-  counted in the baseline window (which may lie outside the plotted
-  window), or `auroc`: the curves become the auROC of each window against
-  the baseline, drawn from 0.5 on a 0-1 axis, with each unit's call (up,
-  down, n.s.) in its title ([auROC](Analysis-Scripting#auroc)).
-- **Mask after the stop event** drops each epoch's bins from its stop
-  event on, so the mean covers only the epochs still going. **Stop marks**
-  draws a dashed line at each group's mean stop time and a dot on each
-  raster row.
+### Notes
 
-### Raster
+A note is free text you keep with a dataset, a channel or a sorted unit: what
+went wrong in the session, why a channel is noisy, what a unit looked like.
+Like the stars, notes are kept **beside the data**, one small file per dataset,
+`<Name>_notes.json` in its output folder
+([the file](File-Formats#notes-name_notesjson)), so they travel with the
+data and the config holds none. **Scan** reads them; the notepad writes them.
+They are not phy's notes: the pipeline app's Review tab writes those into
+`cluster_notes.tsv`, a file of the sort's own.
 
-One raster per unit: epochs as rows, sorted by group, then by **Sort raster
-by**, then by time, each group on a pale band of its colour. Paged like the
-PSTH grid.
+| Where | What it opens |
+| --- | --- |
+| Data tab, **✎** column | the note of that row's dataset (the row becomes the active dataset) |
+| **✎** right of the **☆** of **Dataset** (Alignment and Figures tabs) | the active dataset's note |
+| **✎** right of the **☆** of **Observation** (Figures tab) | the note on what the preview shows: a sorted unit, a channel (a detection channel's note is its recording channel's), or the dataset for a figure of the dataset |
 
-![Rasters of several units, epochs sorted by Depth](images/analysis-example-raster.png)
+Each opens the **notepad**, a small window that stays above the app. It names
+what the note is on (*subj1_day1 · unit 12*), holds the note in a text box and
+says under it where the note is kept and when it was last written. It follows
+the button that opened it: pick another dataset, or another observation (with
+**<** and **>** too), and it moves there, so you can step through the units of a
+dataset writing a line on each. The note is written when you leave the box,
+press **Save** (or Ctrl+S), move to another note or close the window (or Esc):
+nothing is lost by moving on. Empty the box to remove a note.
 
-### Evoked potential
+A unit's note belongs to the **sort** it was written on, as a star does: a new
+sort shows none of the old notes on its units, but keeps them in the file, and
+**Search notes** still finds them. A button with a note is **yellow**, with the
+note's first line in its tooltip; datasets, units and channels with a note
+show **✎** in the Dataset and Observation drop-downs (after any **★**), and the
+Data tab's **✎** column marks the datasets.
 
-The event-locked average of an LFP / MUA / SPIKE / AUX extract (µV; AUX in
-volts). Baseline `subtract` takes each epoch's mean over the baseline
-window off it, per channel; the baseline is taken from the epoch's own
-samples, so its window must overlap the plotted window.
+**Search notes** (the toolbar) opens a window over every note of the scanned
+datasets: on them, their channels and the units of their sorts. Type in its
+search field and the list keeps the notes holding every word, in any case, in
+the dataset's name, what the note is on (*unit 12*) or its text, as you type.
+The **Note** column shows the line holding the first word; pick a row to read
+the whole note under the list. **Go to** (or a double-click) opens the note's
+dataset: it becomes the active dataset, and a unit's or channel's note picks
+that unit or channel in the Figures tab's **Observation** list when the figure
+selected there observes that kind (as **Favorites** does; the status bar says
+why not, otherwise). A note on a unit of an older sort goes to its dataset only.
+**Edit note** opens the note picked in the notepad, which then stays on it.
 
-- `stack`: one panel, the channels stacked in probe order, the groups in
-  their colours.
-- `butterfly`: one tile per group, every channel overlaid, coloured by
-  that order.
-- `grid`: one tile per channel (paged), the groups overlaid with SEM bands.
+A note that cannot be written (a read-only share, a folder that is gone) stays
+in the notepad's box, and the line under it says why; closing the window then
+asks for a second close before the text is dropped. A notes file that cannot be
+read cannot be edited (the Log names it) and is never written over. Scripts
+read and write notes with `DatasetNotes`.
 
-Time 0 of each epoch is the signal's sample nearest the event (the
-`"event"` onset rule, as in the epoch export). Epochs whose window leaves
-the signal, or that hold non-finite samples, are dropped.
+## Panel types
 
-### Firing rate
+A figure's panels are of the thirteen types of `EphysAnalysisConfig.panelTypes()`;
+the Figures tab's **New panel** window offers all of them, each with a small
+representative plot, and the Options
+section shows the rows of the selected panel's type
+([Options](#figures-tab) above).
 
-Each unit's rate in each epoch window, units along x in probe order, groups
-side by side. `bar` is the mean ± SEM, `box` a box plot of the epochs,
-`points` every epoch as a dot (with a fixed jitter) and the mean as a bar.
-This kind takes **between** windows, e.g. `RespWindow` onset to offset:
-set the line in the plot's *Event reference* and the stop event in its
-*Epoch window*. The baseline modes normalize: `subtract` takes each epoch's
-own baseline rate off its rate, `ratio` divides by the unit's mean baseline
-rate, and `zscore` is (rate − mean baseline) / SD of the unit's baseline
-over all epochs.
+| Type (label) | Draws |
+| --- | --- |
+| `raster` (Raster) | a row per epoch for the observed unit, by trial group, with event marks |
+| `psth` (PSTH) | the peri-event rate per trial group, overlaid or stacked, with an auROC baseline option |
+| `continuous` (Continuous signal) | the epochs' mean of each LFP, MUA, SPIKE or AUX channel, with an error band |
+| `heatmap` (Heat map) | units or channels (or one unit's epochs) by time in color |
+| `waveforms` (Unit waveforms) | the observed unit's waveform, or every unit at its place on the probe |
+| `probemap` (Probe map) | a value per probe site |
+| `corrmap` (Unit correlation) | the pairwise correlation of the units' per-epoch rates |
+| `rate` (Firing rate) | the rate in each epoch window per trial group: bars, boxes or points |
+| `tuning` (Tuning curve) | the rate against a trial parameter, a curve per series |
+| `spectrum`, `spectrogram`, `coherence` | multitaper power, spectrogram and coherence (Chronux) |
+| `eventTrace` (Event traces) | digital or derived lines as a logic analyzer shows them: a row per line, bars or a logic level from each onset to its offset, epochs overlaid or a sub-row each |
 
-### Tuning curve
+What each draws, its layers and its options are on the config page
+([Panel types](Analysis-Configs#panel-types),
+[Panel options](Analysis-Configs#panel-options)); how the numbers are computed:
+[Compute](Analysis-Scripting#compute). A figure of any of these panels can also be
+laid out on the probe, its panels a small tile at each unit's or channel's site,
+one page per dataset ([Probe layout in the Figures tab](#probe-layout-in-the-figures-tab)):
+that is a figure's setting, not a panel type.
 
-The rate against a trial parameter (**Parameter**), one curve per value of
-**Series**. `grid` is one tile per unit, `overlay` the mean over units. A
-text parameter is spaced evenly with its values as tick labels. It needs
-paired trials and the parameters named.
+![A unit's raster over its PSTH, groups by Depth](images/analysis-example-unit-card.png)
 
-### Heatmap
-
-Units (spike sources, from a PSTH) or channels (signal sources, from an
-evoked potential) by time, one tile per group, on one colour scale. **Row
-order**: `probe` (as **Sort by** says), `peak` (the time of each row's
-maximum), or, with the auROC baseline, `modulation` (the units by their
-mean auROC in the call window in the first group, highest first; the other
-tiles keep that order). An auROC heatmap is coloured on [0 1] and, with
-**Mark them**, marks each unit the call finds modulated (a red up or blue
-down triangle).
-
-### Probe map
-
-One value per probe site, on the probe's layout, all shanks on one axis
-and one colour scale: the summed firing rate (`rate`: spikes over the whole
-recording divided by its length), `nSpikes` or `nUnits`. Sites without a
-value are open grey squares, and the units' positions are black dots. It
-uses no events or trials, and needs the probe map the dataset's manifest
-names.
-
-### Unit correlation
-
-The trial-to-trial covariation of the units' responses: every pair of
-units is correlated over the epochs of each group, one square units × units
-matrix per group.
+![A heat map of the units' response, one tile per Depth group](images/analysis-example-heatmap.png)
 
 ![Unit correlation matrices, one per Depth group, on the blueWhiteRed scale](images/analysis-example-corrmap.png)
-
-- **Epoch rate** `mean`: each epoch's response is its spike count over
-  `[tStart, tStop)` divided by the window's length. `peak`: its largest
-  binned rate (bins of **Bin** from the window's start, smoothed by
-  **Smooth**; a bin that runs past the window's end is not used).
-- **Correlation** `Pearson`, or `Spearman` (Pearson of the ranks, ties
-  averaged). No toolbox is needed.
-- Baseline `subtract` takes each epoch's own baseline rate off its
-  response. Fixed and between windows both work.
-- The colour scale is `[-1 1]` in `blueWhiteRed` (negative blue, zero
-  white, positive red) unless **Heat colours** or `style.CLim` say
-  otherwise. Each tile's title gives the group, the epochs used and the
-  mean pairwise r.
-- A unit whose responses do not vary has NaN correlations, and so does
-  every pair in a group with fewer than 3 epochs.
 
 ## Menus
 
 | Menu | Item | Effect |
 | --- | --- | --- |
 | File | **New config** (Ctrl+N) | an empty default config |
-| | **Open config...** (Ctrl+O), **Open recent** | an analysis config JSON; the last 8 are listed |
+| | **Open config...** (Ctrl+O), **Open recent** | an analysis config JSON; the last 8 are listed. The config's load warnings (dropped unknown fields; for a version 1 file, the notes of its migration to figures) go to the status bar and, one line each, to the Log tab; the status bar's first line then reads *config version 1: N of M plot(s) and ... migrated to figures; saving writes version 2*, and saving writes version 2 ([Loading a version 1 config](Analysis-Configs#loading-a-version-1-config)) |
 | | **Save config** (Ctrl+S), **Save config as...** | writes the config JSON. The first save offers `analysis/analysis_configs` when that folder exists, else the `analysis` folder |
 | | **Generate script → Compact (loads the saved config)...** | a short script that loads the saved JSON and runs the runner; unsaved changes are saved first (it asks) |
 | | **Generate script → Standalone (every setting written out)...** | a script that needs no config file and never uses the runner ([Scripts](Analysis-Scripting#scripts)) |
 | | **Open pipeline app** | launches `EphysPipelineApp` |
 | | **Close** | asks about unsaved changes, cancels a run under way, closes |
+| Edit | **Undo** *edit* (Ctrl+Z) | takes back the last edit of the figures ([Undo and redo](#undo-and-redo)); the item names it (**Undo Add panel**, **Undo Bin (ms)**) and is grayed with nothing to undo, or off the Figures tab |
+| | **Redo** *edit* (Ctrl+Y, Ctrl+Shift+Z) | does the last edit undone again; grayed with none |
+| | **Apply last change to figures...** (Ctrl+Shift+A) | offers the last edit of the figures to the other figures or panels that can take it ([Apply a change to other figures](#apply-a-change-to-other-figures)); on with Undo while that edit has something other figures can take. The Figures tab's **Apply last change...** button, above the preview, does the same |
+| | **Reset panel options to defaults** | the selected panel takes its type's default options, as one undo step, and the options remembered for its type are forgotten ([Remembered panel options](#remembered-panel-options)) |
+| | **Forget remembered panel options** | new panels start from their types' defaults again; no panel changes |
+| Design | the designs | Default, the built-in designs, then yours (*(mine)*); the one chosen is ticked. Picking one redraws every figure on screen in it ([Plot designs](Analysis-Scripting#plot-designs)); the Figures tab's **Design:** list is the same choice |
+| | **Save the preview's look as a design...** | asks for a name and a description, saves the Figures tab's figure preview's look in your designs folder (read per panel type) and picks it (asks before replacing one of yours) |
+| | **Import a design file...** | copies a design `.json` into your designs folder and picks it |
+| | **Delete one of my designs** | deletes the file of the one picked (asks first); Default is chosen if it was |
+| | **Open my designs folder**, **Keep my designs in...** | opens the folder; or keeps your designs in another, such as one the lab shares |
+| | **Data tip fields...** | what the data tips of every figure show ([Data tips](#figures-tab)): a check box per field; your preference |
 | Help | **Help for this tab** | the wiki page of this app, at the section of the tab shown (`helpURL`) |
+| | **Figures tab keys** | a window listing every key of the Figures tab, as the **?** button over its editor does ([Keyboard](#figures-tab)) |
 | | **Documentation home**, **Analysis quick start**, **Analysis configs** | the wiki's Home, [Quick start](#quick-start) on this page, the page made from [EphysAnalysisConfig.md](Analysis-Configs) |
+| | **Report an issue on GitHub...**, **Request a feature on GitHub...** | compose a GitHub issue from this session and open it prefilled ([Reporting an issue](#reporting-an-issue)) |
+| | **Report a figure template issue...**, **Request a figure template feature...** | the same window about [figure templates](#figure-templates): titled *Figure templates:*, sending the system info, the template picked (its file) and the Log tab |
 | | **About EphysAnalysisApp** | the version and git commit of the code, the repository folder and the MATLAB release; **Copy** puts them on the clipboard |
 
 The title shows `*` while the config has unsaved changes; closing, opening
 or starting a new config asks to save them.
 
+## Reporting an issue
+
+**Help → Report an issue on GitHub...** and **Help → Request a feature on
+GitHub...** compose a GitHub issue from the session you are in. Both open the
+same dialog as in the pipeline app
+([Reporting an issue](App-Overview#reporting-an-issue) there says how the buttons and
+the address work): a title, a box for what happened (or what you would like
+the app to do), tick boxes for what to send with it, and a preview of the
+whole report exactly as it will be sent.
+
+| Ticked | What it sends |
+| --- | --- |
+| System info | MATLAB release and platform, OS, compute threads, memory, GPUs, the installed toolboxes, the version of the code with its git commit, branch and whether it has uncommitted changes, and the repository folder |
+| Analysis config | the working config as the controls hold it now (name, file, unsaved edits, source and its roots, how many figures, how many enabled, how many across sessions and how many on the probe, dataset counts, active dataset, selected tab, whether a run is going) and the whole config as JSON, written the way **Save config** writes it — **this carries your file paths** |
+| Log tab | the last 60 lines of the Log tab, saying how many lines it had; a failed run's message is there |
+
+A bug report starts with all three ticked and a feature request with only the
+system info; untick anything you would rather not send. Nothing is filed until
+you submit the form on GitHub.
+
+Scripted, `app.issueReport("bug")` returns the same report (name-value
+`Description`, `System`, `Config`, `Logs`, `MaxLogLines`) and
+`app.issueURL("bug", title, body)` the prefilled address.
+
+## Toolbar
+
+Under the menu bar, the most used commands as icons, each calling the same
+method as its menu item or tab button. A tool's tooltip names the menu
+item's shortcut, if it has one (Ctrl, or Cmd on a Mac). In groups:
+
+| Tool | Same as |
+| --- | --- |
+| New config, Open config, Save config | File (Ctrl+N, Ctrl+O, Ctrl+S) |
+| Undo, Redo | Edit → **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) of the figure editor ([Undo and redo](#undo-and-redo)): the tooltip names the step (**Undo Add panel (Ctrl+Z)**), and a tool is on and off as its menu item, so on the Figures tab with a step to take |
+| Scan for datasets | the Data tab's **Scan** |
+| Search notes | opens the **Search notes** window over the notes of every scanned dataset ([Notes](#notes)) |
+| Preview the selected figure | the Figures tab's **Preview**: shows the Figures tab first and lists the selected figure's observations, then previews the observation picked on the active dataset (a session figure over its datasets) with the preview forced, as **Preview** does; on the Figures tab it only redraws |
+| Validate config, Plan, Run, Cancel run | the Export tab's buttons; Validate, Plan and Run show the Export tab first, where they list what they find. Cancel run also stops **File → Generate selected figure** and the Figures tab's **Redraw All** |
+| Open the last run's report, Open the last run's figure folder | the Export tab's **Open report** and **Open figure folder** |
+| Open pipeline app | File → **Open pipeline app** |
+| Help for this tab | Help → **Help for this tab** |
+
+Validate, Plan and Run are off while a run goes (a Generate selected figure included), and
+Cancel run is on only then (and while Redraw All goes), as on the Export tab; the report and figure-folder tools come on when
+a run has written a report or figures. The icons are
+`analysis/icons/toolbar/<Tag>.svg`.
+
 ## Outputs
 
-A run writes, for each ticked dataset and enabled plot:
+A run writes, for each ticked dataset and enabled figure:
 
-- **Figure files**: one file per page and format in the Export folder, by
-  default `<output folder>\analysis\<Name>_<plot id>.png` (and `.svg`).
-  Paged grids (more units or channels than **Tiles per page**) get `_p1`,
-  `_p2`, ... Each page is drawn into an invisible classic figure of the
-  export size.
+- **Figure files**: one file per observation and format in the Export folder, by
+  default `<output folder>\analysis\<Name>_<figure id>_<unit>.png` (and `.svg`);
+  a figure with one observation, such as a dataset's heat map, is
+  `<Name>_<figure id>.png`. Each page is drawn into an invisible classic figure of
+  the export size, as tall as the figure's rows need.
 - **The report**, by default `<output root>\analysis\analysis_report.html`,
   over every dataset (or one per dataset). The HTML is one self-contained
-  file with a contents list, each dataset's summary tables and every plot
+  file with a contents list, each dataset's summary tables and every figure
   with its caption, parameters and links to its files; the PDF has a title
   page, a summary page per dataset and every figure as vector pages
   ([Report files](File-Formats#report-files)).
+- **Session figures**, for each enabled [session figure](#sessions-in-the-figures-tab): one
+  file per matched observation and format in the sessions folder
+  (`Export.SessionsFolder`, by default `<output root>\analysis\sessions`), named with
+  the file-name pattern, `{Name}` being the facet (`all`, or the subject), by default
+  `all_<figure id>_site_ch7.png`, plus `_<trial group>` for a figure per trial group
+  ([Exported figure names](File-Formats#exported-figure-names)). The report gets an
+  *Across sessions* section after the datasets: a table of the sessions and these
+  figures.
+- **Session figure data**, when `Export.Data.Enabled` is on: one `.mat` file per
+  session figure in `Export.Data.Folder` (by default
+  `<output root>\analysis\data\all_<id>.mat`; [format](File-Formats#session-figure-data-mat)).
 - **A run record**, `<report folder>/analysis_runs/<runId>_<name>.json`: the
   config, the code version, the machine and the results
   ([Run records](File-Formats#run-records)).
 
-Each figure's caption says what it shows, e.g. *PSTH, Stim onset, first per
-trial; window [-0.2 0.8] s; bins 10 ms, smooth 10 ms; trials: PairingFlag
-ok; groups by Depth (n = 6, 6); 8 sorted unit(s) (su, mua).* The reports
-print it under each figure.
+Each figure's caption says what it shows, e.g. *unit_card: 12 observations (sorted
+units: su, mua) of RAT1_260918; panels: raster, PSTH; aligned to Stim onset; window
+[-0.2 0.8] s; groups by Depth.* The reports print it under each figure.
 
 The app never changes the pipeline's outputs or manifests. The only file
 it may write beside them is the units' quality-metrics cache
-(`quality_metrics.json` in the sorting folder), when a plot keeps good
+(`quality_metrics.json` in the sorting folder), when a figure keeps good
 units only.
 
 ## Preferences
@@ -514,79 +2034,63 @@ is in the config.
 | Preference | Meaning |
 | --- | --- |
 | `FigurePosition` | window position and size |
-| `LastConfigFile` | reopened at launch |
+| `LastConfigFile` | the last config file opened or saved (**New config** leaves it): reopened at launch, and the config the app starts from when opened on a folder |
 | `RecentConfigs` | File → Open recent (8) |
 | `ScriptFolder` | where Generate script offers to save |
-| `AutoPreview` | the Plots tab's Auto box |
 | `PreviewMaxMB` | signal extracts larger than this (default 500 MB) are previewed only with the Preview button. Set it with `AppPrefs.setpref('EphysAnalysisApp', 'PreviewMaxMB', 1000)` before opening the app |
-| `PlotSectionsCollapsed` | the plot editor's collapsed sections |
+| `FigureAutoPreview` | the Figures tab's Auto box (on by default: one observation is quick to compute). The time limit it applies, 2 s, is not a preference but the app's `FigureAutoPreviewSeconds` property |
+| `FigureGroupBy` | how the figure tree groups (`observe`, the default; `status`; `none`) |
+| `FigureGroupsCollapsed` | the figure tree's collapsed groups, by key (`observe:unit`, `status:Off`, ...); the selected figure's group opens whatever is kept |
+| `FigureSectionsCollapsed` | the figure editor's collapsed sections (Text note, Overlays, Appearance, Looks, Sessions and Probe layout start collapsed) |
+| `FigureSupersectionsCollapsed` | the figure editor's collapsed supersections (`figure`, `panel`, `look`; all start open) |
+| `ApplyTicked`, `ApplySeen` | **Apply to figures**: the figures and panels ticked when it was last shown, and every one it has listed (`<figure id>`, `<figure id>/<panel id>`; one never listed is ticked) |
+| `ApplyReplot` | **Apply to figures**: its **Replot the changed figures now** box (off by default) |
+| `PanelOptions` | the options last set on a panel of each type, a struct by type (`psth`, `raster`, ...) of the options set: what a new panel starts from ([Remembered panel options](#remembered-panel-options)) |
 
 The aesthetics editor keeps two more groups: `PlotAesthetics`, your
-remembered rules, one per plot kind (`psth`, `raster`, ...), and
+remembered rules, one per panel type (`psth`, `raster`, ...), one for `figure` and one per Chronux result kind, and
 `PlotAestheticsDialog`, its **Remember** box and where it last remembered
-(`Remember`, `Scope`).
+(`Remember`, `Scope`). The plot designs keep `PlotDesign`: the design
+chosen (`Design`) and your designs folder when you chose one (`Folder`); the
+figure templates keep `FigureTemplate`: your templates folder when you chose
+one (`Folder`). The data
+tips keep `FigureDataTips`: the fields they show (`Fields`, the keys of
+`FigureDataTips.fields`; missing = the defaults).
 
-## Why is my plot skipped?
+## Why is my figure skipped?
 
-The runner's `plotSkipReason`, shown by the preview, Plan and the results:
+The runner's `figureSkipReason`, shown by the preview, Plan and the results (it
+checks the figure, then each panel and enabled layer; a layer that cannot be drawn
+is noted in its panel and the rest is drawn):
 
 | Reason | Cause | Fix |
 | --- | --- | --- |
-| disabled | the plot's **Enabled** box is off | tick it |
+| disabled | the figure's **Enabled** box is off (Generate selected figure and the preview still draw it) | tick it |
 | no sorted units | the sorting folder holds no sorted units | sort the dataset, or associate its sorted-output folder ([Sorting](Sorting-Tab#sorting)) |
 | no detected spikes | the spikes file has no threshold detections | run the Spikes step ([Spikes](Spikes-Tab#spikes)) |
 | no LFP extract (MUA, SPIKE, AUX) | the Signals step did not write that signal | enable it in the pipeline's Signals step and run it ([Signals](Signals-Tab#signals)) |
-| no paired trials | trial scope, the `Trial` line, a filter / response / trial list / group-by, or a tuning plot, on a dataset without paired trials | approve the pairing on the pipeline app's [Trials tab](Trials-Tab#trials) and write the behavior file; or align in recording scope without a selection |
-| no line X | the event or stop line is not among the dataset's lines (in trial scope: among the lines seen in its trials) | check the line names on the Data tab |
-| no trial parameter X | a group-by, tuning or series parameter the trials lack | pick one from the dataset's parameters |
-| no probe map | the manifest names no probe file (probe maps only) | assign a probe on the pipeline app's [Probe tab](Probe-Tab#probe) |
+| no paired trials | trial scope, the `Trial` line, a filter / response / trial list / group-by, an event or stop shifted by a trial parameter, or a tuning panel, on a dataset without paired trials | approve the pairing on the pipeline app's [Trials tab](Trials-Tab#trials) and write the behavior file; or align in recording scope without a selection |
+| no line X | the event or stop line, or a line a raster or events layer marks, is not among the dataset's lines (in trial scope: among the lines seen in its trials) | check the line names on the Data tab |
+| no trial parameter X | a group-by, shift-by, tuning, series or raster-sort parameter the trials lack | pick one from the dataset's parameters |
+| no probe map | the manifest names no probe file and the dataset has no sort whose channel map could stand in (probe map and unit waveforms in the probe layout) | assign a probe on the pipeline app's [Probe tab](Probe-Tab#probe) |
+| AUX has no recording channel: bind it to fixed channels | an AUX layer follows a unit, or a channel of another signal | make the layer fixed (the editor does so when the layer's source or the panel is edited) and name its channels, or leave them blank for every AUX channel |
+| Chronux is not on the path | a spectrum, spectrogram or coherence panel | put `toolboxes/chronux` on the path |
+| no observation | the figure's unit filter or channel list leaves nothing on this dataset | loosen the Observations section |
 
-A plot that is not skipped can still fail when it runs, e.g. *no Stim onset
+A [session figure](#sessions-in-the-figures-tab) is skipped, in Plan and the preview, when
+(`figureSessionSkipReason`): it is *disabled*; *X panels are not merged across
+sessions* (probe map, unit correlation, power spectrum, spectrogram or coherence);
+*an auROC baseline is not merged across sessions*; with *Mapping*, there is
+*no mapping file* or the *mapping file is not found*; or *fewer than N
+session(s) can draw it*, followed by each session that cannot and its own
+reason from the table above (`session label: no sorted units`). A session
+figure that passes can still draw nothing when no site or cell reaches
+**Min. sessions**.
+
+A figure that is not skipped can still fail when it runs, e.g. *no Stim onset
 event is left after the selection* or *none of the N events makes a usable
 epoch (M with a window outside the recording)*: the message is in the
 results, on the Log tab and in the report.
-
-## Where the code is
-
-| Part | Files |
-| --- | --- |
-| building | `buildUI`, `buildMenus`, `buildDataTab`, `buildAlignTab`, `buildPlotsTab`, `buildExportTab`, `buildLogTab`, `buildAlignControls`; the editor's collapsible sections in `private/` (`formSection`, `formRow`, `formShow`, `formLayout`) |
-| config model | `gatherConfig` / `applyConfig`, `gather*` / `apply*Section`, `gatherAlignControls` / `applyAlignControls`, `gatherPlotEditor` / `applyPlotEditor`, `onConfigChanged`, `updateTitle`, `confirmDiscard` |
-| plot editor | `syncPlotEditor` (what shows, what is enabled, what the drop-downs offer: `private/plotEditorChoices`), `layoutPlotEditor`, `onPlotSectionToggled`, `onPlotAlignEdited`, `onPlotDefaultToggled`, `applyPlotEditorDefaults` |
-| data | `openSource`, `onScan`, `refreshDatasetsTable`, `selectDataset`, `refreshDatasetInfo` |
-| previews | `refreshAlignPreview`, `refreshPreview`, `autoPreview`, `onPreviewPage` |
-| running | `onValidate`, `onPlan`, `onRunExport`, `onCancelRun` |
-| files | `onNewConfig`, `onOpenConfig`, `openConfigFile`, `onSaveConfig`, `onSaveConfigAs`, `onGenerateScript`, `loadPreferences`, `savePreferences` |
-| help | `onHelp`, `helpURL` (the wiki page and anchor of each tab; `tools/wiki/test_gen_pages.py` checks that the page made from this file has them) |
-
-## Tests
-
-`test_EphysAnalysisApp` builds the app headlessly on the analysis fixture
-(a small synthetic project run through the pipeline) and drives it through
-its methods: the five tabs; the scan; opening on a list of datasets
-(`Datasets=`, as the pipeline app's Tools panel does); the active dataset's
-lines and parameters; grouping by Depth from the Alignment controls; adding
-a PSTH and an LFP evoked potential and previewing both; the response test
-(*Responsive only* and its settings reaching the plot); a PSTH's stack,
-normalization, fill, opacity and group colours reaching the plot and the
-stacked preview; the preview's right-click
-aesthetics editor remembering rules into the plot's config entry (the
-editor itself: `test_PlotAesthetics`); editing the bins; an edit in a
-*Use default* section giving the plot its own event or window, and ticking
-it again going back; the editor showing only the rows and sections a plot
-uses (y limits, heat colours, a probe map's missing alignment) and greying
-out the ones its options switch off; a spike heatmap with the auROC baseline
-(its settings shown and reaching the plot, its preview marked) and the auROC
-response test; the Unit waveform rows (greyed out while *Off*, reaching
-the plot, previewed without the box, hidden for an overlay); collapsing a
-section; the gather / apply
-round trip, keeping the fields without a control (the stop event's offset,
-length and time range, trial rows) and the stop's *n*; Save As, New, reopen;
-generating scripts; Validate, Plan and a run of one plot writing figures
-and the report (its lines in the Log tab); the preferences remembered (the
-last config, the collapsed section); closing. It keeps the app's
-preferences in a temporary file (`AppPrefs`), so the user's own are never
-read or changed.
 
 ## Related
 

@@ -25,28 +25,48 @@ marked), and two tabs on the right: **Preview** (the preview's summary with
 its per-channel table) and **Selection** (a stretch measured with **Measure**,
 below).
 
-The first panel, *Common reference, for every step (config: Reference)*, is
+The first panel, *Bad channels, before every step (config: Artifacts)*, leaves
+the active dataset's bad channels out of every step that works on the signals:
+the common reference, artifact detection, spike detection, the sorter (dropped
+from its chanMap; they stay in the `.bin`) and the Signals step, so the exports
+([Bad channels](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#bad-channels)). A bad channel is one whose
+noise floor lies outside the reference panel's *Good noise* band, which stays
+live while the box is ticked.
+
+| Control | Maps to |
+| --- | --- |
+| **Leave out bad channels** | `Artifacts.ExcludeBadChannels` (off): leave each dataset's `BadChannels` out of every step. A run or preview suggests them for a dataset whose list was never set, whatever the reference |
+| Bad, **Suggest** | the active dataset's `BadChannels` (written to its manifest). **Suggest** measures each channel's noise floor on a sample of the recording as it is and fills the field (each channel's ratio goes to the log); typing a list marks it set by hand. A list that does not parse changes nothing (an alert says why). Channels excluded on the Probe tab are not counted |
+| right-click a lane of the viewer's plot | **Mark ch *N* as bad** / **Unmark ch *N* as bad** adds the lane's channel to the Bad list or takes it off (set by hand, as typing it); **Leave out bad channels** ticks or unticks the box |
+
+The viewer draws the bad channels' lanes light gray, *(bad)* after their
+names, and its legend says whether they are left out (*Bad channel (left
+out)*) or only listed (*kept: Leave out unticked*); the Probe tab's exclusions
+are gray too, *(excluded)*. The preview's per-channel table grays their rows.
+
+The second panel, *Common reference, for every step (config: Reference)*, is
 the config's `Reference` section, not part of `Artifacts`: every step that
 reads the recording takes the reference, whether or not detection is on, and
-a problem with it colours this tab even while detection is off. It sits here
+a problem with it colors this tab even while detection is off. It sits here
 because detection is the first of those reads, and the viewer shows the
 referenced signal. The Signals tab picks which derived signals take it.
 
 | Control | Maps to |
 | --- | --- |
-| Reference: *None (as recorded)* / *CAR: common average* / *CMR: common median* | `Reference.Mode` (`"none"` / `"car"` / `"cmr"`), a setting for the whole pipeline: subtract, sample by sample, the mean or median of the good channels from every channel, once, as each step reads the recording - artifact detection, the noise level of the fill, the Kilosort4 `.bin` (Kilosort4's own `do_CAR` is then turned off, so it is not referenced twice), spike detection, the derived signals ticked on the Signals tab (MUA and SPIKE by default, not the LFP), and the Visualize tab's *As the pipeline*. The preview and the viewer show the referenced signal. See [Common reference](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#common-reference-car--cmr) |
-| Good noise (x median): *low* to *high* | `Reference.BadLow`, `BadHigh` (0.3 and 2, Ludwig et al. 2009): a channel whose noise floor lies outside this band, relative to the median across channels, is suggested to stay out of the reference |
-| Left out, **Suggest** | the active dataset's `ReferenceExclude` (written to its manifest): channels kept out of the average, though still referenced. **Suggest** measures each channel's noise floor on a sample of the recording and fills the field (each channel's ratio goes to the log); typing a list marks it set by hand. A list that does not parse changes nothing (an alert says why). A dataset whose list was never set gets the suggestion on its first referenced run or preview. Channels excluded on the Probe tab stay out of the reference too |
+| Reference: *None (as recorded)* / *CAR: common average* / *CMR: common median* / *WCAR: adaptive weighted CAR* | `Reference.Mode` (`"none"` / `"car"` / `"cmr"` / `"wcar"`), a setting for the whole pipeline: subtract, sample by sample, the mean or median of the good channels from every channel, or each channel's own Kalman-tracked share of their mean (the [adaptive weighted CAR](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#adaptive-weighted-car), Khorasani et al. 2019), once, as each step reads the recording - artifact detection, the noise level of the fill, the sorting `.bin` (Kilosort4's own `do_CAR`, or a SpikeInterface sorter's own common reference, is then turned off, so it is not referenced twice), spike detection, the derived signals ticked on the Signals tab (MUA and SPIKE by default, not the LFP), and the Visualize tab's *As the pipeline*. The preview and the viewer show the referenced signal. With WCAR the first read of a recording (a preview, the viewer, a run) first works out its state, once (`EphysDataset.prepareWCAR`: a pass over every channel, about 8 s per channel-hour at 30 kHz, and one before it for an automatic Q; the app waits, and **Detect / Preview** and the Visualize tab's dialog say which window it is on and the time left, *Weighted CAR: state, window 12/80 · about 40 s left*), kept in `<Name>_wcar.mat`. See [Common reference](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#common-reference-car--cmr) |
+| WCAR order, Alpha at 1 kHz, Drift (/s), High-pass (Hz), Q (uV^2), Automatic Q, Estimate | `Reference.WCAR_Order` (1), `WCAR_Alpha1k` (1), `WCAR_DriftPerSec` (1), `WCAR_HighpassHz` (0.5; each read is padded by the filter's memory, 23 s on either side at 0.5 Hz, 0 = none), `WCAR_Q` (Q, used when *Automatic Q* is off; ticked = `NaN`, the robust variance of the high-passed plain-CAR residual per dataset) and `WCAR_Estimate` (*prior* / *posterior*): the weighted CAR's parameters, on while the reference is WCAR (Q while *Automatic Q* is off). The tooltips say where each default comes from |
+| Good noise (x median): *low* to *high* | `Reference.BadLow`, `BadHigh` (0.3 and 2, Ludwig et al. 2009): a channel whose noise floor lies outside this band, relative to the median across channels, is suggested to stay out of the reference, and is suggested as bad while *Leave out bad channels* is ticked |
+| Left out, **Suggest** | the active dataset's `ReferenceExclude` (written to its manifest): channels kept out of the average, though still referenced. **Suggest** measures each channel's noise floor on a sample of the recording and fills the field (each channel's ratio goes to the log); typing a list marks it set by hand. A list that does not parse changes nothing (an alert says why). A dataset whose list was never set gets the suggestion on its first referenced run or preview. Channels excluded on the Probe tab, and the bad channels in force, stay out of the reference too |
 | **Enable automatic detection** | `Artifacts.Enabled`: run automatic detection (manual periods always apply) |
 | Dataset | the active dataset: the one **Detect / Preview** analyzes and whose manual periods are listed |
 | Method, Threshold, RMS window, Stitch gap, Pad, Min channels | `Artifacts.Method`, `Threshold`, `RmsWindowMs`, `MergeGapMs`, `PadMs`, `MinChannels` |
 | High-pass before detecting, High-pass (Hz) | `Artifacts.Filter`, and `FilterCutoff`: a high-pass filter's cut-off, or a band-pass filter's lower edge. `FilterType`, `FilterOrder` and a band's upper edge have no control and keep the config's values; with a low-pass filter (a config written by hand or by a script) the field is off. They apply to runs as well as the preview |
 | Erase with: *Gaussian noise (recording level)* / *Zeros* | `Artifacts.Fill` (`"noise"` / `"zero"`): what replaces the artifact samples, manual periods included. Noise by default - Kilosort4 reads a block of zeros across every channel as a signal discontinuity. Each period becomes a straight line between the signal's levels on either side plus that noise; its level is measured on up to 16 chunks spread over the recording, above `Artifacts.NoiseBandHz` (300 Hz), and `Artifacts.NoiseSeed` makes a rerun repeat; neither has a control here |
-| Erase in sorting (in the .bin Kilosort4 sorts) / Apply in spike detection (reject or erase: Spikes tab) / Erase in the signals (LFP / MUA / SPIKE, before filtering) | `Artifacts.ApplyToSorting`, `ApplyToSpikes`, `ApplyToSignals`: whether the detected artifacts reach those steps (manual periods always do). The signals take any periods only while the Signals tab's *Erase the artifact periods first* is ticked, and spike detection only while the Spikes tab's *Artifact periods* does not ignore them |
+| Erase in sorting (in the .bin the selected sorter sorts) / Apply in spike detection (reject or erase: Spikes tab) / Erase in the signals (LFP / MUA / SPIKE, before filtering) | `Artifacts.ApplyToSorting`, `ApplyToSpikes`, `ApplyToSignals`: whether the detected artifacts reach those steps (manual periods always do). The signals take any periods only while the Signals tab's *Erase the artifact periods first* is ticked, and spike detection only while the Spikes tab's *Artifact periods* does not ignore them |
 | Cache intervals | `Artifacts.CacheIntervals` (`<Name>_artifacts.json`) |
 | Order channels by probe layout | display only, not saved: the viewer's lanes and the per-channel table in probe order (below). Needs a probe (the dataset's, else the config's default probe), and is ticked by default when there is one |
 | **Detect / Preview** | `analyzeArtifacts` over the active dataset (streamed, read-only; on the process pool when the Run tab's **Parallel** box is ticked): summary + per-channel table, and the detected artifacts in the viewer |
-| Detected artifacts: ◀ / number / ▶, Go to (s), Context (ms), Channels, Shank, Colour by shank, Scale, **Shade artifacts**, **Reset view** | the artifact viewer (display only, below) |
+| Detected artifacts: ◀ / number / ▶, Go to (s), Context (ms), Channels, Shank, Color by shank, Scale, **Shade artifacts**, **Reset view** | the artifact viewer (display only, below) |
 | **Measure**, the **Selection** tab | display only: a stretch dragged over the plot, scored by every detection method (*Measuring a stretch*, below) |
 | Ctrl+drag on the viewer, **Restore bounds** | the active dataset's `ArtifactAdjustments`: detected artifacts with their onset or offset moved by hand (written to its manifest; *Moving a detected artifact's bounds*, below) |
 | Manual periods table, **Mark artifacts**, **Clear** | the active dataset's `ManualArtifacts` (written to its manifest); **Mark artifacts** marks them on the viewer's plot (*Marking manual periods*, below), **Clear** removes them all |
@@ -94,7 +114,7 @@ detecting* is ticked) for the **Channels** the artifact is largest on, one lane
 each, against recording time (s). Samples a run would remove are
 **red** and those it keeps are **black** (red is what gets replaced: in the
 `.bin` by noise or by zeros as *Erase with* says, in the signals by a straight
-line). The two kinds of period are told apart by colour: detected (automatic)
+line). The two kinds of period are told apart by color: detected (automatic)
 artifacts are shaded **orange** and manual periods **purple**, as on the
 Visualize tab, and the one shown has dashed lines at its onset and offset.
 **Shade artifacts** (amber while on) or **S** over the plot turns the shading
@@ -131,8 +151,8 @@ the channels sit on the probe: shank by shank, from the top of each shank down
 (larger `yc` first, as the Probe tab draws the probe), with a dotted line
 between shanks. The per-channel table follows the same order and gains a Shank
 column. **Shank** limits the lanes to one shank's channels, and **Channels**
-still picks the ones the artifact is largest on. **Colour by shank** (on by
-default) draws each shank's kept signal in its own colour, named in the
+still picks the ones the artifact is largest on. **Color by shank** (on by
+default) draws each shank's kept signal in its own color, named in the
 legend. Removed samples stay red. The probe's `chanMap` values are `.bin`
 rows, as for sorting: recording channel `c` sits at the site whose `chanMap`
 value is `c − 1`
@@ -160,6 +180,7 @@ default.
 | M, **Measure** | Measure on / off |
 | drag, click (with **Measure** on) | select a stretch and score it; clear the selection (below) |
 | Esc | turn **Mark artifacts** or **Measure** off |
+| right-click a lane | mark its channel bad or not; **Leave out bad channels** (above) |
 
 The voltage scale carries over from one artifact to the next until **Reset
 view** or a new **Scale**; with Manual the voltage keys change **Lanes**.
@@ -178,7 +199,7 @@ least a sample from the other bound. Letting go of the button records the new
 bounds for the active dataset (`EphysDataset.setArtifactAdjustment`, saved in
 its manifest as `artifact_adjustments`), and the plot redraws what a run would
 remove with them. The title says *bounds moved by hand*, the count says how
-many are moved, dotted grey lines mark where the detector put the bounds, and
+many are moved, dotted gray lines mark where the detector put the bounds, and
 time stays measured from the detected start. **Restore bounds** puts the
 shown artifact back as detected. Moving is refused while a run is under way.
 
@@ -271,7 +292,7 @@ detection*, *Erase in the signals*) is ticked:
 - **Signals** draws a straight line across each before LFP / MUA / SPIKE are
   derived, and records them in every file, while the Signals tab's *Erase the
   artifact periods first* is ticked ([Signals](Signals-Tab#signals)). The analysis and
-  Export's epochs (with *Artifact periods: drop*) then leave out the epochs
+  the DatasetBrowser (its **Artifacts** selection) then leave out the epochs
   that touch one.
 - **Spikes** rejects the events inside them, or erases them before
   detection, as the Spikes tab's *Artifact periods* says; with *Ignore them*

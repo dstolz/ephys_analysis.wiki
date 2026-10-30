@@ -1,7 +1,7 @@
 Nothing above the reader layer knows about any acquisition system. Three systems are read out of the box: **Intan** RHD recordings (`IntanReader`), **Open Ephys GUI** sessions in all three of its record engines (`OpenEphysReader`, [below](#open-ephys-sessions)) and **TDT** Synapse blocks (`TDTReader`, [below](#tdt-synapse-blocks)). A fourth reader, `BinaryReader`, reads the universal binary format. Any other system can feed the pipeline in one of two ways:
 
 1. **Convert the recording to the universal binary format** — a flat binary file plus a `recording.json` descriptor. Nothing to program;
-2. **Write a reader class** for the format you already have, so no conversion is needed. See [Extending the pipeline](Extending-the-Pipeline#adding-an-acquisition-reader).
+2. **Write a reader class** for the format you already have, so no conversion is needed ([below](#writing-a-reader-for-your-own-format)).
 
 Once a folder is recognized, everything works: scanning, artifacts, sorting with Kilosort4 or a SpikeInterface sorter, derived signals, spike detection, exports and the GUI.
 
@@ -133,7 +133,7 @@ info.nClipped                         % samples clipped to the int16 range
 res = ds.runKilosort(DryRun=true);    % settings.json + run_ks4.py in kilosort4\dryrun; no Python started
 ```
 
-Check the channel count, rate, `data_dtype`, `bin_scale` and probe in `res.settingsPath` ([Python drivers](Python-Drivers#run_ks4py)). A sort then runs on that `.bin` with `ds.runKilosort(BinFile=info.filename)`, or writes it again with a plain `ds.runKilosort()`.
+Check the channel count, rate, `data_dtype`, `bin_scale` and probe in `res.settingsPath` ([Python drivers](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#run_ks4py)). A sort then runs on that `.bin` with `ds.runKilosort(BinFile=info.filename)`, or writes it again with a plain `ds.runKilosort()`.
 
 ## Generating test data in this format
 
@@ -217,3 +217,88 @@ Things to know:
 - **Not read:** snippet stores (Synapse's online sorting), scalar stores, `Notes.txt`, the RS4 `"rawpacked"` format (`TDTReader:Unsupported`) and stores the `.Tbk` marks disabled.
 
 The full description is in [EphysDataset: TDT Synapse blocks](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#tdt-synapse-blocks). `makeSyntheticProject(root, Format="tdt")` writes a synthetic TDT project with the config above ([Synthetic test data](Synthetic-Test-Data)).
+
+## Writing a reader for your own format
+
+A reader knows one on-disk format and returns the universal data struct; nothing above it changes. Subclass `EphysReader` (in `pipeline/@EphysReader`), fill its protected properties and implement the methods below.
+
+`discoverFiles` and `refreshMetadata` fill: `Files`, `NumFiles`, `RecordingFormat` (`"unknown"` means "not a recording"), `AcqDate`, `Fs`, `NumChannels`, `ChannelNames`, `NativeNames`, `ChannelNumbers` (0-based hardware numbers, reported with the sorted units; they must be unique, or run them through `EphysReader.checkChannelNumbers`, which falls back to positions with a warning), `DigInNames`, `DigInNativeNames` (equal to `DigInNames` when the format has no custom names), `Duration` and `PerFile` (at least `name` and `numAmplifierSamples` per entry).
+
+| Member | Must do |
+| --- | --- |
+| constructor `MyReader(folder, options)` | `options` is the config's `Acquisition` section (default `struct()`); store it in `Options` and read only your own sub-struct (`EphysReader.readerOptions(options, "MyFormat")`). An empty reader (`MyReader()`) must be constructible |
+| `Kind` (constant) | a short string stored in the manifest, e.g. `"intan"`, `"binary"`, `"openephys"`, `"tdt"` |
+| `discoverFiles()` | inventory the folder: `Files`, `NumFiles`, `RecordingFormat`, `AcqDate` |
+| `refreshMetadata()` | header-only metadata; no amplifier data read |
+| `streamPlan(Files=, MaxChunkSamples=)` | the chunks to stream: a struct array with `kind`, `name`, `file`, `sampleOffset` (global, 0-based) and `nSamples`. A `NaN` sample count forces serial processing |
+| `readChunkUV(chunk)` | one chunk as `[nSamples x nChannels]` double **microvolts**, all channels; empty means "skip this chunk" |
+| `readData(...)` | the whole recording as the universal struct, accepting `Files`, `KeepChannels`, `IncludeADC`, `IncludeAux`, `Concatenate`, `ProgressFcn`, `Precision`. Key `events` by each line's **native** name (`EphysReader.eventKey`) and return `digInNames` / `digInNativeNames`; `EphysDataset` does the naming (`LabelField`, `LineNames`) |
+| `claims(folder)` (static) | true when this reader handles that folder |
+| `findRecordingFolders(root, recursive, options, files)` (static) | every folder it claims under a root; with `recursive` false, only the root and the folders directly in it. `files` is `listTree(root, recursive)`, the folder listing already made: filter it with `matchFiles(files, "*.myext")` rather than walking the tree again |
+
+Optional: `supportsRandomAccess()` + `readWindowUV(sampleOffset, nSamp)` (bounded random access, used by the spike detector and the Visualize tab); `readDigitalEvents(ProgressFcn=)` (the digital lines without the amplifier data; the default reads one channel through `readData`); `storageFormat()` (how the samples are stored, below).
+
+The universal data struct `readData` returns (`amplifier`, `Fs`, `t`, `channelNames`, `nativeNames`, `events`, `boardADC` / `aux` / `auxFs`, `files`, `units`, ...) is listed in the help of `EphysReader`.
+
+### Skeleton
+
+```matlab
+classdef MyReader < EphysReader                  % pipeline/@MyReader/MyReader.m
+    properties (Constant)
+        Kind = "my"
+    end
+    methods
+        function obj = MyReader(folder, options)
+            arguments
+                folder (1,1) string = ""
+                options struct = struct()       % the config's Acquisition section
+            end
+            obj.Options = options;
+            if folder == ""; return; end        % an empty reader must be constructible
+            obj.Folder = folder;
+            [~, leaf] = fileparts(char(folder));
+            obj.Name = string(leaf);
+        end
+        discoverFiles(obj)
+        refreshMetadata(obj)
+        plan = streamPlan(obj, opts)
+        X = readChunkUV(obj, chunk)
+        data = readData(obj, opts)
+    end
+    methods (Static)
+        tf = claims(folder)
+        folders = findRecordingFolders(root, recursive, options, files)
+    end
+end
+```
+
+`BinaryReader` (`pipeline/@BinaryReader`) is the shortest complete example to copy from.
+
+### Registering it
+
+```matlab
+EphysReader.register("MyReader");     % once per MATLAB session, before scanning
+EphysReader.readerClasses()
+```
+
+The registry is a session-scoped list: the built-in readers (`IntanReader`, `BinaryReader`, `OpenEphysReader`, `TDTReader`) are asked first, then the registered ones, so a new reader cannot take over folders a built-in reader already claims. `EphysReader.forFolder(folder, Options=)` builds the first claimant as `MyReader(folder, options)`. Register it in your `startup.m` or at the top of your scripts. `forFolder` catches any error a reader throws and turns it into an `EphysReader:ReaderFailed` warning, so a broken `claims` silently means "not mine".
+
+Keep anything a reader caches `Transient`: a dataset (with its reader) is copied to parallel-pool workers.
+
+### Making sorting work
+
+A reader needs nothing extra to be sorted: `EphysDataset.runKilosort` streams the recording into a `.bin` through `streamPlan` / `readChunkUV` (`toBin`, with the artifact periods erased and the common reference subtracted) and runs Kilosort4 on that file, so every reader sorts the same way and the Python environment never reads the recording. The probe's `chanMap` indexes `.bin` rows, not `ChannelNumbers`.
+
+Override `storageFormat()` so the `.bin` keeps the recording's resolution. It returns `gainUV` (`[1 x NumChannels]` microvolts per stored unit), `class` (`"int16"`, `"single"`, ...) and `offset` (stored units subtracted before the gain). `EphysDataset.binScale` then writes the `.bin` at 1 / `gainUV` units per µV when every channel has the same gain and the samples map one-to-one onto `int16` (`int16` with offset 0, `uint16` with offset 32768, or `int8`): the `.bin` holds the recording's own integers. Otherwise, or without the override, the `.bin` gets the default 1/0.195 units per µV and the sidecar's `scale_source` says why.
+
+### Trying it
+
+```matlab
+EphysReader.register("MyReader");
+ds = EphysDataset("D:\EPHYS\SUBJ-ID-1255\rec1");
+ds.RecordingFormat, ds.Fs, ds.NumChannels, ds.NumSamples, ds.DigInNames
+d = ds.readData();                    % the universal struct: microvolts, events keyed by line name
+E = ds.digitalEvents();               % the lines the pipeline sees
+```
+
+Compare `readData` with the same samples read through `streamPlan` + `readChunkUV` (and `readWindowUV`, if you implemented it): they must agree sample for sample. To have a recording of known content to compare against, write the same data as a universal binary recording ([above](#converting-data-you-have-in-matlab)) or with `makeSyntheticRecording` ([Synthetic test data](Synthetic-Test-Data)).

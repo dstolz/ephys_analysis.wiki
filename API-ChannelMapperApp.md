@@ -8,6 +8,8 @@ m = ChannelMapperApp(app, Dataset=d);          % from an EphysPipelineApp: its p
 ChannelMapperApp(Mapping="H32_A1x32_RHD2132")  % a saved mapping
 ```
 
+![The channel mapper on the bank's saved mapping H32_A1x32_RHD2132, site 1 selected](images/channel-mapper.png)
+
 The walkthrough (the workflow, the bank, the mating convention, what is written) is [documentation/ChannelMapperApp.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ChannelMapperApp.md). The mapper's **Help → Documentation** opens that file from the repository, or this page when the file is not there.
 
 **Source:** [`pipeline/@ChannelMapperApp/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40ChannelMapperApp). Tested by [`test_ChannelMapper.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ChannelMapper.m), headlessly.
@@ -33,6 +35,8 @@ The walkthrough (the workflow, the bank, the mating convention, what is written)
 | `ChannelNumbers` | `(1,:) double` = `double.empty(1, 0)` |  |  |
 | `DatasetName` | `(1,1) string` = `""` |  |  |
 | `MappingName` | `(1,1) string` = `""` |  | the saved mapping last opened or saved |
+| `KCoords` | `(:,1) double` = `zeros(0, 1)` |  | kcoords per site of the design, [] = the shanks |
+| `KCoordsFor` | `(1,1) string` = `""` |  | the probe design KCoords was set for |
 | `Result` | `struct` = `struct([])` |  | ChannelMap.resolve of the chain |
 | `ResultOrder` | `(:,1) double` = `zeros(0, 1)` |  | Result.Table row of each ResultTable row |
 | `Selection` | `struct` = `struct('site', NaN, 'face', "", 'cell', [NaN NaN])` |  |  |
@@ -57,6 +61,9 @@ The walkthrough (the workflow, the bank, the mating convention, what is written)
 | `CustomRowsField` | `matlab.ui.control.EditField` |  |  |
 | `LabelModeDrop` | `matlab.ui.control.DropDown` |  |  |
 | `SortDrop` | `matlab.ui.control.DropDown` |  |  |
+| `KCoordSitesField` | `matlab.ui.control.EditField` |  |  |
+| `KCoordGroupField` | `matlab.ui.control.NumericEditField` |  |  |
+| `KCoordButtons` | `matlab.ui.control.Button` |  |  |
 | `ResultTable` | `matlab.ui.control.Table` |  |  |
 | `ExportButton` | `matlab.ui.control.Button` |  |  |
 | `SaveMappingButton` | `matlab.ui.control.Button` |  |  |
@@ -68,11 +75,12 @@ The walkthrough (the workflow, the bank, the mating convention, what is written)
 | `PathLabel` | `matlab.ui.control.Label` |  |  |
 | `ProblemsLabel` | `matlab.ui.control.Label` |  |  |
 | `StatusLabel` | `matlab.ui.control.Label` |  |  |
+| `Splash` | = `AppSplash.empty` |  | the startup window (AppSplash), closed once the window shows |
 | `PrefGroup` | = `'ChannelMapperApp'` | Constant |  |
 | `SidecarSuffix` | = `".chanmap.json"` | Constant |  |
 | `WikiURL` | = `"https://github.com/dstolz/ephys_analysis/wiki/API-ChannelMapperApp"` | Constant |  |
 | `DocFile` | = `"documentation/ChannelMapperApp.md"` | Constant |  |
-| `Colors` | = `struct('signal', [0.85 0.91 1], 'GND', [0.55 0.55 0.55], 'REF', [0.70 0.90 0.70], 'PR', [0.85 0.75 0.95], 'NC', [1 1 1], …` | Constant | Cell colours: signal, GND, REF, PR, NC, GUIDE, selected |
+| `Colors` | = `struct('signal', [0.85 0.91 1], 'GND', [0.55 0.55 0.55], 'REF', [0.70 0.90 0.70], 'PR', [0.85 0.75 0.95], 'NC', [1 1 1], …` | Constant | Cell colors: signal, GND, REF, PR, NC, GUIDE, selected |
 
 #### Constructor
 
@@ -92,7 +100,7 @@ The walkthrough (the workflow, the bank, the mating convention, what is written)
 | [`defaultMatesNow(obj)`](#channelmapperappdefaultmatesnow) | Default mates and channel offsets for the chosen package and headstages. |
 | [`delete(obj)`](#channelmapperappdelete) | Close the window (and its entry editor) with the object. |
 | [`drawFaces(obj)`](#channelmapperappdrawfaces) | Each package connector over the headstage connector it mates with. |
-| [`drawProbe(obj)`](#channelmapperappdrawprobe) | The probe's sites by shank, labelled as Label sites by says. |
+| [`drawProbe(obj)`](#channelmapperappdrawprobe) | The probe's sites colored by kcoords group, labeled as Label sites by says. |
 | [`raw = editorEntry(obj)`](#channelmapperappeditorentry) | The entry the editor describes, as a raw JSON struct (what saveEntry takes). |
 | [`editorGenerate(obj)`](#channelmapperappeditorgenerate) | Fill the editor's sites table from the chosen generator. |
 | [`editorImport(obj, source, file)`](#channelmapperappeditorimport) | Fill the editor's sites from probeinterface, a Kilosort4 probe .json or a CSV. |
@@ -115,17 +123,20 @@ The walkthrough (the workflow, the bank, the mating convention, what is written)
 | [`onLoadMapping(obj)`](#channelmapperapponloadmapping) | Choose a mapping from the bank, or a mapping / .chanmap.json file. |
 | [`onMateEdited(obj, evt)`](#channelmapperapponmateedited) | A cell of the mates table was edited: change the chain and resolve. |
 | [`ed = onNewEntry(obj, kind, base)`](#channelmapperapponnewentry) | Open the entry editor: a new headstage, package or probe design. |
-| [`onNewMapping(obj)`](#channelmapperapponnewmapping) | Start an unsaved mapping from the current package: default mates, rows in order. |
+| [`onNewMapping(obj)`](#channelmapperapponnewmapping) | Start an unsaved mapping from the current package: default mates, rows in order, kcoords = shanks. |
 | [`onProbeClick(obj, evt)`](#channelmapperapponprobeclick) | A click on the probe picture: select the nearest site. |
 | [`onReloadBank(obj)`](#channelmapperapponreloadbank) | Read the bank folder again and re-resolve (entries may have changed). |
+| [`onResultEdited(obj, evt)`](#channelmapperapponresultedited) | A kcoords cell of the result table was edited: set that site's group. |
 | [`onResultRowSelected(obj, evt)`](#channelmapperapponresultrowselected) | A row of the result table was selected: select its site. |
 | [`onRowsModeChanged(obj)`](#channelmapperapponrowsmodechanged) | The Rows dropdown or the channel list changed. |
 | [`onSaveMapping(obj, asNew)`](#channelmapperapponsavemapping) | Save mapping (to the name it has, else ask) / Save mapping as (always ask). |
+| [`onSetKCoords(obj, how)`](#channelmapperapponsetkcoords) | The kcoords buttons: "set" the listed sites' group, "shanks" or "one" group. |
 | [`onUseDataset(obj)`](#channelmapperapponusedataset) | Take the recording rows from a dataset's ChannelNumbers. |
 | [`refreshAll(obj)`](#channelmapperapprefreshall) | Show obj.Result: table, probe, connector faces, info, problems, selection. |
 | [`refreshBank(obj)`](#channelmapperapprefreshbank) | Show the bank folder and fill the dropdowns from the bank. |
 | [`refreshMatesTable(obj)`](#channelmapperapprefreshmatestable) | One row per package connector: its headstage, connector, orientation, offset. |
 | [`refreshResultTable(obj)`](#channelmapperapprefreshresulttable) | obj.Result.Table, in the Sort order, into the result table. |
+| [`resetKCoords(obj)`](#channelmapperappresetkcoords) | Back to the design's shanks as the Kilosort4 kcoords groups. |
 | [`R = resolve(obj)`](#channelmapperappresolve) | Resolve the chain the controls describe and show the result. |
 | [`restoreLastChain(obj)`](#channelmapperapprestorelastchain) | Reopen the chain the window showed when it last closed. |
 | [`result = runProbeTool(obj, varargin)`](#channelmapperapprunprobetool) | probe_tool.py through the parent app, or with the remembered Python. |
@@ -135,6 +146,7 @@ The walkthrough (the workflow, the bank, the mating convention, what is written)
 | [`selectHeadstage(obj, id, count)`](#channelmapperappselectheadstage) | Choose the headstage and how many of it (default: keep the count). |
 | [`selectPackage(obj, id)`](#channelmapperappselectpackage) | Choose the package. |
 | [`selectProbe(obj, id)`](#channelmapperappselectprobe) | Choose the probe design ("" = none); its package and a matching headstage follow. |
+| [`setKCoords(obj, sites, group)`](#channelmapperappsetkcoords) | Put sites in a Kilosort4 kcoords group (no dialogs). |
 | [`setOffset(obj, i, offset)`](#channelmapperappsetoffset) | Channel offset of headstage instance I. |
 | [`setOrientation(obj, k, orientation)`](#channelmapperappsetorientation) | Orientation of package face K's mate; a two-connector pair re-pairs. |
 | [`setRows(obj, mode, channelNumbers, datasetName)`](#channelmapperappsetrows) | How hardware channels become recording rows (no dialogs). |
@@ -145,7 +157,7 @@ The walkthrough (the workflow, the bank, the mating convention, what is written)
 
 | Method | Description |
 | --- | --- |
-| [`h = drawFace(ax, face, opts)`](#channelmapperappdrawface) | One connector face as a grid of labelled cells. |
+| [`h = drawFace(ax, face, opts)`](#channelmapperappdrawface) | One connector face as a grid of labeled cells. |
 | [`v = parseChannelList(txt)`](#channelmapperappparsechannellist) | "0-15, 17, 20:23" -&gt; [0 1 ... 15 17 20 21 22 23]. |
 | [`[k, ok] = pickFromList(fig, titleText, items, prompt)`](#channelmapperapppickfromlist) | Choose one of ITEMS in a small modal window over FIG. |
 | [`[value, ok] = promptText(fig, titleText, prompt, default)`](#channelmapperappprompttext) | Ask for one line of text in a small modal window over FIG. |
@@ -175,6 +187,7 @@ Source: [pipeline/@ChannelMapperApp/ChannelMapperApp.m](https://github.com/dstol
 | `BankFolder` | `(1,1) string` | `""` |  |
 | `Dataset` |  | `EphysDataset.empty` |  |
 | `Mapping` | `(1,1) string` | `""` |  |
+| `Splash` | `(1,1) logical` | `~batchStartupOptionUsed()` | no one watches a -batch run |
 
 <details><summary>Help text</summary>
 
@@ -192,19 +205,24 @@ Source: [pipeline/@ChannelMapperApp/ChannelMapperApp.m](https://github.com/dstol
   each site's path to its hardware channel and recording row as a table
   you can copy (TSV for Excel, CSV, MATLAB) and as pictures of the probe
   and the mated connector faces (click a site, a pin or a table row),
-  saves the chain as a mapping, adds hardware to the bank, and writes
-  the Kilosort4 probe .json (chanMap = the 0-based recording row of
-  each site) with a <probe>.chanmap.json sidecar recording the chain.
+  shows and edits each site's Kilosort4 kcoords group (its shank unless
+  set by hand), saves the chain as a mapping, adds hardware to the bank,
+  and writes the Kilosort4 probe .json (chanMap = the 0-based recording
+  row of each site, kcoords = its group) with a <probe>.chanmap.json
+  sidecar recording the chain.
 
   Options
     BankFolder  the hardware bank ("" = the last one used, else
                 pipeline/hardware)
     Dataset     an EphysDataset: recording rows from its ChannelNumbers
     Mapping     a saved mapping's id or a mapping / sidecar file to open
+    Splash      the startup window (AppSplash) while the window is
+                built hidden and the bank read (default true; false
+                under -batch)
 
   The dialog-free methods (selectProbe, selectPackage, selectHeadstage,
-  setOrientation, setOffset, setRows, select, exportKS4, saveMapping,
-  loadMapping, copyText) do what the controls do; the buttons wrap them
+  setOrientation, setOffset, setRows, setKCoords, resetKCoords, select,
+  exportKS4, saveMapping, loadMapping, copyText) do what the controls do; the buttons wrap them
   with the file dialogs and confirmations.
 
   See also ChannelMap, HardwareBank, EphysPipelineApp.onOpenChannelMapper.
@@ -275,10 +293,13 @@ Source: [pipeline/@ChannelMapperApp/build.m](https://github.com/dstolz/ephys_ana
   many), the mates table (which headstage connector each package
   connector plugs into, the orientation, the channel offset), 3 Recording
   rows (headstage channels in order, a dataset's channels, or a list),
-  the label and sort choices, the result table and the copy buttons.
-  Right: the probe's sites and the mated connector faces, the selected
+  the label and sort choices, the Kilosort4 kcoords groups, the result
+  table (its kcoords column is editable) and the copy buttons.
+  Right: the probe's sites colored by kcoords group and the mated
+  connector faces, the selected
   site's path and the chain's problems. Only grid layouts, so the window
-  resizes on its own.
+  resizes on its own. The window is built hidden; the constructor shows
+  it.
 ```
 
 </details>
@@ -359,7 +380,7 @@ Close the window (and its entry editor) with the object.
 h = drawFace(ax, face, opts)
 ```
 
-One connector face as a grid of labelled cells.
+One connector face as a grid of labeled cells.
 
 Source: [pipeline/@ChannelMapperApp/drawFace.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/drawFace.m)
 
@@ -385,10 +406,10 @@ Source: [pipeline/@ChannelMapperApp/drawFace.m](https://github.com/dstolz/ephys_
   AX.YDir is 'reverse'). Mirror draws a female face in its male mate's
   frame, so mated pins share a column: "reference" puts (r, c) at
   column N+1-c, "rotated" at row R+1-r; "none" draws it as it is.
-  One patch holds every cell (its FaceVertexCData row k colours cell k,
+  One patch holds every cell (its FaceVertexCData row k colors cell k,
   k = sub2ind([R C], r, c)); one text call writes the labels (numbers,
   G, R, R1.., PR, nc); guide posts are hollow circles. H has fields
-  Patch, Labels, Base (the cell colours), Rows, Cols, Origin, Mirror.
+  Patch, Labels, Base (the cell colors), Rows, Cols, Origin, Mirror.
 ```
 
 </details>
@@ -412,7 +433,7 @@ Source: [pipeline/@ChannelMapperApp/drawFaces.m](https://github.com/dstolz/ephys
   so pins that touch share a column, and flipping the orientation
   visibly flips the lower face. The first package face's rows are at
   y = 1..R, x = 1..C. obj.FaceDraw keeps, per drawn face, its key
-  ("package:<face>" or "headstage[i]:<face>"), patch, base colours and
+  ("package:<face>" or "headstage[i]:<face>"), patch, base colors and
   frame, for clicks and highlighting.
 ```
 
@@ -424,15 +445,16 @@ Source: [pipeline/@ChannelMapperApp/drawFaces.m](https://github.com/dstolz/ephys
 drawProbe(obj)
 ```
 
-The probe's sites by shank, labelled as Label sites by says.
+The probe's sites colored by kcoords group, labeled as Label sites by says.
 
 Source: [pipeline/@ChannelMapperApp/drawProbe.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/drawProbe.m)
 
 <details><summary>Help text</summary>
 
 ```text
-  Sites that do not reach a recorded channel are grey x. Clicking a
-  site (or near one) selects it. The selection ring (obj.SelMarker) is
+  A site's kcoords group is its shank unless set by hand. Sites that do
+  not reach a recorded channel are gray x. Clicking a site (or near one)
+  selects it; shift-clicking adds it to the kcoords Sites list. The selection ring (obj.SelMarker) is
   made here once and moved by applySelection.
 ```
 
@@ -598,7 +620,8 @@ Source: [pipeline/@ChannelMapperApp/loadMapping.m](https://github.com/dstolz/eph
 
 ```text
   The window takes the mapping's probe, package, headstage (and how
-  many), channel offsets, mates and recording rows, and resolves it.
+  many), channel offsets, mates, recording rows and kcoords, and
+  resolves it.
   Errors ChannelMapperApp:NoMapping when WHAT is neither,
   HardwareBank:NotFound when the bank lacks a device it names.
 ```
@@ -662,7 +685,8 @@ Source: [pipeline/@ChannelMapperApp/onChainChanged.m](https://github.com/dstolz/
   brings the headstage it was verified with, else the first with its
   channel count, else two of a headstage with half of it. The mates are
   then the default ones (reference; ChannelMap.defaultMates) and each
-  headstage instance gets a channel offset past the one before.
+  headstage instance gets a channel offset past the one before. kcoords
+  set by hand are dropped when the probe design changes.
 ```
 
 </details>
@@ -848,7 +872,7 @@ Source: [pipeline/@ChannelMapperApp/onNewEntry.m](https://github.com/dstolz/ephy
 onNewMapping(obj)
 ```
 
-Start an unsaved mapping from the current package: default mates, rows in order.
+Start an unsaved mapping from the current package: default mates, rows in order, kcoords = shanks.
 
 Source: [pipeline/@ChannelMapperApp/onNewMapping.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/onNewMapping.m)
 
@@ -862,6 +886,14 @@ A click on the probe picture: select the nearest site.
 
 Source: [pipeline/@ChannelMapperApp/onProbeClick.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/onProbeClick.m)
 
+<details><summary>Help text</summary>
+
+```text
+  A shift-click also adds the site to the kcoords Sites list.
+```
+
+</details>
+
 ##### ChannelMapperApp.onReloadBank
 
 ```matlab
@@ -871,6 +903,25 @@ onReloadBank(obj)
 Read the bank folder again and re-resolve (entries may have changed).
 
 Source: [pipeline/@ChannelMapperApp/onReloadBank.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/onReloadBank.m)
+
+##### ChannelMapperApp.onResultEdited
+
+```matlab
+onResultEdited(obj, evt)
+```
+
+A kcoords cell of the result table was edited: set that site's group.
+
+Source: [pipeline/@ChannelMapperApp/onResultEdited.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/onResultEdited.m)
+
+<details><summary>Help text</summary>
+
+```text
+  Only the kcoords column is editable. A value that is not a whole number
+  from 0 is refused and the table shows the old one again.
+```
+
+</details>
 
 ##### ChannelMapperApp.onResultRowSelected
 
@@ -911,6 +962,26 @@ onSaveMapping(obj, asNew)
 Save mapping (to the name it has, else ask) / Save mapping as (always ask).
 
 Source: [pipeline/@ChannelMapperApp/onSaveMapping.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/onSaveMapping.m)
+
+##### ChannelMapperApp.onSetKCoords
+
+```matlab
+onSetKCoords(obj, how)
+```
+
+The kcoords buttons: "set" the listed sites' group, "shanks" or "one" group.
+
+Source: [pipeline/@ChannelMapperApp/onSetKCoords.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/onSetKCoords.m)
+
+<details><summary>Help text</summary>
+
+```text
+  Set takes the Sites field (site numbers and ranges, e.g. 1-16, 33:48;
+  shift-clicking a site on the probe adds it), else the selected site,
+  and gives them the group in the Group field.
+```
+
+</details>
 
 ##### ChannelMapperApp.onUseDataset
 
@@ -972,7 +1043,7 @@ Source: [pipeline/@ChannelMapperApp/pickFromList.m](https://github.com/dstolz/ep
 
 ```text
   [K, OK] = ChannelMapperApp.pickFromList(FIG, TITLE, ITEMS, PROMPT)
-  returns the index of the chosen item; OK is false when cancelled.
+  returns the index of the chosen item; OK is false when canceled.
 ```
 
 </details>
@@ -998,7 +1069,7 @@ Source: [pipeline/@ChannelMapperApp/promptText.m](https://github.com/dstolz/ephy
 
 ```text
   [VALUE, OK] = ChannelMapperApp.promptText(FIG, TITLE, PROMPT, DEFAULT);
-  OK is false when it was cancelled or closed.
+  OK is false when it was canceled or closed.
 ```
 
 </details>
@@ -1074,16 +1145,28 @@ Source: [pipeline/@ChannelMapperApp/refreshResultTable.m](https://github.com/dst
 <details><summary>Help text</summary>
 
 ```text
-  Columns: Site, Row 0 (chanMap), Row 1 (as the Probe tab shows it), the
-  hardware channel, the headstage input, the headstage and package pins
-  (with the connector in brackets when the device has several), shank,
-  x, y and a flag. Rows that do not reach a recorded channel are grey.
+  Columns: Site, Row 0 (chanMap), Row 1 (as the Probe tab shows it),
+  shank, kcoords (editable when there is a probe design; bold blue where
+  it is not the shank), the hardware channel, the headstage input, the
+  headstage and package pins (with the connector in brackets when the
+  device has several), x, y and a flag. Rows that do not reach a recorded
+  channel are gray.
   obj.ResultOrder maps a table row back to its Result.Table row (the
   table is sorted by the Sort dropdown, not by clicking a header, so rows
   stay put).
 ```
 
 </details>
+
+##### ChannelMapperApp.resetKCoords
+
+```matlab
+resetKCoords(obj)
+```
+
+Back to the design's shanks as the Kilosort4 kcoords groups.
+
+Source: [pipeline/@ChannelMapperApp/resetKCoords.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/resetKCoords.m)
 
 ##### ChannelMapperApp.resolve
 
@@ -1242,6 +1325,35 @@ selectProbe(obj, id)
 ```
 
 Choose the probe design ("" = none); its package and a matching headstage follow.
+
+##### ChannelMapperApp.setKCoords
+
+```matlab
+setKCoords(obj, sites, group)
+```
+
+Put sites in a Kilosort4 kcoords group (no dialogs).
+
+Source: [pipeline/@ChannelMapperApp/setKCoords.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChannelMapperApp/setKCoords.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `sites` |  | *(required)* |  |
+| `group` | `double` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  APP.setKCoords(SITES, GROUP) gives the probe design's sites SITES (site
+  numbers, or "all") the kcoords GROUP, a whole number from 0. GROUP may
+  also hold one value per site. The other sites keep theirs. When every
+  site ends up in its shank's group again, the window goes back to the
+  shanks (resetKCoords). Errors ChannelMapperApp:NoProbe (no probe
+  design), ChannelMapperApp:BadSite (a site the design does not have),
+  ChannelMapperApp:BadKCoords.
+```
+
+</details>
 
 ##### ChannelMapperApp.setOffset
 

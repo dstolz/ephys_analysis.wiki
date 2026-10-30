@@ -7,6 +7,8 @@ ManifestViewerApp(ds, DefaultProbeFile=cfg.Probe.DefaultProbeFile)
 T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no window
 ```
 
+![The manifest viewer, Summary tab](images/manifest-viewer.png)
+
 `DefaultProbeFile=` names the probe a dataset without one of its own is used with, as `EphysPipeline.probeFor` resolves it; the default is used, never assigned, so the manifest's `probe.file` stays empty. The tabs and buttons are described in [documentation/ManifestViewerApp.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ManifestViewerApp.md).
 
 **Source:** [`pipeline/ManifestViewerApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ManifestViewerApp.m). Tested by [`test_ManifestViewerApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ManifestViewerApp.m), headlessly.
@@ -115,8 +117,11 @@ Source: [pipeline/ManifestViewerApp.m](https://github.com/dstolz/ephys_analysis/
                       file was written?), probe vs recording channel
                       counts, excluded and reference-excluded channels and
                       artifact periods out of range, the trial pairing
-                      status, and when the behavior session started
-                      relative to the recording
+                      status, when the behavior session started
+                      relative to the recording, and how each output was
+                      made (Processing: per record its file, run, the
+                      common reference applied, a sort referenced twice,
+                      and every option it was made with)
     Timeline & probe  the recording span with its manual artifact periods
                       (and the behavior start), and the probe geometry
                       with the excluded and reference-excluded channels

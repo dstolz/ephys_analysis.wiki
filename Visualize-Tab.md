@@ -24,15 +24,15 @@ datasets.
 | Channels, Lanes | recording channels to draw (`all`, or e.g. `1:16`, `1 3 5`; for a signal whose columns were kept or reordered, its columns are matched to recording channels through its `importOptions`); lanes shown at once |
 | Reference | the recording only: *As the pipeline (Artifacts tab)* (the config's common reference, `Reference.Mode`, over its good channels, as every step reads the recording) / *None (as recorded)* / *Common average (mean)* / *Common median* across the channels shown, taken on the recording as stored, so one reference at most is ever applied. The other signals carry their own |
 | High-pass / Low-pass, Filter order | a display filter on any signal (`filterContinuous`, zero phase); blank = off, both = band-pass. Each window is read with a margin so the filter settles. A new filter or reference rescales the traces |
-| Remove offset | centre each lane on its median in the window drawn |
-| Sorted units | ticks or waveforms, one colour per unit (twelve colours, in probe order); *Units*: all but noise / good + MUA / good only, by phy's labels (else Kilosort4's) |
-| Detected spikes | ticks or waveforms, one colour per channel |
+| Remove offset | center each lane on its median in the window drawn |
+| Sorted units | ticks or waveforms, one color per unit (twelve colors, in probe order); *Units*: all but noise / good + MUA / good only, by phy's labels (else Kilosort4's) |
+| Detected spikes | ticks or waveforms, one color per channel |
 | Draw on | *Their channel's lane* (a unit on its peak channel) or *Lanes of their own* (a raster lane per unit / channel after the traces). With *None* they always get their own lanes |
 | Events: Draw, Lines | the digital-input events: *Over the traces* (a solid line at each onset, a dotted one at each offset, across the lanes), *Above the traces (TTL)* (each line as a TTL trace in a 16-pixel row of its own above the top lane), *Both* or *Off*; *Lines* picks the lines drawn (at first every line with an event). **Read events** reads them from the recording when nothing else has them, see below |
-| Start, Window, Spacing | the view, which follows every pan and zoom; type to jump. Spacing is the voltage between neighbouring lanes (the scale bar at the top right) |
-| Plot, Colours | traces, or a heatmap of each bin's extreme per lane (colour range ± Spacing) |
+| Start, Window, Spacing | the view, which follows every pan and zoom; type to jump. Spacing is the voltage between neighboring lanes (the scale bar at the top right) |
+| Plot, Colors | traces, or a heatmap of each bin's extreme per lane (color range ± Spacing) |
 | Order by probe | lanes by shank, top of the shank first, with a dotted line between shanks (`channelLayout` on the dataset's probe, else the config's default probe); the units' and channels' own lanes follow the same order |
-| Traces | trace colour: a solid colour (black, blue, red, green, magenta, orange, grey), **By shank** (needs a probe), or **By depth** (position on the probe, top first) / **By channel** (lane order) in the Colours colormap |
+| Traces | trace color: a solid color (black, blue, red, green, magenta, orange, gray), **By shank** (needs a probe), or **By depth** (position on the probe, top first) / **By channel** (lane order) in the Colors colormap |
 | Shade artifact periods | orange (detected) and purple (manual), see below |
 
 The display settings are kept between sessions (the `VizOptions`
@@ -96,8 +96,8 @@ exact.
 
 **Speed.** A pan inside the margin only moves the axes limits. A zoom or a pan
 past it draws again from the samples kept in memory (up to 2^26 samples ×
-channels) and reads the disk only for rows it does not hold. Lanes of one colour
-are one line and each spike colour is one line, so the graphics stay small
+channels) and reads the disk only for rows it does not hold. Lanes of one color
+are one line and each spike color is one line, so the graphics stay small
 whatever the channel or unit count. Wheel turns faster than a draw are merged.
 On the workstation (64 channels at 30 kHz, `.bin`), a pan inside the margin
 takes about 40 ms, a voltage scale or lane scroll 40–90 ms, a zoom out to 60 s
@@ -107,8 +107,8 @@ about 0.3 s.
 for sorted units and in the bottom half for detected spikes (so the two stay
 apart), or across its own lane; ticks that would fall on one pixel column of one
 lane are drawn once. Ticks are 2 points wide, edged in the plot's background
-colour and drawn in front of the traces, so they show on a dense trace.
-*Waveforms*: on a trace lane the trace itself is recoloured
+color and drawn in front of the traces, so they show on a dense trace.
+*Waveforms*: on a trace lane the trace itself is recolored
 over each spike's window, as phy's trace view does (a unit's template window,
 at most −1 to 1.5 ms; a detected spike's `windowMs`). On its own lane (or with
 no trace) the stored waveform is drawn: the detected snippet in µV, or the
@@ -160,7 +160,7 @@ spike rate of the layers shown and the artifact periods, and, once the envelope
 is built, the signal itself: for each pixel column the median, over the lanes'
 channels, of each channel's min and max about its own median, scaled so a
 typical column spans 40% of the strip (a large excursion, such as an artifact,
-reaches its edge). Click or drag in it to centre the plot there.
+reaches its edge). Click or drag in it to center the plot there.
 
 **Stepping through events.** At the right end of the toolbar, before the
 **?**, a box picks an event line (each listed with its number of onsets; at

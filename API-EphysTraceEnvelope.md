@@ -6,7 +6,7 @@ env.start();                         % build it in the background
 [mn, mx] = env.read(level, k0, n, cols);
 ```
 
-**Source:** [`pipeline/EphysTraceEnvelope.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceEnvelope.m). Tested by [`test_EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysTraceViewer.m) (every level equal to the full-rate min / max block by block, stale and removed caches, builds on a thread, on a timer and cancelled).
+**Source:** [`pipeline/EphysTraceEnvelope.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceEnvelope.m). Tested by [`test_EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysTraceViewer.m) (every level equal to the full-rate min / max block by block, stale and removed caches, builds on a thread, on a timer and canceled).
 
 ## Reference
 

@@ -21,21 +21,21 @@ cfg = cfg.save(file);                 % keep the result: it carries the new File
 | --- | --- |
 | `Schema` | `"ephys-pipeline-config"` |
 | `Version` | `1` |
-| `Sections` | `Project`, `Acquisition`, `Parallel`, `Probe`, `Reference`, `Behavior`, `Artifacts`, `Sorting`, `Signals`, `Spikes`, `Export` |
-| `StepNames` | `probe`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export` — the execution order |
+| `Sections` | `Project`, `Acquisition`, `Parallel`, `Probe`, `Reference`, `Behavior`, `Artifacts`, `Sorting`, `Signals`, `Spikes`, `Export`, `Analysis`, `Transfer`, `AnalysisCopy` |
+| `StepNames` | `probe`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export`, `analysis` — the execution order |
 | `StepSections` | the section that holds each step's settings, index-aligned with `StepNames` |
-| `ExportFormats` | the export formats the Export step can write, each by an `EphysDataset.export<Format>` method: `"chronux"`, `"fieldtrip"`, `"epochs"` (the event-organized data), `"kcsd"` (the LFP and probe positions for kCSD-python, a `.npz`) and `"nwb"` (NWB 2); `validate` checks `Export.Formats` against it |
+| `ExportFormats` | the export formats the Export step can write, each by an `EphysDataset.export<Format>` method: `"nwb"` (NWB 2). The analysis-toolbox inputs (Chronux, FieldTrip, kCSD, ...) and the event-organized epochs are made by the [dataset browser](API-DatasetBrowser), not by the pipeline; `validate` checks `Export.Formats` against it |
 | `KS4ProbeParams` | the Kilosort4 parameters that depend on the probe layout |
 | `KS4ParamsSuffix`, `KS4ParamsSchema` | `".ks4.json"`, `"ephys-ks4-params/1"` |
 | `ChanMapSidecarSuffix` | `".chanmap.json"`: the channel-map chain a probe map exported by `ChannelMapperApp` came from |
 
-`stepSection(step)` and `stepEnabled(step)` pair a step with its section by index; a section without an `Enabled` field (only `Probe`) counts as always on, which is why `enabledSteps()` always includes `probe`. `Project`, `Acquisition`, `Parallel` and `Reference` are not steps.
+`stepSection(step)` and `stepEnabled(step)` pair a step with its section by index; a section without an `Enabled` field (only `Probe`) counts as always on, which is why `enabledSteps()` always includes `probe`. `Project`, `Acquisition`, `Parallel`, `Reference`, `Transfer` and `AnalysisCopy` are not steps.
 
 ## Sections without a step
 
 - `Project.Recursive` (default `true`) searches every sub-folder of `Root` for recordings; `false` looks only at `Root` and the folders directly in it. It is passed to [`EphysProject`](API-EphysProject) as `Recursive`. `Project.SaveScript` (default `true`) makes each run save its standalone script as `<Root>/pipeline_<name>.m` ([`EphysPipeline.writeScript`](API-EphysPipeline#provenance-run-records-and-the-saved-script)).
 - `Acquisition` holds the reader options, one sub-struct per reader: `OpenEphys` (`Recordings` `"concatenate"` / `"separate"` / `"single"`, `RecordNode`, `Stream`) and `TDT` (`Stream`, `GainToMicrovolts`), see [API: Readers](API-Readers#reader-options). The whole section is passed as `ReaderOptions` to the project and every dataset. A changed `Acquisition` section can change which folders are recordings, so rescan the project after changing it.
-- `Reference` is the common reference every step that reads the recording subtracts once: `Mode` (`"none"`, `"car"` or `"cmr"`), `BadLow` / `BadHigh` (0.3 and 2: the noise band, as a multiple of the median, outside which a channel is suggested to stay out of it). It reaches the datasets through `artifactConfig(A, R)` as `Reference`, `ReferenceBadLow`, `ReferenceBadHigh`; see [The common reference](Pipeline-Configs#the-common-reference-reference).
+- `Reference` is the common reference every step that reads the recording subtracts once: `Mode` (`"none"`, `"car"`, `"cmr"` or `"wcar"`, the adaptive weighted CAR), `BadLow` / `BadHigh` (0.3 and 2: the noise band, as a multiple of the median, outside which a channel is suggested to stay out of it). It reaches the datasets through `artifactConfig(A, R)` as `Reference`, `ReferenceBadLow`, `ReferenceBadHigh`; see [The common reference](Pipeline-Configs#the-common-reference-reference).
 
 ## Step settings worth knowing
 
@@ -44,7 +44,9 @@ cfg = cfg.save(file);                 % keep the result: it carries the new File
 - Sorting is Kilosort4, run on a `.bin` the Sorting step writes (`EphysDataset.runKilosort`). `Sorting.MaxConcurrent` and `Sorting.Devices` decide how many background runs go at once and on which GPUs; `Sorting.Quality` holds the good-unit criteria on the units' quality metrics (`unitQualityCriteria`) that the Review tab and the QC report apply.
 - `Signals.LabelField` is `"custom"` or `"native"` (which channel, aux and digital-line names to use) and `Signals.LineNames` renames digital lines (`"native=name"`, e.g. `"TTL4=InTrial"`). With `InvertedLines` they also name the lines the trial pairing uses. `Signals.LFP_Reference` / `MUA_Reference` / `SPIKE_Reference` (`false` / `true` / `true`) pick the signals the common reference is subtracted from, and `Signals.BlankArtifacts` (`true`) erases the artifact periods before any signal is derived.
 - `Spikes.ArtifactMode` is `"reject"` (default: drop the events inside the artifact periods), `"erase"` (erase the periods before detection) or `"none"`; `Spikes.ThresholdScope` is `"chunk"` (default: each chunk's noise) or `"recording"` (each channel's noise over the whole recording, from a first pass). The Spikes step writes threshold detections only; sorted units stay in the sorting folder.
-- `Export.Epoch*` (`EpochSource` `"line"` / `"behavior"`, `EpochLine`, `EpochWindow`, `EpochOnsetRule`, `EpochIncomplete`, `EpochNonFinite`, `EpochArtifacts`, `EpochSpikeTimeBase`, `EpochClass`) configure the `"epochs"` format only. `Export.UnitQuality` (default `true`) makes the exported units carry their quality metrics. `Export.NWB` holds the `"nwb"` format's metadata and the Python that writes it (`""` = the Sorting step's).
+- `Export.UnitQuality` (default `true`) makes the exported units carry their quality metrics. `Export.NWB` holds the `"nwb"` format's metadata and the Python that writes it (`""` = the Sorting step's).
+- `Analysis` runs an [analysis config](API-EphysAnalysisConfig) (`ConfigFile`, read when the step runs) over the selected datasets and writes its figure files (`Figures`) and report (`Report`).
+- `Transfer` copies or moves each dataset's outputs to another folder while a run goes (`Destination`, `Method`, `When`, `IfExists`, `Verify`; an [`OutputTransfer`](API-OutputTransfer)). `AnalysisCopy.Enabled` only asks the pipeline app to copy the files the analysis app reads after a run.
 
 ## Normalization
 
@@ -65,18 +67,17 @@ Each section has a normalizing setter, so any assigned value is coerced to the t
 
 ```matlab
 issues = cfg.validate();                  % table: Step, Field, Severity, Message
-issues = cfg.validate(CheckPaths=false);  % skip existence checks (what the GUI's tab colouring uses)
+issues = cfg.validate(CheckPaths=false);  % skip existence checks (what the GUI's tab coloring uses)
 ```
 
 - `Project`, `Acquisition`, `Parallel`, `Probe` and `Reference` (and `Sorting.Quality`) are always checked; a step's section only when it is enabled. `Signals.LabelField` and `Signals.LineNames` are also checked when only the Behavior step is enabled, since they name the trial line.
 - `Severity` is `"error"` (stops `run`) or `"warning"`.
-- `Step` is a step name or `"project"` / `"acquisition"` / `"parallel"` / `"reference"`; the GUI colours each tab from it.
-- Section checks include: `Acquisition.TDT.GainToMicrovolts` `NaN` or positive; every probe rule with both a pattern and an existing probe file; `Reference.Mode` one of the three and `0 <= BadLow < BadHigh`; `Spikes.ThresholdScope` and `Spikes.ArtifactMode` from their lists; for `"kcsd"`, an LFP in `Export.Signals` (a warning when the Signals step derives none); for `"nwb"`, its Python, `Sex`, `Age` (ISO 8601), `TimeZone` and `SessionStartTime` (a warning when species, sex or age is not set).
+- `Step` is a step name or `"project"` / `"acquisition"` / `"parallel"` / `"reference"`; the GUI colors each tab from it.
+- Section checks include: `Acquisition.TDT.GainToMicrovolts` `NaN` or positive; every probe rule with both a pattern and an existing probe file; `Reference.Mode` one of the four and `0 <= BadLow < BadHigh`; `Spikes.ThresholdScope` and `Spikes.ArtifactMode` from their lists; for `"nwb"`, its Python, `Sex`, `Age` (ISO 8601), `TimeZone` and `SessionStartTime` (a warning when species, sex or age is not set).
 - Background sorting runs two or more at once (`Sorting.MaxConcurrent` ≥ 2) with no more than one device listed warn: they all go on one GPU and can run out of its memory. More devices than `MaxConcurrent`, several devices with blocking runs and `Devices` next to a `torch_device` in `KS4ExtraJSON` warn too.
 - Cross-step rules:
   - when Export (`IncludeUnits`) will read sorted units, `Project.NamePattern` must be able to label units;
   - background sorting cannot feed that consumer in the same run — **unless `Sorting.DryRun` is on**, in which case the rule does not apply;
-  - with the `"epochs"` format, `EpochWindow` must be `[tPre tPost]` with `tPre < tPost`, `EpochSource = "line"` needs `Export.IncludeEvents`, and `EpochSource = "behavior"` warns unless the Behavior step pairs trials.
 
 ## Option builders
 
@@ -90,7 +91,7 @@ Statics that turn a section into the name-value options a method takes. The pipe
 | `parallelOptions(P)` | `UseParallel` / `MaxWorkers` (`MaxWorkers` omitted when `NaN`) |
 | `spikeChannels(K, ds)` | the channel list for one dataset (`"all"`, `"excludeManifest"`, `"list"`) |
 | `signalOptions(S, ExcludeChannels=, NumChannels=)` | `deriveSignals` options with the manifest exclusions applied (`"none"`, `"drop"`, `"interpolate"`). Errors are `EphysPipelineConfig:Signals*` |
-| `exportOptions(E, fmt)` | the options shared by the exporters (`UnitQuality` among them); `Validate` is added only for `"fieldtrip"`, and the `Epoch*` settings (as `EventSource`, `EventLine`, `Window`, `OnsetRule`, `Incomplete`, `NonFinite`, `Artifacts`, `SpikeTimeBase`, `Class`) only for `"epochs"`. `"kcsd"` gets only `Events` and `Overwrite` (the caller adds the probe); `"nwb"` the shared ones without `Detected` / `MatVersion`, plus `Trials`, `Inspect`, `PythonExe`, `CondaEnv` and `Metadata` (the rest of `Export.NWB`) |
+| `exportOptions(E, fmt)` | the options of the NWB exporter (`fmt` is `"nwb"`, the default): `UnitQuality`, `Events`, `Groups`, `Overwrite` and `Signals` / `Units` from the Export section, plus `Trials`, `Inspect`, `PythonExe`, `CondaEnv` and `Metadata` (the rest of `Export.NWB`) |
 | `ks4Settings(S)` | `[ks4, errMsg]`: the Kilosort4 settings struct, blank and `Inf` fields left out, `KS4ExtraJSON` merged last |
 | `trialConfig(cfg)` | the trial-pairing settings pushed onto a dataset, including `Signals.LabelField` / `LineNames` / `InvertedLines` |
 | `parseTokenColumns(txt)` | the token names shown as table columns |
@@ -152,14 +153,16 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | `Spikes` | `struct` = `EphysPipelineConfig.defaults("Spikes")` |  |  |
 | `Export` | `struct` = `EphysPipelineConfig.defaults("Export")` |  |  |
 | `Analysis` | `struct` = `EphysPipelineConfig.defaults("Analysis")` |  |  |
+| `Transfer` | `struct` = `EphysPipelineConfig.defaults("Transfer")` |  |  |
+| `AnalysisCopy` | `struct` = `EphysPipelineConfig.defaults("AnalysisCopy")` |  |  |
 | `File` | `(1,1) string` = `""` | Transient | where it was loaded from / saved to |
 | `LoadWarnings` | `(1,:) string` = `string.empty(1,0)` | Transient |  |
 | `Schema` | = `"ephys-pipeline-config"` | Constant |  |
 | `Version` | = `1` | Constant |  |
 | `Sections` | = `["Project" "Acquisition" "Parallel" "Probe" "Reference" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export" "An …` | Constant |  |
-| `StepNames` | = `["probe" "behavior" "artifacts" "sorting" "signals" "spikes" "export" "analysis"]` | Constant | Execution order of the steps (Project, Acquisition, Parallel and Reference are not steps; |
+| `StepNames` | = `["probe" "behavior" "artifacts" "sorting" "signals" "spikes" "export" "analysis"]` | Constant | Execution order of the steps (Project, Acquisition, Parallel, Reference, Transfer and AnalysisCopy are not steps; |
 | `StepSections` | = `["Probe" "Behavior" "Artifacts" "Sorting" "Signals" "Spikes" "Export" "Analysis"]` | Constant | Section that holds each step's settings. |
-| `ExportFormats` | = `["chronux" "fieldtrip" "epochs" "kcsd" "nwb"]` | Constant | Export formats the Export step can write: one per analysis toolbox (kcsd: the LFP and probe positions for kCSD-python, a .npz), plus "epochs", the same data organized by event. |
+| `ExportFormats` | = `"nwb"` | Constant | Export formats the Export step can write. |
 | `KS4ProbeParams` | = `["nblocks" "dmin" "dminx" "nearest_chans" "nearest_templates" "min_template_size" "x_centers"]` | Constant | Kilosort4 parameters that depend on the probe layout: what ks4ProbeDefaults derives and what a probe's parameter file holds when it is created from the Sorting tab. |
 | `KS4ParamsSuffix` | = `".ks4.json"` | Constant | A probe map &lt;name&gt;.json keeps its Kilosort4 parameters in &lt;name&gt;.ks4.json. |
 | `KS4ParamsSchema` | = `"ephys-ks4-params/1"` | Constant |  |
@@ -217,6 +220,7 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | [`ch = spikeChannels(sp, ds)`](#ephyspipelineconfigspikechannels) | 1-based channels to detect on for dataset DS ([] = all). |
 | [`tc = trialConfig(cfg)`](#ephyspipelineconfigtrialconfig) | EphysDataset.TrialConfig from the Behavior section |
 | [`validateSuffix(sfx)`](#ephyspipelineconfigvalidatesuffix) | Error (EphysPipelineConfig:SignalsBadSuffix) on file-name characters. |
+| [`w = wcarOptions(r)`](#ephyspipelineconfigwcaroptions) | The Reference section's WCAR_* fields as weightedCAR options. |
 | [`file = writeKS4Params(probeFile, values, opts)`](#ephyspipelineconfigwriteks4params) | Save Kilosort4 parameters as a probe's parameter file. |
 
 #### Method details
@@ -269,7 +273,9 @@ Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com
                once; the others wait for a free slot), Devices
                (torch devices such as "cuda:0" "cuda:1" shared out
                among the runs; none = Kilosort4's choice), DryRun,
-               SkipExisting, KS4 (typed per kilosortParamSpec),
+               SkipExisting, BinDir (the folder the sorting .bin is
+               written to, apart from the other outputs; "" = the
+               dataset's output folder), KS4 (typed per kilosortParamSpec),
                KS4ExtraJSON, Quality (good-unit criteria on the quality
                metrics, unitQualityCriteria: the Review tab, the QC
                report)
@@ -286,12 +292,12 @@ Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com
                and polarity are also used by the trial pairing
     Spikes     Enabled, threshold-detection settings, output settings
                (sorted units stay in the sorting folder)
-    Export     Enabled, Formats (a subset of ExportFormats: the
-               analysis-toolbox files, kCSD-python's .npz, the
-               event-organized epochs and NWB 2), what to include
-               (UnitQuality: the units carry their quality metrics),
-               the Epoch* settings of the epoch format, NWB (the NWB
-               file's metadata and the Python that writes it)
+    Export     Enabled, Formats (a subset of ExportFormats: NWB 2),
+               what to include (UnitQuality: the units carry their
+               quality metrics), NWB (the NWB file's metadata and the
+               Python that writes it). The analysis-toolbox inputs
+               (Chronux, FieldTrip, kCSD, ...) and event-organized
+               epochs are the DatasetBrowser's, not the pipeline's
     Analysis   Enabled, ConfigFile (an EphysAnalysisApp config, read
                when the step runs and run over the pipeline's
                selected datasets: analysisSource), Figures (write the
@@ -299,6 +305,22 @@ Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com
                both are written is the analysis config's own Export and
                Report sections. Needs the repository's analysis folder
                on the path (loadAnalysisConfig)
+    Transfer   Enabled, Destination, Method ("copy" | "move"), When
+               ("step": each output as soon as its step has written
+               it | "run": once the run is over), IfExists ("version"
+               | "overwrite" | "skip"), Verify ("size" | "hash"): copy
+               or move each dataset's outputs to
+               <Destination>/<dataset key>, the raw data's
+               subject/session folders, in the background
+               (OutputTransfer, EphysPipeline.transferOutputs). Not a
+               step
+    AnalysisCopy  Enabled: once a Run has made the files, copy the ones
+               EphysAnalysisApp reads (AnalysisCopyDialog,
+               DatasetOutputs.analysisFiles). What is copied, where to
+               and what to do when the folder has files are the
+               settings last used in that window, not part of the
+               config. EphysPipelineApp acts on it (EphysPipeline.run
+               does not). Not a step
 
   Usage
     cfg = EphysPipelineConfig();                 % defaults
@@ -364,8 +386,9 @@ The Artifacts and Reference sections as an EphysDataset.ArtifactConfig.
   CFG = EphysPipelineConfig.artifactConfig(A, R): the detection
   and fill settings of the Artifacts section A, and the common
   reference of the Reference section R (Mode, BadLow, BadHigh
-  as Reference, ReferenceBadLow, ReferenceBadHigh), which every
-  read of the dataset's recording takes.
+  as Reference, ReferenceBadLow, ReferenceBadHigh; the WCAR_*
+  fields as ReferenceWCAR, wcarOptions), which every read of
+  the dataset's recording takes.
 ```
 
 </details>
@@ -430,7 +453,8 @@ Source: [pipeline/@EphysPipelineConfig/defaults.m](https://github.com/dstolz/eph
   coerces every assigned value to match them.
 
   Continuous-signal defaults mirror EphysDataset.deriveSignals; detection
-  defaults mirror EphysDataset.detectSpikes; the artifact and reference
+  defaults mirror EphysDataset.detectSpikes, but for Coincidence, on
+  ("remove") here, where the step finds each dataset's probe; the artifact and reference
   defaults come from EphysDataset.defaultArtifactConfig.
 ```
 
@@ -470,13 +494,17 @@ o = exportOptions(e, fmt)
 
 Name-value struct for the export&lt;Format&gt; method of FMT.
 
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `e` |  | *(required)* |  |
+| `fmt` | `(1,1) string` | `"nwb"` | `mustBeMember(fmt, "nwb")` |
+
 <details><summary>Help text</summary>
 
 ```text
-  The shared options, plus Validate (fieldtrip) or the Epoch*
-  settings under the epoch exporter's own names (epochs).
-  kcsd writes the LFP alone: Events and Overwrite only (the
-  caller adds the dataset's ProbeFile).
+  FMT is one of ExportFormats ("nwb", the default). The
+  caller adds ProbeFile and, when Export.NWB leaves them "",
+  the Sorting step's PythonExe / CondaEnv.
 ```
 
 </details>
@@ -844,7 +872,11 @@ Source: [pipeline/@EphysPipelineConfig/normalizeSection.m](https://github.com/ds
   (Artifacts.FilterCutoff: 300, or [lo hi] for a band-pass), so they are
   kept as a row. The fields of MapFields (Sorting.SIParams) are maps:
   every field whose name is a valid identifier is kept, its value a
-  string (one per SpikeInterface sorter).
+  string (one per SpikeInterface sorter). The fields of ListFields
+  (Behavior.DerivedEvents) are rows of structs, each element normalized
+  as the section ListFields names (DerivedEvent); JSON gives them as an
+  array of objects (a struct array, or a cell array when the objects'
+  fields differ) or [] for none.
 
   See also EphysPipelineConfig.defaults, writeJsonFile.
 ```
@@ -1004,6 +1036,7 @@ Source: [pipeline/@EphysPipelineConfig/signalOptions.m](https://github.com/dstol
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `ExcludeChannels` | `(1,:) double` | `[]` |  |
+| `BadChannels` | `(1,:) double` | `[]` |  |
 | `NumChannels` | `(1,1) double` | `NaN` |  |
 
 <details><summary>Help text</summary>
@@ -1014,8 +1047,9 @@ Source: [pipeline/@EphysPipelineConfig/signalOptions.m](https://github.com/dstol
   signals are set; everything else stays at deriveSignals' defaults.
 
   referenceSignals is always set: the ticked signals among LFP / MUA /
-  SPIKE whose <TYPE>_Reference is on (the common reference of the
-  Reference section, which the datasets' ArtifactConfig carries).
+  SPIKE whose <TYPE>_Reference is on (the reference of the Reference
+  section, which the datasets' ArtifactConfig carries: CAR, CMR or, for
+  Mode "wcar", the adaptive weighted CAR with the WCAR_* options).
 
   KeepChannels, BadList and the manifest exclusions are recording channels
   (1-based, in header order); ChannelRemap indexes the kept channels.
@@ -1029,8 +1063,12 @@ Source: [pipeline/@EphysPipelineConfig/signalOptions.m](https://github.com/dstol
                        "none"        ignored (default)
                        "drop"        removed from the kept channels
                        "interpolate" added to the bad channels
-    NumChannels      the recording's channel count (needed by "drop" when
-                     no explicit keep list is given)
+    BadChannels      the dataset's bad channels in force (1-based,
+                     EphysDataset.excludedChannels): always removed from
+                     the kept channels, whatever ExcludeHandling says, so
+                     no signal or export holds them
+    NumChannels      the recording's channel count (needed by "drop" and
+                     BadChannels when no explicit keep list is given)
 
   Error identifiers (EphysPipelineConfig:Signals*): NoSignals, BadList,
   AutoBadNeedsLFP, BadThreshold, LFPNyquist, LFPNotch, Band, IndexList,
@@ -1072,6 +1110,16 @@ ch = spikeChannels(sp, ds)
 
 1-based channels to detect on for dataset DS ([] = all).
 
+<details><summary>Help text</summary>
+
+```text
+  The dataset's bad channels in force (EphysDataset.excludedChannels)
+  are left out whatever Spikes.Channels says. DS may also be a
+  struct with NumChannels and ExcludeChannels (no bad channels).
+```
+
+</details>
+
 ##### EphysPipelineConfig.stepEnabled
 
 ```matlab
@@ -1109,6 +1157,7 @@ EphysDataset.TrialConfig from the Behavior section
 ```text
   (plus Signals.LabelField / LineNames / InvertedLines, the
   digital-line naming and polarity every events output shares).
+  DerivedEvents are Behavior.DerivedEvents (see deriveEvents).
   SignalFs holds the rate of every enabled derived signal (LFP,
   MUA, SPIKE; SPIKE only when resampled) so the pairing adds
   sample columns for each.
@@ -1142,6 +1191,10 @@ Source: [pipeline/@EphysPipelineConfig/validate.m](https://github.com/dstolz/eph
   The Analysis step's config (Analysis.ConfigFile) is loaded and checked
   too, its own Source aside (the step replaces it): its issues are rows
   of step "analysis", Field <Section>.<Field> of the analysis config.
+  The Transfer section is checked when it is on (rows of step
+  "transfer"), and AnalysisCopy when it is on (rows of step
+  "analysiscopy": Windows only, and not together with a Transfer that
+  moves the outputs).
 
   Options: CheckPaths (default true) also checks that Root / files exist,
   and reads the analysis config; without it nothing on disk is read.
@@ -1158,6 +1211,26 @@ validateSuffix(sfx)
 ```
 
 Error (EphysPipelineConfig:SignalsBadSuffix) on file-name characters.
+
+##### EphysPipelineConfig.wcarOptions
+
+```matlab
+w = wcarOptions(r)
+```
+
+The Reference section's WCAR_* fields as weightedCAR options.
+
+<details><summary>Help text</summary>
+
+```text
+  W = EphysPipelineConfig.wcarOptions(R): struct Order, Alpha1k,
+  DriftPerSec, Q (NaN = automatic), HighpassHz, Estimate, the
+  datasets' ArtifactConfig.ReferenceWCAR, which Reference.Mode
+  "wcar" takes in every step (EphysDataset.prepareWCAR,
+  EphysDataset.deriveSignals).
+```
+
+</details>
 
 ##### EphysPipelineConfig.writeKS4Params
 

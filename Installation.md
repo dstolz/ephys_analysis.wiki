@@ -1,6 +1,6 @@
 <!-- Generated from pipeline/INSTALL.md by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
-[`EphysPipelineApp`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipelineApp.md) is a MATLAB
+[`EphysPipelineApp`](App-Overview) is a MATLAB
 `uifigure` GUI (`pipeline/@EphysPipelineApp`) for the preprocessing
 pipeline. It scans recordings (Intan, Open Ephys GUI sessions, TDT blocks,
 or the universal binary format), writes derived-signal and spike `.mat`
@@ -26,8 +26,8 @@ steps can run before Python is installed.
 | NVIDIA GPU + driver | Kilosort4 runs dramatically faster on GPU | Recommended, not required |
 | `phy` conda env (phy) | Manual curation of sorting results | Optional |
 | A Python with pynwb and nwbinspector | The NWB export (`Export.Formats` `nwb`, `EphysDataset.exportNWB`) | Only for the NWB export |
-| [FieldTrip](https://www.fieldtriptoolbox.org/) on the MATLAB path | Validates the FieldTrip export; analysing it | Optional |
-| [Chronux](http://chronux.org) (bundled in `toolboxes/chronux`) | Analysing the Chronux export | Optional |
+| [FieldTrip](https://www.fieldtriptoolbox.org/) on the MATLAB path | Validates the FieldTrip export; analyzing it | Optional |
+| [Chronux](http://chronux.org) (bundled in `toolboxes/chronux`) | Analyzing the Chronux export | Optional |
 | This repository (`ephys_analysis`) | Contains the app and MATLAB path helpers | Yes |
 
 What each MATLAB toolbox is used for, function by function, is listed under
@@ -37,7 +37,7 @@ What each MATLAB toolbox is used for, function by function, is listed under
 
 1. Install MATLAB R2023a or later (the Artifacts tab uses `xregion`; the code
    also relies on `arguments`-block validation and string arrays). The code
-   is developed and tested on R2025a. The analysis plot editor's colour
+   is developed and tested on R2025a. The analysis plot editor's color
    picker is `uicolorpicker` (R2024a); earlier releases get a swatch that
    opens `uisetcolor`.
 2. In the Add-On Explorer or the installer, include the **Signal Processing

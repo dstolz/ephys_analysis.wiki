@@ -1,8 +1,8 @@
-`ChronuxDataset` is the connector between this pipeline's data and the [Chronux](http://chronux.org) toolbox: it hands Chronux's routines the arrays they expect together with a validated `params` struct, and reports exactly which samples, trials and spikes it passed on.
+`ChronuxDataset` is the connector between this pipeline's data and the [Chronux](http://chronux.org) toolbox: it hands Chronux's routines the arrays they expect together with a validated `params` struct, and reports exactly which samples, trials and spikes it passed on. The [dataset browser](API-DatasetBrowser)'s Chronux script (`S_DatasetBrowserToChronux.m`) wraps each dataset's whole signal and spikes in one; it takes just as well a dataset, an extract file or a plain matrix.
 
 It **selects and repackages; it never changes sample values.** No resampling, rescaling, interpolation or padding happens inside it. Trials that cannot be filled from the recording, or that contain non-finite samples, are dropped and listed in the returned `info` instead of being patched.
 
-Worked examples are on [Analysis toolbox exports](Analysis-Toolbox-Exports).
+Worked examples are on [Dataset browser scripting](Dataset-Browser-Scripting) and [Analysis toolbox exports](Analysis-Toolbox-Exports).
 
 **Source:** [`pipeline/@ChronuxDataset/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40ChronuxDataset)
 
@@ -782,7 +782,7 @@ Source: [pipeline/@ChronuxDataset/spikes.m](https://github.com/dstolz/ephys_anal
                 ["good" "mua"]; read from cluster_group.tsv (curated) or
                 cluster_KSLabel.tsv (Kilosort's own). "kilosort" only
     DetectOptions  struct of EphysDataset.detectSpikes options ("detect")
-    TimeRange   [t0 t1] seconds to analyse (default: the whole recording).
+    TimeRange   [t0 t1] seconds to analyze (default: the whole recording).
                 Spikes outside it are dropped and T spans it
     TimeBase    "recording" (default) keeps recording-relative times, with T
                 spanning [t0 t1]; "window" subtracts t0, so times and T start

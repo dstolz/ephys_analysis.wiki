@@ -1,4 +1,4 @@
-Behavior comes from [Epsych2](https://github.com/dstolz/epsych2), which saves one `.mat` per session. The pipeline associates a session with its recording, pairs each trial with an interval of a digital line, and writes both into `<Name>_behavior.mat`. A TDT block without a session can take its trials from its epocs instead ([below](#tdt-epocs-as-trials)). This page covers that from a script. The interactive side is the [Trials tab](Trials-Tab).
+Behavior comes from [Epsych2](https://github.com/dstolz/epsych2), which saves one `.mat` per session. The pipeline associates a session with its recording, pairs each trial with an interval of a digital line, and writes both into `<Name>_behavior.mat`. A TDT block without a session can take its trials from its epocs instead ([below](#tdt-epocs-as-trials)), and new digital lines can be cut from a line's intervals in the trials that meet conditions ([derived events](#derived-events)). This page covers that from a script. The interactive side is the [Trials tab](Trials-Tab).
 
 ## Epsych2 session files
 
@@ -14,6 +14,13 @@ meta.subject, meta.startTime, meta.nTrials, meta.responseCodeField
 
 m = epsychSessionMeta(file);                 % the cheap summary: only Info is read
 T = findEpsychSessions("D:\EPHYS\sessions"); % table: File, Stem, Subject, StartTime, NTrials, ...
+```
+
+The response code stays a raw bit mask. `respCodeBits` names the bits (`Hit` 1, `Miss` 2, `CR` 4, `FA` 8, `Abort` 16, `Reward` 32, `Punish` 64, `NoResponse` 128, `Response` 256), and the trial filters of the analysis and of derived events use the same words:
+
+```matlab
+bits = respCodeBits();
+isHit = bitand(trials.(meta.responseCodeField), bits.Hit) > 0;   % meta.responseCodeField: "RespCode" or "ResponseCode"
 ```
 
 ## Associating a session with a recording
@@ -134,6 +141,50 @@ P.status, P.autoApproved
 
 It approves and records `P`, marked automatic (`auto_approved` in the manifest, `autoApproved` in the result), only when it is not approved yet, cuts nothing, and the session has as many trials as the trial line has intervals (at least one). A count mismatch, and any pairing that needed cuts, is left for review. With `Behavior.AutoApprove` in the config, the behavior step and the Trials tab call it for you; the result row then reads `auto-approved`.
 
+## Derived events
+
+A derived event is a new digital line made from an existing one: the intervals of a line in the trials that meet conditions on the trial parameters. With a `Depth` parameter of `0 -2 -4 ... -16`, `Depth >= -6` makes one group of trials and `Depth < -6 & Depth >= -10` another; each becomes a line of its own name. Everything downstream takes it like a recorded line: the behavior file, the dataset browser and the analysis app (an event reference can name it), the Visualize tab, and the NWB export, which describes each by its definition. The definitions are `Behavior.DerivedEvents` in the config, edited in the **Derived events...** window of the [Trials tab](Trials-Tab#derived-events), and each is a struct:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `Name` | `""` | the new line's name: a valid MATLAB identifier that is no line yet (not `Trial`, the trial line, a recorded line or an earlier derived event) |
+| `Line` | `"Trial"` | the line whose intervals are taken; `"Trial"` is the trial line, and an earlier derived event counts too |
+| `Conditions` | none | one or more logical expressions over the trial columns, in the trial-filter language of the analysis (`"Depth >= -6"`, `"Hit \| FA"`, `ismember(Level, [40 60])`); never passed to `eval` |
+| `Combine` | `"all"` | `"all"`: a trial must meet every condition; `"any"`: at least one |
+| `InDataset` | `false` | also put the line in the extract's `events` and a true / false trials column of its name in the behavior file |
+
+An interval of `Line` belongs to the paired trial whose `[TrialOnset, TrialOffset]` holds its onset, and is kept when that trial meets the conditions; intervals outside every paired trial are dropped. The definitions are made in order, so one can build on an earlier one, and they need a pairing (`Behavior.PairTrials`).
+
+```matlab
+cfg = EphysPipelineConfig();
+cfg.Behavior.DerivedEvents = [ ...
+    struct('Name', "Shallow", 'Line', "Trial", 'Conditions', "Depth >= -6", 'Combine', "all", 'InDataset', false), ...
+    struct('Name', "Mid", 'Line', "Stim", 'Conditions', ["Depth < -6" "Depth >= -10"], 'Combine', "all", 'InDataset', true)];
+ds.TrialConfig = EphysPipelineConfig.trialConfig(cfg);
+
+P = ds.pairTrials(Warn=false);
+out = ds.behaviorToMat(Pairing=P, Overwrite=true);    % makes them from the pairing, keeps them in the file
+out.derivedEvents, out.derivedFailed                  % the names made; one message per definition left out
+
+D = ds.readDerivedEvents();                           % 1 x 2 struct array, from <Name>_behavior.mat
+D(2).description                                      % "Stim intervals of the trials where (Depth < -6) & (Depth >= -10)"
+D(2).intervals                                        % [k x 2] seconds, t = row/Fs like the recorded lines
+```
+
+`deriveEvents` does the same on any events struct and trials table, without a dataset:
+
+```matlab
+[trials, ~, ~] = ds.readBehavior();
+[ev, D, failed] = deriveEvents(P.events, [trials, P.columns], cfg.Behavior.DerivedEvents, ...
+    TrialLine=P.trialLine, OnError="skip");
+ev.Shallow                                            % the new line's intervals, added to the events struct
+D(1).trials                                           % [nTrials x 1] logical: which trials met the conditions
+```
+
+The behavior file then holds `behavior.derivedEvents` (each definition with its `intervals`, `trials` mask, `expression`, `description` and counts), and each line is in every trial's `TrialEvents` / `TrialEventSamples` next to the recorded lines. With `InDataset`, the trials table has the logical column, and `behaviorToMat` brings an existing extract's `events` up to date without deriving the signals again (`UpdateExtract=true`, the default; `out.extractFiles` lists the files).
+
+One config serves many sessions, so a definition a session cannot meet (a condition on a parameter its trials lack) is left out of that session with a warning (`EphysDataset:behaviorStruct:DerivedEvent`) and listed in `behavior.derivedEventsFailed`; the others are still made. Without a pairing none are made.
+
 ## TDT epocs as trials
 
 A TDT block ([TDT Synapse blocks](Custom-Recording-Formats#tdt-synapse-blocks)) has no Epsych2 session of its own, but its epoc stores can give the trials. When no session is associated and the trial line, by its final name, is one of the block's epoc stores, each epoc of that store is one trial (`ds.behaviorSource()` returns `"epocs"` and the store; an associated Epsych2 session always wins):
@@ -155,10 +206,13 @@ Every other epoc store except `Tick` becomes a parameter column: the value it ho
 
 ```matlab
 out = ds.behaviorToMat(Pairing=P);        % <output folder>/<Name>_behavior.mat
-out.nTrials, out.paired
+out.nTrials, out.paired                   % paired: the pairing columns were written
+out.derivedEvents                         % the derived events made from the pairing
 ```
 
-The file holds one variable, `behavior`, with the trials table (plus the pairing columns), the Epsych2 `Info`, metadata and a `pairing` summary. It is the only output that carries behavior data. Field by field: [Output files](Output-Files#behavior).
+The file holds the variable `behavior`, with the trials table (plus the pairing columns), the Epsych2 `Info`, metadata, a `pairing` summary and the `derivedEvents`, and the variable `conversion`, the file's provenance. It is the only output that carries behavior data. `Overwrite=true` replaces an existing file, `File=` writes elsewhere, and `ds.behaviorStruct(Pairing=P)` gives the same struct without writing. Field by field: [Output files](Output-Files#behavior).
+
+Writing it is also what the manifest's `processing.behavior` record notes: the options, the pairing taken, the trial settings with the derived events' definitions, and the extract files brought up to date. Read the file back with `ds.outputs().Behavior`, or in the [dataset browser](Dataset-Browser-Scripting) and the analysis, which take the trials, the pairing status and the derived events from it.
 
 ## A complete script
 
@@ -192,5 +246,6 @@ In a pipeline run the `behavior` step does all of this, reusing recorded pairing
 
 - [Trials tab](Trials-Tab) — reviewing and approving pairings.
 - [Loading outputs](Loading-Outputs#trial-aligned-analysis) — using the trial columns.
-- [Analysis toolbox exports](Analysis-Toolbox-Exports#event-organized-epoch-data) — the data cut into one epoch per paired trial.
+- [Dataset browser scripting](Dataset-Browser-Scripting) — the data cut into one epoch per paired trial, across datasets.
+- [Analysis toolbox exports](Analysis-Toolbox-Exports) — handing those epochs to Chronux, FieldTrip and the other toolboxes.
 - [API: Functions](API-Functions) — every Epsych2 helper's options.

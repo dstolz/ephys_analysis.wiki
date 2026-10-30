@@ -1,4 +1,4 @@
-`ChannelMap` holds the channel mapper's logic as static methods, with no window: it parses a vendor's connector rows into faces, mates a package's connectors with a headstage's (`"reference"`: the column mirror, or `"rotated"`: turned 180°), resolves each probe site through the chain to a hardware channel and a recording row, writes the result as text (TSV, CSV, Markdown or MATLAB), and exports a Kilosort4 probe `.json` with its `.chanmap.json` sidecar (`exportKS4`). [`ChannelMapperApp`](API-ChannelMapperApp) is the window on top of it, and [`HardwareBank`](API-HardwareBank) supplies the parts. Hardware channels are 0-based, as `EphysReader.ChannelNumbers`; Kilosort4's `chanMap` is the 0-based recording row of each site ([Probe tab](Probe-Tab), [Python drivers](Python-Drivers#channel-numbering-caveat)).
+`ChannelMap` holds the channel mapper's logic as static methods, with no window: it parses a vendor's connector rows into faces, mates a package's connectors with a headstage's (`"reference"`: the column mirror, or `"rotated"`: turned 180°), resolves each probe site through the chain to a hardware channel and a recording row, writes the result as text (TSV, CSV, Markdown or MATLAB), and exports a Kilosort4 probe `.json` with its `.chanmap.json` sidecar (`exportKS4`). [`ChannelMapperApp`](API-ChannelMapperApp) is the window on top of it, and [`HardwareBank`](API-HardwareBank) supplies the parts. Hardware channels are 0-based, as `EphysReader.ChannelNumbers`; Kilosort4's `chanMap` is the 0-based recording row of each site ([Probe tab](Probe-Tab), [Python drivers](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#channel-numbering-caveat)).
 
 **Source:** [`pipeline/ChannelMap.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ChannelMap.m). Tested by [`test_ChannelMapper.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ChannelMapper.m), whose golden chains include H32 + RHD2132 (probeinterface's `H32>RHD2132`) and H64LP + RHD2164 (`H64LP_4x16lin_probemap.json`).
 
@@ -31,6 +31,7 @@
 | [`[probeFile, sidecar] = exportKS4(R, probeFile, opts)`](#channelmapexportks4) | Write the resolved chain as a Kilosort4 probe .json. |
 | [`face = faceFromRows(rows, opts)`](#channelmapfacefromrows) | Rows of vendor notation -&gt; a face struct. |
 | [`chain = fillChain(chain)`](#channelmapfillchain) | Defaults for the chain fields resolve reads. |
+| [`p = kcoordsProblem(v)`](#channelmapkcoordsproblem) | "" when every value is a whole number from 0, else what is wrong. |
 | [`face = makeFace(id, connector, gender, cells, oneWay, rotation)`](#channelmapmakeface) | The face struct (fields in one fixed order, so faces concatenate). |
 | [`m = mappingStruct(R, opts)`](#channelmapmappingstruct) | The chain and its result as a saved-mapping JSON struct. |
 | [`M = mate(up, down, orientation)`](#channelmapmate) | Which cell of DOWN each cell of UP touches. |
@@ -43,6 +44,7 @@
 | [`R = resolve(chain)`](#channelmapresolve) | Follow every site of the chain to its recording row. |
 | [`r = resultStruct(T)`](#channelmapresultstruct) | The per-site result as JSON lists. |
 | [`f = sidecarFile(probeFile)`](#channelmapsidecarfile) | &lt;folder&gt;/&lt;name&gt;.chanmap.json next to &lt;folder&gt;/&lt;name&gt;.json. |
+| [`[k, edited, problem] = siteKCoords(kcoords, shank, hasProbe)`](#channelmapsitekcoords) | Each site's Kilosort4 kcoords group: the chain's own, else its shank. |
 | [`S = sitesFromTemplate(name, opts)`](#channelmapsitesfromtemplate) | Site geometry from a site-order template or generator. |
 | [`[T, i] = sortTable(T, by)`](#channelmapsorttable) | Rows by site, recording row (NaN last) or shank then tip-up. |
 | [`s = summary(chain)`](#channelmapsummary) | One line naming the chain: probe on package -&gt; headstages (mates); rows. |
@@ -104,6 +106,7 @@ Source: [pipeline/ChannelMap.m](https://github.com/dstolz/ephys_analysis/blob/ma
     rows   = ChannelMap.recordingRows(hw, channelNumbers, allHw)
     txt    = ChannelMap.toText(T, ...)            TSV / CSV / Markdown / MATLAB
     s      = ChannelMap.pathText(R, site)
+    [k, edited, problem] = ChannelMap.siteKCoords(kcoords, shank, hasProbe)
     [probeFile, sidecar] = ChannelMap.exportKS4(R, probeFile, ...)
     m      = ChannelMap.mappingStruct(R, ...)     the saved-mapping JSON struct
     S      = ChannelMap.sitesFromTemplate(name, ...)
@@ -123,6 +126,9 @@ Source: [pipeline/ChannelMap.m](https://github.com/dstolz/ephys_analysis/blob/ma
                          recording order
     chain.rowsMode       "in-order" | "dataset" | "custom" (for the summary)
     chain.dataset        dataset name, when rowsMode is "dataset"
+    chain.kcoords        [] (each site's kcoords is its shank) or one
+                         Kilosort4 kcoords group per probe site, in the
+                         design's site order
 
   See also HardwareBank, ChannelMapperApp, writeProbeMap.
 ```
@@ -208,9 +214,10 @@ Write the resolved chain as a Kilosort4 probe .json.
 ```text
   [PROBEFILE, SIDECAR] = ChannelMap.exportKS4(R, PROBEFILE, ...)
   writes chanMap = RecordingRow0, xc = X, yc = Y, kcoords =
-  Shank, n_chan = max(sites, max(chanMap)+1, R.NChan, NChan) and
-  notes (the chain summary and its trust) through writeProbeMap,
-  plus the sidecar <probe>.chanmap.json that records the chain.
+  KCoord (the shank unless the chain sets kcoords), n_chan =
+  max(sites, max(chanMap)+1, R.NChan, NChan) and notes (the
+  chain summary and its trust) through writeProbeMap, plus the
+  sidecar <probe>.chanmap.json that records the chain.
   Options
     DropUnmapped  true (default): sites without a recording row
                   are left out and named in the notes; false:
@@ -269,6 +276,14 @@ chain = fillChain(chain)
 ```
 
 Defaults for the chain fields resolve reads.
+
+##### ChannelMap.kcoordsProblem
+
+```matlab
+p = kcoordsProblem(v)
+```
+
+"" when every value is a whole number from 0, else what is wrong.
 
 ##### ChannelMap.makeFace
 
@@ -489,13 +504,16 @@ Follow every site of the chain to its recording row.
 
 ```text
   R = ChannelMap.resolve(CHAIN) returns a struct:
-    Table     one row per site: Site Shank X Y PackageConnector
-              PackagePin HeadstageConnector HeadstagePin
-              HeadstageChannel HardwareChannel RecordingRow0
-              RecordingRow1 Flag. A site that does not reach a
+    Table     one row per site: Site Shank KCoord X Y
+              PackageConnector PackagePin HeadstageConnector
+              HeadstagePin HeadstageChannel HardwareChannel
+              RecordingRow0 RecordingRow1 Flag. KCoord is the
+              site's Kilosort4 kcoords group (chain.kcoords, else
+              its shank). A site that does not reach a
               recorded channel has NaN rows and a Flag ("GND",
               "REF", "NC", "guide", "unmated", "not on package",
               "not recorded").
+    KCoordsEdited  true when KCoord comes from chain.kcoords
     Path      per site: Site, PkgFace, PkgCell [r c], Mate,
               HsIndex, HsFace, HsCell [r c]
     Mates     per mate: From, To, Orientation, PkgFace, HsIndex,
@@ -524,6 +542,27 @@ f = sidecarFile(probeFile)
 ```
 
 &lt;folder&gt;/&lt;name&gt;.chanmap.json next to &lt;folder&gt;/&lt;name&gt;.json.
+
+##### ChannelMap.siteKCoords
+
+```matlab
+[k, edited, problem] = siteKCoords(kcoords, shank, hasProbe)
+```
+
+Each site's Kilosort4 kcoords group: the chain's own, else its shank.
+
+<details><summary>Help text</summary>
+
+```text
+  [K, EDITED, PROBLEM] = ChannelMap.siteKCoords(KCOORDS, SHANK,
+  HASPROBE). KCOORDS is the chain's per-site list ([] = the
+  shanks). EDITED is true when K comes from KCOORDS. A list that
+  does not fit (another site count, or not whole numbers from
+  0) is not used, and PROBLEM says so (a string column, empty
+  when it fits). Without a probe design K is NaN.
+```
+
+</details>
 
 ##### ChannelMap.sitesFromTemplate
 
@@ -636,7 +675,8 @@ The result table as text for the clipboard or a file.
 ```text
   TXT = ChannelMap.toText(T, Format=, SortBy=, Columns=)
     Format  "tsv" (default; pastes into Excel) | "csv" |
-            "markdown" | "matlab" (site and chanMap vectors)
+            "markdown" | "matlab" (site, chanMap and kcoords
+            vectors)
     SortBy  "site" (default) | "channel" (recording row) |
             "depth" (shank, then from the tip up)
   NaN is written as an empty cell ("NaN" in "matlab").

@@ -18,12 +18,12 @@ Both return the script text and write the file when `File=` is given. `standalon
 | Disabled steps | written commented out | written inside `if false ... end` (`% set to true to run this step`) |
 | Needs the config file | yes, keep it next to the script | no; the config JSON is embedded in the header comment |
 | Mentions the runner | yes | never builds it (`EphysPipeline(`, `EphysPipelineConfig.load(` and `pipe.` are all absent, and a test enforces it); with `Probe.AutoAssign` and probe rules it calls the static `EphysPipeline.assignProbeRules` |
-| Calls | pipeline step methods | `EphysProject` (with `Recursive` and the `Acquisition` section as a `readerOptions` literal passed as `ReaderOptions`) + `refresh` and `unitIdentities`, then `EphysDataset` methods directly: `artifactIntervals`, `runKilosort` (+ `launchSorting` and `waitForSortingSlot` for background runs), `toMat`, `spikesToMat`, `readSortedUnits` / `unitQuality`, `exportChronux`, `exportFieldTrip`, `exportEpochs`, `exportKCSD`, `exportNWB` (per `Export.Formats`), `pairTrials` / `autoApproveTrialPairing` / `setTrialPairing` / `behaviorToMat`, and the Epsych2 functions |
+| Calls | pipeline step methods | `EphysProject` (with `Recursive` and the `Acquisition` section as a `readerOptions` literal passed as `ReaderOptions`) + `refresh` and `unitIdentities`, then `EphysDataset` methods directly: `artifactIntervals`, `runKilosort` (+ `launchSorting` and `waitForSortingSlot` for background runs), `toMat`, `spikesToMat`, `readSortedUnits` / `unitQuality`, `exportNWB` (when `Export.Formats` has it), `pairTrials` / `autoApproveTrialPairing` / `setTrialPairing` / `behaviorToMat`, and the Epsych2 functions |
 | Override hints | output root, selection, execution mode and the background runs at once, as comments | the literals themselves |
 
-Each step of the standalone form does what the runner's does: the behavior step pairs and approves trials as `checkBehavior` does (a TDT block's epoc trials included), the default probe is used without being assigned (unless `WriteDefaultToManifest`), for sorting and to place the derived signals' bad channels, and each dataset's export inputs are read once (only the extract files of `Export.Signals`) and passed to every format with their `Sources`. The runner's cache of artifact detections and its plan checks are left out.
+Each step of the standalone form does what the runner's does: the behavior step pairs and approves trials as `checkBehavior` does (a TDT block's epoc trials included), the default probe is used without being assigned (unless `WriteDefaultToManifest`), for sorting and to place the derived signals' bad channels, and each dataset's export inputs are read once (only the extract files of `Export.Signals`) and passed to the export with their `Sources`. The runner's cache of artifact detections and its plan checks are left out.
 
-Both produce the same output files for the same config: `_spikes.mat`, `_chronux.mat`, `_fieldtrip.mat`, `_kcsd.npz`, `_behavior.mat`, `_epochs.mat` and the dry run's `settings.json` match (timestamps and paths aside), which the test suite checks; its runs leave the Signals step off, so no `_extract.mat` is compared.
+Both produce the same output files for the same config: `_spikes.mat`, `_behavior.mat` and the dry run's `settings.json` match (timestamps and paths aside), which the test suite checks; its runs leave the Signals step off, so no `_extract.mat` is compared.
 
 The standalone form still calls `EphysPipelineConfig`'s **option builders** (`signalOptions`, `spikeChannels`, `exportOptions`) to turn settings into method options, so it is not free of the config class, only of the runner. The other settings (`artifactConfig`, `trialConfig`, `parallelOptions`, `detectOptions`, `ks4Settings`) are written out as struct literals.
 
@@ -74,6 +74,7 @@ Tested by [`test_EphysPipelineScript.m`](https://github.com/dstolz/ephys_analysi
 | `e = outDirExpr(setting)` | private, Static | Expression for a step's output folder for dataset d. |
 | `L = stepFooter(enabled)` | private, Static |  |
 | `L = stepHeader(title, enabled)` | private, Static |  |
+| `L = transferLines(cfg, sigFilesExpr)` | private, Static | The standalone script's copy of the outputs (Transfer section). |
 
 #### Method details
 

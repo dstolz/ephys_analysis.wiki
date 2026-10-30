@@ -1,4 +1,12 @@
-Everything the GUI does can be scripted, and the GUI itself is only a front end for the same classes. This page is the map: the object model, the four ways to run a pipeline, and the conventions every part of the code follows.
+Everything the GUIs do can be scripted, and each GUI is only a front end for the same classes. The repository has three tools, and each one is usable from scripts:
+
+| Tool | Use it to | Scripting guide |
+| --- | --- | --- |
+| **The pipeline** (`EphysPipeline`) | turn raw recordings into processed files: sort spikes, derive LFP and MUA, detect spikes, pair behavior trials, write NWB files, copy the outputs elsewhere | this page and the pages below it |
+| **The analysis module** (`EphysAnalysisConfig`, `EphysAnalysisRunner`) | draw figures and write reports from the processed files, dataset by dataset, from one saved analysis config | [Analysis scripting](Analysis-Scripting), [Analysis configs](Analysis-Configs) |
+| **The dataset browser** (`DatasetBrowser`) | pick datasets by subject and tag, compute one trial-aligned result over many of them, and hand it to your own code or to Chronux, FieldTrip, NeuroGLM, mTRF or a current-source-density estimate | [Dataset browser scripting](Dataset-Browser-Scripting) |
+
+The usual order is the pipeline first: the other two read the files it wrote. The windows are described in the [Pipeline app guide](Pipeline-App-Guide), the [Analysis app guide](Analysis-App-Guide) and the [Dataset browser guide](Dataset-Browser-Guide). The rest of this page is the map of the pipeline's scripting branch: the object model, the four ways to run a pipeline, and the conventions every part of the code follows.
 
 ```matlab
 addpath_nogit('C:\src\ephys_analysis')   % once per MATLAB session (adds the repo and its subfolders)
@@ -14,42 +22,48 @@ flowchart TD
     DS["EphysDataset<br/>one recording"]
     RD["EphysReader<br/>IntanReader · OpenEphysReader · TDTReader · BinaryReader"]
     OUT["DatasetOutputs<br/>the files a dataset produced"]
-    CX["ChronuxDataset"]
-    FT["FieldTripExport"]
-    KX["KCSDExport"]
+    TX["OutputTransfer<br/>outputs copied or moved elsewhere"]
     APP["EphysPipelineApp<br/>GUI"]
     SCR["EphysPipelineScript<br/>generated .m scripts"]
     DG["PipelineDiagram<br/>a config as an HTML diagram"]
-    ANA["analysis/<br/>EphysAnalysisConfig · Runner · App"]
+    ANA["analysis/<br/>EphysAnalysisConfig · Runner · Script · App"]
+    BRW["DatasetBrowser · DatasetRuns<br/>one result over many datasets"]
+    CON["connectors<br/>ChronuxDataset · FieldTripExport · NeuroGLMExport<br/>mTRFExport · icsdEstimate · kcsdEstimate"]
     APP --> CFG
     SCR -.generates.-> PIPE
     CFG --> PIPE
     CFG --> DG
     PIPE --> PRJ
+    PIPE --> TX
+    PIPE -.analysis step.-> ANA
     PRJ --> DS
     DS --> RD
     DS --> OUT
-    DS --> CX
-    DS --> FT
-    DS --> KX
     OUT --> ANA
+    OUT --> BRW
+    BRW --> CON
 ```
 
 | Class | Kind | Use it for |
 | --- | --- | --- |
-| [`EphysPipelineConfig`](API-EphysPipelineConfig) | value | every setting of every step, saved as JSON |
-| [`EphysPipeline`](API-EphysPipeline) | handle | running a config over a project: `plan`, `run`, per-step methods, progress, cancel, run records |
+| [`EphysPipelineConfig`](API-EphysPipelineConfig) | value | every setting of every step, saved as JSON ([Pipeline configs](Pipeline-Configs)) |
+| [`EphysPipeline`](API-EphysPipeline) | handle | running a config over a project: `plan`, `run`, per-step methods, progress, cancel, run records, copying the outputs |
 | [`EphysProject`](API-EphysProject) | handle | finding recordings under a root, refreshing metadata and manifests, dataset keys |
-| [`EphysDataset`](API-EphysDataset) | handle | one recording: reading, the common reference, filtering, artifacts, spike detection, sorting (Kilosort4, or a SpikeInterface sorter), unit quality, derived signals, exports, its manifest |
+| [`EphysDataset`](API-EphysDataset) | handle | one recording: reading, the common reference, bad channels, filtering, artifacts, spike detection, sorting (Kilosort4, or a SpikeInterface sorter), unit quality, derived signals, trials, NWB export, tags, its manifest |
 | [`EphysReader`](API-Readers) and its subclasses | handle | the acquisition layer: Intan RHD, Open Ephys GUI sessions (Binary, Open Ephys and NWB formats), TDT Synapse blocks, the universal binary format, or your own |
 | [`DatasetOutputs`](API-DatasetOutputs) | handle | finding and loading a dataset's processed files |
 | [`DatasetTracker`](API-DatasetTracker) | handle | a read-only inventory of a folder: recordings, probes, `.bin` files, sort runs (Kilosort4 and SpikeInterface) |
-| [`ChronuxDataset`](API-ChronuxDataset) | handle | handing data to Chronux functions |
-| [`FieldTripExport`](API-FieldTripExport) | static | building FieldTrip structures |
-| [`KCSDExport`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@KCSDExport/KCSDExport.m) | static | building kCSD-python inputs (electrode positions and LFP) |
+| [`OutputTransfer`](API-OutputTransfer) | handle | copying or moving a run's outputs to another folder in the background; what the config's `Transfer` section drives |
+| [`TagSet`](API-TagSet) | static | the rules for dataset tags: what a tag is, adding, removing, filtering |
 | [`EphysPipelineScript`](API-EphysPipelineScript) | static | generating scripts from a config |
-| [`PipelineDiagram`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@PipelineDiagram/PipelineDiagram.m) | static | drawing a config as an HTML page, the app's Diagram tab without the app ([Pipeline configs](Pipeline-Configs#drawing-a-config)) |
-| [`EphysAnalysisConfig`](API-EphysAnalysisConfig), [`EphysAnalysisRunner`](API-EphysAnalysisRunner), [`EphysAnalysisScript`](API-EphysAnalysisScript) | value / handle / static | quick-look figures and reports drawn from the pipeline's outputs (the `analysis/` folder; [Analysis scripting](Analysis-Scripting)) |
+| [`SyntheticDesign`](API-SyntheticDesign) | value | designing synthetic recordings and projects to test a pipeline without a rig ([Synthetic test data](Synthetic-Test-Data)) |
+| [`CopySchedule`](API-CopySchedule) | value | copying new sessions from a source to local disk at an interval, as a Windows scheduled task |
+| [`PipelineDiagram`](API-PipelineDiagram) | static | drawing a config as an HTML page, the app's Diagram tab without the app ([Pipeline configs](Pipeline-Configs#drawing-a-config)) |
+| [`EphysAnalysisConfig`](API-EphysAnalysisConfig), [`EphysAnalysisRunner`](API-EphysAnalysisRunner), [`EphysAnalysisScript`](API-EphysAnalysisScript) | value / handle / static | figures and reports drawn from the pipeline's outputs (the `analysis/` folder; [Analysis scripting](Analysis-Scripting)). The pipeline's Analysis step runs one |
+| [`DatasetBrowser`](API-DatasetBrowser), [`DatasetRuns`](API-DatasetRuns) | handle | choosing datasets and computing one result over many, with a cache ([Dataset browser scripting](Dataset-Browser-Scripting)) |
+| [`ChronuxDataset`](API-ChronuxDataset), [`FieldTripExport`](API-FieldTripExport), [`NeuroGLMExport`](API-NeuroGLMExport), [`mTRFExport`](API-mTRFExport), and the CSD estimators `icsdEstimate` and `kcsdEstimate` | handle / static / functions | the dataset browser's connectors: they package epochs, signals and spikes as the inputs of Chronux, FieldTrip, neuroGLM and the mTRF-Toolbox, and estimate current source density with iCSD or kCSD-python ([Analysis toolbox exports](Analysis-Toolbox-Exports), [NeuroGLM](NeuroGLM-Connector), [mTRF](mTRF-Connector), [CSD](CSD-Connectors)) |
+
+The pipeline's own Export step writes NWB 2 files only. The other toolboxes are fed from the dataset browser.
 
 ## Four ways to run the same processing
 
@@ -77,9 +91,9 @@ cfg.Name                = "LFP + spikes";
 cfg.Project.Root        = "D:\EPHYS\SUBJ-ID-1255";
 cfg.Project.OutputRoot  = "D:\EPHYS\out";
 cfg.Reference.Mode      = "cmr";  % common median reference, for every step that reads the recording
+cfg.Artifacts.ExcludeBadChannels = true;   % leave dead and noisy channels out of every step
 cfg.Signals.Enabled     = true;
 cfg.Spikes.Enabled      = true;   % threshold detection; sorted units stay in the sorting folder
-cfg.Export.Enabled      = true;   cfg.Export.Formats = ["chronux" "fieldtrip" "epochs"];
 cfg = cfg.save("D:\EPHYS\out\lfp_spikes.json");
 R = EphysPipeline(cfg).run();
 ```
@@ -116,8 +130,8 @@ See [Working with datasets](Working-with-Datasets).
 
 | Kind of setting | Lives in | Reached from code by |
 | --- | --- | --- |
-| Step settings, enabled steps, project root and output root, dataset selection, name pattern, reader options (`Acquisition`), the common reference (`Reference`), the default probe and the probe rules, digital-line names | the **config** (`.json`) | `EphysPipelineConfig` |
-| Per-recording state: probe map, excluded channels, channels left out of the common reference, manual artifact periods and hand-moved artifact bounds, sorted-output folder, Epsych2 session, approved trial cuts | each dataset's **manifest** (`<Name>_manifest.json`, in the recording folder) | `EphysDataset` properties; restored by `EphysProject.refresh` |
+| Step settings, enabled steps, project root and output root, dataset selection, name pattern, reader options (`Acquisition`), the common reference (`Reference`), the default probe and the probe rules, digital-line names, derived events, tags for new datasets, where to copy the outputs (`Transfer`) | the **config** (`.json`) | `EphysPipelineConfig` |
+| Per-recording state: probe map, excluded channels, channels left out of the common reference, bad channels, tags, manual artifact periods and hand-moved artifact bounds, sorted-output folder, Epsych2 session, approved trial cuts, and a record of how each output was made | each dataset's **manifest** (`<Name>_manifest.json`, in the recording folder) | `EphysDataset` properties (`ProbeFile`, `ExcludeChannels`, `ReferenceExclude`, `BadChannels`, `Tags`, `ManualArtifacts`, `SortingDir`, `BehaviorFile`, `TrialPairing`, `Processing`); restored by `EphysProject.refresh` |
 | GUI-only preferences | the apps' preference store (`AppPrefs`: MATLAB preferences by default) | not used by scripts |
 
 A script that builds an `EphysProject` (directly or through `EphysPipeline`) and calls `refresh()` sees the same per-recording state as the GUI.
@@ -126,7 +140,7 @@ A script that builds an `EphysProject` (directly or through `EphysPipeline`) and
 
 These hold throughout the code.
 
-**Units.** Amplifier data is in **microvolts** everywhere in MATLAB (AUX inputs in volts). `toBin` multiplies by the `.bin`'s units per µV: the recording's own resolution when one stored unit maps onto one int16 unit (Intan and Open Ephys headstage data: `1/0.195`, so the `.bin` holds the ADC counts), else `1/0.195` (`EphysDataset.binScale`, with `Scale = NaN`, the default; the sidecar's `scale_source` says which). Out-of-range values are clipped, counted and warned about.
+**Units.** Amplifier data is in **microvolts** everywhere in MATLAB (AUX inputs in volts). `toBin` multiplies by the `.bin`'s units per µV: the recording's own resolution when it is stored as integers at one resolution on every channel (Intan and Open Ephys headstage data: `1/0.195`, so the `.bin` holds the ADC counts), else `1/0.195` (`EphysDataset.DefaultScale`). That is `EphysDataset.binScale`, with `Scale = NaN`, the default; the sidecar's `scale_source` says which. Out-of-range values are clipped, counted and warned about.
 
 **Time.**
 
@@ -142,16 +156,18 @@ All times are **recording-relative**: the first sample of the first file is `t =
 
 | Where | Base |
 | --- | --- |
-| MATLAB channel lists (`ExcludeChannels`, `KeepChannels`, `ChannelOrder`, `units.channel`) | 1-based, in header order |
+| MATLAB channel lists (`ExcludeChannels`, `BadChannels`, `ReferenceExclude`, `KeepChannels`, `ChannelOrder`, `units.channel`) | 1-based, in header order |
 | `ChannelNumbers`, `units.channelNumber` (hardware numbers: `A-012` → 12, Open Ephys `CH13` → 12; not `chanMap` values) | 0-based |
 | probe `chanMap` (`.bin` rows: recording channel *c* sits at the site whose `chanMap` is *c* − 1, whatever its hardware number) | 0-based |
 | `units.ksChannel` | 1-based among the channels that were sorted |
 
+**Dataset keys.** A dataset is named by its **key**: its folder relative to the project root, with forward slashes (`SUBJ-ID-1255/SUBJ-ID-1255_260908_103949`). Folder names alone need not be unique. Configs select datasets by key, and `EphysProject.datasetKeys()` lists them.
+
 **Files.** Source recordings are never modified. The pipeline writes into a recording folder only its manifest and, for Open Ephys sessions in `"separate"` mode, the part folders (Clean up adds its `<Name>_cleanup.json` record there). `toBin` refuses a `.bin` path that is one of the recording's own files, which is why a universal-format recording whose data file is `<Name>.bin` is sorted from `<Name>_ks4.bin`. `.mat` outputs are written to `~<name>.partial.mat` (an NWB file to `~<name>.partial.nwb`) and renamed only after a clean save, so an interrupted run leaves no complete-looking file.
 
-**Provenance.** Every output records the code that wrote it (the release, the git commit and whether the checkout had uncommitted changes), MATLAB, host and user (`ephysProvenance`); one written in a pipeline run also records the config and the run's id. `.mat` outputs keep it as the `provenance` field of their `conversion` or `export` struct, JSON outputs as an object ([File formats](File-Formats#provenance)).
+**Provenance.** Every output records the code that wrote it (the release, the git commit and whether the checkout had uncommitted changes), MATLAB, host and user (`ephysProvenance`); one written in a pipeline run also records the config and the run's id. `.mat` outputs keep it as the `provenance` field of their `conversion` or `export` struct, JSON outputs as an object ([File formats](File-Formats#provenance)). The manifest's `processing` block adds every option each output was made with.
 
-**Errors** use identifiers you can catch: `Class:method:Reason` for methods in their own file (`EphysDataset:detectSpikes:BandAboveNyquist`), `Class:Reason` otherwise (`EphysPipeline:Cancelled`).
+**Errors** use identifiers you can catch: `Class:method:Reason` for methods in their own file (`EphysDataset:detectSpikes:BandAboveNyquist`), `Class:Reason` otherwise (`EphysPipeline:Canceled`).
 
 **Progress callbacks** appear throughout. Three shapes are used:
 
@@ -165,18 +181,43 @@ Throwing from a progress function aborts the operation, which is how **Cancel** 
 
 **Parallel.** Artifact detection and spike detection can process chunks on a process pool (`Parallel.Enabled`, or `UseParallel=true` on the methods). Results are identical to a serial run. The worker count is capped by free memory, so a large pool does not help.
 
+## Select datasets by tag
+
+Tags are the easiest way to keep a script's choice of datasets readable and repeatable. Label the recordings once (`ofc`, `cohort-3`, `saline`, `pilot`), in the pipeline app or in code, and then select by label instead of by a hard-coded list of folders: a script that asks for "the `ofc` recordings without `pilot`" takes in next month's recordings by itself, and says in its own words what it analyzed. Tags never change any processing, so they cost nothing to add or change. The [pipeline app guide](Pipeline-App-Guide#tag-your-datasets) has the reasons and good habits; in code:
+
+```matlab
+% label: a dataset's tags live in its manifest
+ds.Tags = TagSet.add(ds.Tags, "ofc");
+ds.writeManifest();
+
+% tag every recording a scan finds for the first time (saved with the config)
+cfg.Project.AutoTag = true;
+cfg.Project.NewDatasetTags = ["cohort-3" "pilot"];
+
+% select the project's datasets by tag
+tags = {P.Datasets.Tags};
+sel  = P.Datasets(TagSet.matches(tags, "ofc", "any") & ~TagSet.matches(tags, "pilot", "any"));
+
+% the dataset browser: compute over one tagged group
+B = DatasetBrowser("D:\EPHYS", Visible=false, Filter=struct('Tags', "ofc", 'ExcludeTags', "pilot"));
+B.tickShown();
+R = B.compute();
+R.rows.Tags                                    % each row's dataset's tags, ";"-joined
+```
+
+`datasetFilter` is the filter all three tools use (subjects, tags with *any* / *all*, excluded tags, a text search), for any list of datasets. The tags also reach the analysis module (`src.tags`, the reports' headers and tables, `populationAnalysis`' tables) and the NWB file. More: [Working with datasets](Working-with-Datasets#tags), [Pipeline configs](Pipeline-Configs#tags-for-new-datasets), [`TagSet`](API-TagSet).
+
 ## Where to go next
 
 | Task | Page |
 | --- | --- |
 | Build, edit and validate configs; every field and its default | [Pipeline configs](Pipeline-Configs) |
-| Run pipelines, batch over subjects, handle progress and errors | [Running pipelines from scripts](Running-Pipelines-from-Scripts) |
-| Read recordings, detect spikes, write your own step | [Working with datasets](Working-with-Datasets) |
+| Run pipelines, batch over subjects, handle progress and errors, copy the outputs | [Running pipelines from scripts](Running-Pipelines-from-Scripts) |
+| Read recordings, detect spikes, sort, set bad channels and tags from a script | [Working with datasets](Working-with-Datasets) |
 | Load what the pipeline wrote; unit tables; trial-aligned analysis | [Loading outputs](Loading-Outputs) |
-| Epsych2 sessions and trial pairing | [Behavior and trial pairing](Behavior-and-Trial-Pairing) |
-| Analysis-toolbox exports and event-organized (epoch) data | [Analysis toolbox exports](Analysis-Toolbox-Exports) |
+| Epsych2 sessions, trial pairing, derived events | [Behavior and trial pairing](Behavior-and-Trial-Pairing) |
+| One trial-aligned result over many datasets; handing data to Chronux, FieldTrip, NeuroGLM, mTRF or a CSD estimate | [Dataset browser scripting](Dataset-Browser-Scripting), [Analysis toolbox exports](Analysis-Toolbox-Exports) |
 | Open Ephys sessions, or data from another acquisition system | [Custom recording formats](Custom-Recording-Formats) |
 | Test data without a rig | [Synthetic test data](Synthetic-Test-Data) |
-| Quick-look figures and reports from the outputs | [Analysis scripting](Analysis-Scripting), [Analysis configs](Analysis-Configs) |
+| Figures and reports from the outputs | [Analysis scripting](Analysis-Scripting), [Analysis configs](Analysis-Configs) |
 | What works on macOS and Linux | [Platforms](Platforms) |
-| How the code is organized, and how to extend it | [Architecture](Architecture), [Extending the pipeline](Extending-the-Pipeline) |

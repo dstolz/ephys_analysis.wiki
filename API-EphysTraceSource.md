@@ -50,7 +50,7 @@ X   = src.read(0, 30000);                    % the first 30000 rows
 
 | Method | Description |
 | --- | --- |
-| [`[mode, ch] = appliedReference(obj)`](#ephystracesourceappliedreference) | The common reference read() subtracts: "car" \| "cmr" over channels CH, or "none". |
+| [`[mode, ch, wcar] = appliedReference(obj)`](#ephystracesourceappliedreference) | The common reference read() subtracts: "car" \| "cmr" \| "wcar" over channels CH, or "none". |
 | [`clearCache(obj)`](#ephystracesourceclearcache) | Let go of the recording chunks and a loaded -v7 signal. |
 | [`k = key(obj)`](#ephystracesourcekey) | Text that changes whenever what read() returns may change. |
 | [`X = read(obj, r0, n)`](#ephystracesourceread) | Rows R0 .. R0+N-1 (0-based) of every channel, [n x NumChannels] single. |
@@ -146,10 +146,10 @@ Source: [pipeline/EphysTraceSource.m](https://github.com/dstolz/ephys_analysis/b
 ##### EphysTraceSource.appliedReference
 
 ```matlab
-[mode, ch] = appliedReference(obj)
+[mode, ch, wcar] = appliedReference(obj)
 ```
 
-The common reference read() subtracts: "car" \| "cmr" over channels CH, or "none".
+The common reference read() subtracts: "car" \| "cmr" \| "wcar" over channels CH, or "none".
 
 <details><summary>Help text</summary>
 
@@ -157,7 +157,9 @@ The common reference read() subtracts: "car" \| "cmr" over channels CH, or "none
   The recording read "pipeline" takes the dataset's own
   (ArtifactConfig.Reference over referenceChannels, as every
   step reads it); the other kinds carry theirs in their
-  samples, so read() subtracts none.
+  samples, so read() subtracts none. WCAR is the weighted
+  CAR's options (ArtifactConfig.ReferenceWCAR) for "wcar",
+  else [].
 ```
 
 </details>

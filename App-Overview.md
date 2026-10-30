@@ -2,14 +2,45 @@
 
 # Launching
 
+This page and the tab pages are the reference for every control. New to the app? Start with the [pipeline app guide](Pipeline-App-Guide).
+
 ```matlab
-EphysPipelineApp            % open the window
-app = EphysPipelineApp;     % open and keep a handle (app.Config, app.Project, ...)
+EphysPipelineApp                 % open the window
+app = EphysPipelineApp;          % open and keep a handle (app.Config, app.Project, ...)
+EphysPipelineApp(Splash=false)   % no startup window
 ```
 
 The constructor builds the UI, restores preferences, opens the last config
-file if it still exists (else starts from defaults, "Untitled"), and lists the
-probe folder. The app opens on the Project tab.
+file if it still exists (else starts from defaults, "Untitled"), lists the
+probe folder and scans the config's project when its root is there. The app
+opens on the Project tab.
+
+**Startup window.** While the app starts, a small window in the middle of
+the screen shows its name, its version, the step under way (each tab
+built, the preferences, the config opened, the scan's datasets) and a
+progress bar. The main window is built hidden and shows when it is ready;
+the small one then closes. Alerts raised meanwhile (a config that cannot
+be opened, datasets scanned with a problem) show on the main window once it
+is up, and a [sorting queue kept](Run-and-Flow-Tabs#queued-sorting-runs) for the scanned
+root is offered then. `Splash=false` starts without the small window; that
+is the default under `matlab -batch` (the test runs). The class is
+`AppSplash` (`pipeline/AppSplash.m`), shared with the analysis app and the
+channel mapper: on Windows a Windows Forms window (it paints without
+`drawnow`, so the hidden main window is not pushed to the screen piece by
+piece), elsewhere a uifigure. Most of a start is MATLAB making the window's
+components, so the hidden window is laid out once, when it shows (the
+status bar is not painted before), with the Project tab's contents alone:
+each other tab is laid out the first time it is shown.
+
+**Startup scan.** The reopened config's project root is scanned as **Scan**
+does, its progress on the startup window. **File > Scan the project at
+startup** turns this on or off (on by default, remembered between launches);
+off, the window opens at once and **Scan** is left to the Project tab. A root that is not there is not
+scanned, and neither is one on a network share (a `\\server` path or a
+mapped network drive) that does not answer within 5 s (`folderReachable`):
+the status bar says which and why, and **Scan** waits for when it can be
+reached. The config reopened is the last file opened or saved: after **New
+config** (no file yet) the next launch still reopens that file.
 
 **New config**, **Open config...**, **Open recent**, **Create synthetic test
 project...** and closing the window ask first when the config has unsaved
@@ -42,9 +73,9 @@ that are already sorting keep running.
   - **Run**: Validate config, Plan, Run pipeline (Ctrl+R), Dry run, Cancel.
   - **Help**: opens the [GitHub wiki](https://github.com/dstolz/ephys_analysis/wiki)
     in the browser. Help for this tab (the page for the tab that is shown),
-    Documentation home, Quick start, App overview, Output files,
-    Troubleshooting and FAQ, Scripting guide, Pipeline configs, Developer
-    reference. If no browser opens, an alert shows the address.
+    Documentation home, App guide, Quick start, App overview, Output files,
+    Troubleshooting and FAQ, Scripting guide, Pipeline configs. If no
+    browser opens, an alert shows the address.
     Its last two items file against the
     [repository](https://github.com/dstolz/ephys_analysis/issues) instead:
     **Report an issue on GitHub...** and **Request a feature on GitHub...**
@@ -52,11 +83,26 @@ that are already sorting keep running.
     **About EphysPipelineApp**, shows the version and git commit of the
     code, the repository folder and the MATLAB release; **Copy** puts them
     on the clipboard.
+- **Toolbar**, under the menu bar: the menus' most used commands as icons,
+  each calling the same method as its menu item. Its tooltip names the
+  item's shortcut, if it has one (Ctrl, or Cmd on a Mac). In groups:
+
+  | Tool | Menu item |
+  | --- | --- |
+  | New config, Open config, Save config | File (Ctrl+N, Ctrl+O, Ctrl+S) |
+  | Validate config, Plan (writes nothing), Run pipeline, Dry run, Cancel run | Run (Run pipeline: Ctrl+R) |
+  | View the active dataset's manifest | Dataset → View manifest... |
+  | Open analysis app, Copy files for the analysis app, Channel mapper | File |
+  | Help for this tab | Help |
+
+  Run pipeline and Dry run are off while a Run goes, and Cancel run is on
+  only then, as on the Run tab. The icons are
+  `pipeline/icons/toolbar/<Tag>.svg`.
 - **Title**: `Ephys preprocessing - <config name>  [<file>]`, with `*` in
   front while the config has unsaved changes.
-- **Tab strip**: one button per tab, coloured by the tab's state
-  ([The tab strip](#the-tab-strip)). The open tab's title is bold, with a
-  blue underline.
+- **Tab strip**: one button per tab, colored by the tab's state
+  ([The tab strip](#the-tab-strip)), with a short bar between groups of tabs.
+  The open tab's title is bold, with a blue underline.
 - **Status bar** (bottom): the last action on the left, a suggested next step
   on the right ([The status bar](#the-status-bar)).
 
@@ -74,27 +120,29 @@ The tabs, in workflow order:
 | [Sorting](Sorting-Tab#sorting) | configure Kilosort4, associate sorted output, open phy |
 | [Signals](Signals-Tab#signals) | derive LFP / MUA / SPIKE / AUX signals |
 | [Spikes](Spikes-Tab#spikes) | detect spikes by threshold |
-| [Export](Export-Tab#export) | write files for other tools (Chronux, FieldTrip, event epochs, kCSD-python, NWB) |
+| [Export](Export-Tab#export) | write an NWB 2 file |
 | [Analysis](Analysis-Tab#analysis) | run an analysis config from the analysis app over the selected datasets: its figures and report |
 | [Diagram](Run-and-Flow-Tabs#diagram) | see a diagram of what the config does; click a box to open its settings |
 | [Run](Run-and-Flow-Tabs#run) | validate, plan and run; watch progress, results and the computer's load |
-| [Visualize](Visualize-Tab#visualize) | plot the recording, the sorting `.bin` or a derived signal, with sorted units and detected spikes over it; open the Artifacts tab's plot to mark periods by hand |
 | [Review](Review-Tab#review) | inspect sorted units and their quality metrics, add notes, open phy |
+| [Visualize](Visualize-Tab#visualize) | plot the recording, the sorting `.bin` or a derived signal, with sorted units and detected spikes over it; open the Artifacts tab's plot to mark periods by hand |
 | [Synthetic](Synthetic-Tab#synthetic) | design, preview and write a synthetic dataset |
 | [Clean up](Clean-Up-Tab#clean-up) | free local disk space once datasets are preprocessed, or remove what chosen steps wrote |
 
 Each tab button shows an icon above its title
-(`pipeline/icons/tabs/<title>.svg`, lower case without spaces) and is coloured
-by the tab's state. Its tooltip says why.
+(`pipeline/icons/tabs/<title>.svg`, lower case without spaces) and is colored
+by the tab's state. Its tooltip says why. A short vertical bar separates the
+groups: Copy | Project to Analysis | Diagram, Run | Review, Visualize |
+Synthetic | Clean up.
 
-| Colour | State | When |
+| Color | State | When |
 | --- | --- | --- |
-| grey | disabled | Artifacts, Sorting, Signals, Spikes, Export, Analysis: the step is switched off. The Artifacts tab still turns amber or red for the common reference's (`Reference` section's) problems, since every step reads it |
+| gray | disabled | Artifacts, Sorting, Signals, Spikes, Export, Analysis: the step is switched off. The Artifacts tab still turns amber or red for the common reference's (`Reference` section's) problems, since every step reads it |
 | green | ready | the step is enabled and its settings raise no issue. Project: datasets are scanned. Trials: every selected pairing is approved. Probe: every selected dataset has a probe, its own or the default |
 | amber | needs attention | config warnings for the tab. Project: no datasets scanned. Trials: some selected pairings are not approved. Probe: selected datasets without a probe, or whose probe file is not there |
 | red | error | config errors for the tab; a run refuses to start |
 | blue | busy | Run while the pipeline runs; Copy while a copy runs in the background |
-| white | neutral | Copy, Diagram, Run, Visualize, Review, Synthetic and Clean up otherwise; Probe and Trials when there is nothing to judge |
+| white | neutral | Copy, Diagram, Run, Review, Visualize, Synthetic and Clean up otherwise; Probe and Trials when there is nothing to judge |
 
 ## The status bar
 
@@ -111,17 +159,80 @@ hints there too.
 a separate window for quick-look figures of this project's outputs (PSTHs,
 rasters, evoked potentials, rates, tuning, probe maps). With a project root
 set it opens on that root, output root, name pattern and Open Ephys recording
-mode; otherwise with its own last config. The Project tab's **Tools**
-panel opens it on chosen datasets. It reads the files the pipeline wrote and
+mode, with the analysis app's own last config and its figures, that config's
+source switched to this project (so it is unsaved there, as its status bar
+says); with no last config, on a new quick look config. Without a project
+root it opens its own last config as it is. The Project tab's **Tools**
+panel opens it on chosen datasets the same way. It reads the files the pipeline wrote and
 changes nothing here. It lives in the repository's `analysis` folder: when
 that folder is not on the path, an alert says so.
+
+## Copying files for the analysis app
+
+**File → Copy files for the analysis app...** (the folder-arrow tool on the
+toolbar) copies just the files [`EphysAnalysisApp`](Analysis-App)
+reads, for the ticked datasets (every dataset when none is ticked), to
+another folder, so the analysis runs on another computer without the
+recordings or the rest of the pipeline's outputs. The window
+([`AnalysisCopyDialog`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/AnalysisCopyDialog.m)) has the
+destination, the choices below, and a table with a row per dataset (untick a
+row to leave it out) showing its file count and size, the progress of the
+copy and what is missing (no behavior file, no sorted units, ...).
+
+| Choice | Copies |
+| --- | --- |
+| always | `<Name>_manifest.json`, `<Name>_behavior.mat`, `<Name>_favorites.json` (when the dataset has stars), and the smallest extract file (the digital events are in it) |
+| Signal files | the extract files holding LFP, MUA, SPIKE and / or AUX (a file with several is copied once). Default: LFP, MUA and AUX |
+| Detected spikes | `<Name>_spikes.mat`, for figures that observe or read detected spikes |
+| Sorted units | *Essential files* (default): spike times, clusters and templates, the channel files, `params.py`, `settings.json` and the `cluster_*.tsv` tables, without the large feature files; *Whole folder*; or *None* |
+| Sorted binary | the `.bin` / `temp_wh.dat` the sort read (large). Without it the unit waveforms are drawn from the templates |
+| Probe file | the probe `.json` the manifest names, put beside the manifest |
+| If the folder has files | *Replace changed files* (default), *Keep existing files* (copy only the missing ones) or *Make a new `_v2` folder* |
+
+Each dataset goes to `<folder>\<subject>\<session>` (its key, as the
+[Transfer section](Run-and-Flow-Tabs#copying-the-outputs-elsewhere) lays out), copied in the
+background by `OutputTransfer` (robocopy, Windows only), so the window can
+stay open while the copy runs; **Stop** ends it and keeps what is copied.
+**Check the copies by checksum** adds a SHA-256 pass. The choices and the
+destination are remembered (preference group `AnalysisCopyDialog`).
+
+**After a Run.** The Run tab's **Copy files for the analysis app** box (the
+config's `AnalysisCopy` section, saved with the config) does the same copy
+without the window once a Run has made the files. It uses the choices and
+the destination last used in the window, so choose them there once and close
+the window (or press **Copy**) to keep them; a Run with the box ticked and no
+destination ever chosen is refused up front. The box is read by the app, not
+by `EphysPipeline.run`. A Run that ran to its end and was not a dry run
+copies the datasets it processed, in the background, with their progress in
+the last row of the Run tab and the details in the Run log (lines starting
+`[analysis copy]`):
+
+- a dataset with an error among its results is left out (its files may be
+  incomplete);
+- a dataset whose background sort is still going (`launched` or `queued`) is
+  copied when that sort ends, and not at all when it fails or is stopped.
+  This wait is lost when the app is closed, which asks first;
+- what the window would list as missing (no behavior file, no sorted units,
+  ...) is logged per dataset.
+
+The config does not validate with **Copy outputs to** set to **move**: the
+move removes the outputs here once they are copied, while the files for the
+analysis app are read from them.
+
+On the other computer, `EphysAnalysisApp("<folder>")` finds the datasets
+(a root of outputs without recordings is read as its datasets). The manifest
+names the probe file by its path on the pipeline computer; the analysis uses
+the file of the same name beside the manifest when that path is not there
+(`DatasetOutputs.probeFile`), so probe maps and depth order work from the
+copy. The list of files for a dataset is
+[`DatasetOutputs.analysisFiles`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetOutputs.md#files-for-the-analysis-app).
 
 ## The config model
 
 Every control on the Project through Analysis tabs is bound to a section of
 `app.Config`. Editing a control re-gathers the config
 (`gatherConfig`), pushes the new settings into the scanned datasets, syncs the
-enable states (tab strip colours and the Run tab's checklist) and updates the
+enable states (tab strip colors and the Run tab's checklist) and updates the
 unsaved marker. **Open** / **New** push a config into the controls
 (`applyConfig`). Each step has an **Enabled** box on its own tab; the Run
 tab's checklist shows the same boxes.
@@ -172,13 +283,15 @@ when it is still there; else the first). You choose it in any of three
 places, and all of them always show the same one:
 
 - the **Dataset menu** (the active dataset is checked). It lists the datasets
-  ticked in the Project table, including ticked rows the token filters hide;
+  ticked in the Project table, including ticked rows the filters hide;
   every dataset, ticked or not, is under its **All datasets** submenu;
-- a **Dataset** box on the Trials, Probe, Artifacts, Sorting, Spikes,
-  Visualize and Review tabs. It lists the same ticked datasets (every dataset
+- a **Dataset** box on the Trials, Probe, Artifacts, Sorting, Spikes and
+  Visualize tabs. It lists the same ticked datasets (every dataset
   when none is ticked), plus the active dataset if it is not ticked;
+- a click on a row of the Review tab's **Datasets** table, which lists the
+  same datasets with the state of their sorts (see [Review](Review-Tab#review));
 - a click on a row of the **Project table** (the active row is bold on light
-  blue; no row is highlighted while the token filters hide it, but it stays
+  blue; no row is highlighted while the filters hide it, but it stays
   active).
 
 When the active dataset changes, results shown for the previous one are
@@ -191,10 +304,12 @@ that recording again by its folder.
 
 | Action | Target |
 | --- | --- |
-| Trials: every control but Prefetch ticked; Probe: Exclude channels, the channel-count check; Artifacts: Detect / Preview, manual periods table; Sorting: Use folder / Use auto / Open in phy, Optimize for probe (the default probe when the dataset has none); Spikes: Preview; Export: Epochs to workspace; Analysis: Open report / Open figures folder (the active dataset's first); Visualize; Review; Project: Associate file / Clear, the Tools panel set to **Active dataset** | the **active dataset** |
+| Trials: every control but Prefetch ticked; Probe: Exclude channels, the channel-count check; Artifacts: Detect / Preview, manual periods table; Sorting: Use folder / Use auto / Open in phy, Optimize for probe (the default probe when the dataset has none); Spikes: Preview; Analysis: Open report / Open figures folder (the active dataset's first); Visualize; Review; Project: Associate file / Clear, the Tools panel set to **Active dataset** | the **active dataset** |
 | Run pipeline, Dry run, Run this step, Plan, Signals / Export / Analysis target tables; Project: Find sessions for selected, the Tools panel set to **Ticked datasets**; Clean up: Preview and the files it lists | the rows **ticked** in the Project table (`Project.Selection = "list"`), or **all** datasets when none are ticked (`"all"`) |
 | Trials: Prefetch ticked | the rows **ticked** in the Project table; with none ticked it asks you to tick some |
 | Probe: Assign to selected datasets | the rows **ticked** in the Project table, or the **active dataset** when none are ticked |
+| Project: Tags... (and Dataset → Tags...) | the rows **selected** (highlighted) in the Project table, ticked or not, or the **active dataset** when none is selected |
+| Project: a click on a Tags cell | that row's dataset (it becomes the active one) |
 | Probe: Assign to all datasets | every dataset |
 
 # Typical workflow
@@ -203,7 +318,7 @@ that recording again by its folder.
    sessions for the day, check the pairing, **Preview (dry run)**, then
    **Copy selected**. The copy runs in the background, so the rest of the app
    stays usable; the copied sessions open as the project when it finishes. If
-   it is cancelled or interrupted, **Copy selected** again completes it. A
+   it is canceled or interrupted, **Copy selected** again completes it. A
    [Scheduled copy](Copy-Tab#scheduled-copy) does the copying by itself, at an
    interval, without MATLAB open.
 1. **File → New** (or open a saved config). Name it on the Project tab.
@@ -230,7 +345,7 @@ that recording again by its folder.
    in the project root (**Save the pipeline script on each run**, Project
    tab); **Generate script** writes either form wherever you choose.
 9. **Review**: inspect sorted units, or open them in phy. After curating in
-   phy, run **Export** again (with **Overwrite**) so its files carry the
+   phy, run **Export** again (with **Overwrite**) so the NWB file carries the
    curated labels.
 10. **Clean up** (optional): once the outputs are written, free the local
     disk space the raw recordings, the sorting copies of them and the
@@ -273,21 +388,39 @@ Scripted, `app.issueReport("bug")` returns the same report (name-value
 `Description`, `System`, `Config`, `Logs`, `MaxLogLines`) and
 `app.issueURL("bug", title, body)` the prefilled address.
 
+The dialog, the address and the system lines are
+[`IssueReport`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/IssueReport.m), which the analysis app's Help menu
+uses too ([Reporting an issue](Analysis-App#reporting-an-issue) there);
+each app writes only its own report.
+
 # Sorted tables
 
-Five tables sort on a header click: the Project table, the Trials table, the
-Review units table, the Clean up preview and the Artifacts tab's per-channel
-Selection table. A uitable sorts only what it shows, and the app fills a table
-again whenever its data changes (another dataset, a reload, an edit, a new
-preview). So the app keeps the click itself, the column and the direction the
-rows show ([`TableSort`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/TableSort.m)), puts every new set of rows
-in that order, and saves it as the `TableSorts` preference at once: the sort
-holds for every dataset and the next session. Right-click a table for
+Every table that lists things sorts on a header click: the Project, Trials,
+Review Datasets and units, Clean up, Copy, Run results and Artifacts Selection tables, the
+plan tables of the Signals, Export and Analysis tabs, and the issue, preview,
+probe, line, artifact and channel tables. (The tables that are settings to
+edit, where the row order is the setting, do not: the probe rules, the
+synthetic design, the probe designer and the channel mapper.) A uitable sorts
+only what it shows, and the app fills a table again whenever its data changes
+(another dataset, a reload, an edit, a new preview). So for the Project, Trials,
+Review Datasets and units, Clean up, Copy, Run results, Selection and plan tables the app keeps the click itself, the column and the direction the rows
+show ([`TableSort`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/TableSort.m)), puts every new set of rows in
+that order, and saves it as the `TableSorts` preference at once: the sort
+holds for every dataset and the next session. Right-click one of them for
 **Clear sort**, which names the sort it clears and returns the rows to the
 app's own order (the project's datasets, trial order, cluster id, Remove rows
-first and largest first, the chosen method's statistic). A column the rows
-do not have (a trial parameter another session lacks) leaves them in that
-order, and the sort applies again where the column is.
+first and largest first, the chosen method's statistic, the pipeline's own
+order of the plan, sessions in time order). A column the rows do not have (a
+trial parameter another session lacks) leaves them in that order, and the sort
+applies again where the column is. The other tables sort the display only, and
+show the app's order again when they are filled again.
+
+The Copy table is sorted by sorting the sessions themselves (`CopySessions` and
+its ticks, results and messages move together), so the selection, the ticks and
+Stitch go by the rows shown. While a background copy runs the sessions keep their
+order, a click shows its sort only, and the table takes the remembered sort again
+when the copy ends. The Run results table has a hidden last column, `Order`, the
+pipeline's own order of the rows, which **Clear sort** returns to.
 
 The rows are sorted by that column alone, ties in the app's order. Numbers,
 dates and categories sort by value and text ignoring case; empty cells, NaN
@@ -295,7 +428,7 @@ and missing values go last in either direction. Until the next refresh the
 rows are in the uitable's own sort, which may order missing values or
 mixed-case text differently. Every row keeps its link to its data in any order:
 datasets through their index, units through the cluster id, files through
-the plan row, trials and the flag colours through the trial number.
+the plan row, trials and the flag colors through the trial number.
 
 # Preferences
 
@@ -309,20 +442,18 @@ of a config lives here:
 | `FigurePosition` | window position/size (clamped to the screen on restore) |
 | `ProbeFolder`, `PhyCmd`, `ReviewFolder`, `ScriptFolder` | paths |
 | `PythonExe` | the Python exe last set on the Sorting tab, which a new config starts with |
-| `LastConfigFile`, `RecentConfigs` | reopened on launch; the File → Open recent list |
+| `LastConfigFile`, `RecentConfigs` | the last config file opened or saved, reopened (and its project scanned) on launch; **New config** leaves it. The File → Open recent list |
 | `DatasetsColumnOrder` | the Project table's column order (table variable names) |
-| `TableSorts` | the sort of each [sorted table](#sorted-tables): one field per table (`Datasets`, `Trials`, `Review`, `Cleanup`, `ArtSelection`), each the column last clicked (a table variable name; the header for the Review and Clean up tables) and its direction (`ascend` / `descend`) |
+| `TableSorts` | the sort of each [sorted table](#sorted-tables): one field per table (`Datasets`, `Trials`, `Review`, `ReviewDatasets`, `Cleanup`, `ArtSelection`, `Copy`, `RunResults`, `SignalsPlan`, `ExportPlan`, `AnalysisPlan`), each the column last clicked (a table variable name; the header for the Review, Review Datasets and Clean up tables) and its direction (`ascend` / `descend`) |
 | `TrialsParamColumns`, `TrialsColumnOrder` | the trial parameters shown in the Trials table, and its column order (table variable names; a parameter column is `Param_<name>`) |
 | `TrialsLabelParams` | the trial parameters written as trial labels in the Trials plot |
 | `VizOptions` | the Visualize tab's display settings |
-| `ArtifactViewOptions` | the Artifacts tab's viewer options: Context, Channels, Scale (and Lanes when Manual), Colour by shank, Shade artifacts. The detection settings and the reference are the config's; Order by probe and Shank follow the dataset's probe |
+| `ArtifactViewOptions` | the Artifacts tab's viewer options: Context, Channels, Scale (and Lanes when Manual), Color by shank, Shade artifacts. The detection settings and the reference are the config's; Order by probe and Shank follow the dataset's probe |
 | `CopyOptions` | the Copy tab's subject, roots, pairing and copy options (not the dates) |
-| `SynthOptions` | the Synthetic tab's settings and its design (as `SyntheticDesign` JSON in `design`) |
+| `SynthOptions` | the Synthetic tab's settings and its design (as `SyntheticDesign` JSON in `design`; a design saved by an older generator is not restored) |
 | `DiagramView`, `DiagramLayout` | the Diagram tab's **View** (`detail` \| `overview`) and **Layout** (`tree` \| `steps`) |
-| `ShowRunDiagram` | the Run tab's **Show the run diagram** switch |
-| `MonitorResources` | the Run tab's **Monitor CPU, memory, disk and GPU** switch |
 | `QueueSortingRuns` | the Run tab's **Queue the waiting runs; the Run goes on** switch |
-| `KeptSortingQueue` | the Kilosort4 queues kept at Close (**Keep the queue for next time**), one element per project root: `root`, `saved` (when), `runs` (`Name`, `key`: the dataset's folder relative to the root, `prepared`: the run `launchSorting` starts). Offered back, then removed, once that root is scanned ([Run](Run-and-Flow-Tabs#run)) |
+| `KeptSortingQueue` | the sorting queues kept at Close (**Keep the queue for next time**), one element per project root: `root`, `saved` (when), `runs` (`Name`, `key`: the dataset's folder relative to the root, `prepared`: the run `launchSorting` starts). Offered back, then removed, once that root is scanned ([Run](Run-and-Flow-Tabs#run)) |
 | `KeptSortingRuns` | the background Kilosort4 runs going at Close (`EphysPipeline.emptyRuns` shape), followed again, then removed, at the next launch |
 | `CleanupOptions` | the Clean up tab's kinds of file and steps to remove, **Removed files go** and its folder, and **Show the files that remain** |
 
@@ -342,17 +473,17 @@ preference: its settings live in its own file, which its Windows task reads.
 | Open Ephys part folders (`openephys-part.json`) inside a session folder | a scan with **one dataset per recording** |
 | `<outputFolder>/<Name>_events.mat` | Trials **Load** or **Prefetch ticked** (a cache of the digital lines) |
 | `<outputFolder>/<Name>_behavior.mat` | the behavior step, or Trials **Write behavior .mat** |
-| `<outputFolder>/<Name>.bin` (or `<Name>_ks4.bin`) + `.json`, `<outputFolder>/kilosort4/{settings.json, run_ks4.py, ks4_launch.cmd, ks4_run.log, ks4_status.json, ks4_exit.txt}` and the phy files (plus `<probe>_excluded.json` with excluded channels, `<probe>_spaced.json` with `shank_spacing`, and `previous_<yyyyMMdd_HHmmss>/` holding an earlier sort's curation) | Sorting (a dry run writes only `settings.json` and `run_ks4.py`, into `kilosort4/dryrun/`) |
+| `<outputFolder>/<Name>.bin` (or `<Name>_ks4.bin`; in `Sorting.BinDir` instead of the output folder when that is set) + `.json`, `<outputFolder>/kilosort4/{settings.json, run_ks4.py, ks4_launch.cmd, ks4_run.log, ks4_status.json, ks4_exit.txt}` and the phy files (plus `<probe>_excluded.json` with excluded channels, `<probe>_spaced.json` with `shank_spacing`, and `previous_<yyyyMMdd_HHmmss>/` holding an earlier sort's curation) | Sorting (a dry run writes only `settings.json` and `run_ks4.py`, into `kilosort4/dryrun/`) |
 | `<outputFolder>/<Name>_artifacts.json` | Artifacts (cache) |
 | `<outputFolder>/<Name>_envelope_<what>.dat` (a `.partial` file while it is built) | Visualize, in the background, the first time it shows a signal: the min / max that wide views and the overview strip draw ([format](File-Formats#signal-envelope-name_envelope_whatdat)) |
-| `<Name>_extract_<TYPE>.mat` (or `<Name>_extract.mat`), `<Name>_spikes.mat`, `<Name>_chronux.mat`, `<Name>_fieldtrip.mat`, `<Name>_epochs.mat`, `<Name>_kcsd.npz`, `<Name>.nwb` (+ `<Name>_nwbinspector.json`) | Signals, Spikes, Export |
+| `<Name>_extract_<TYPE>.mat` (or `<Name>_extract.mat`), `<Name>_spikes.mat`, `<Name>.nwb` (+ `<Name>_nwbinspector.json`) | Signals, Spikes, Export |
 | the analysis config's figure files (by default `<outputFolder>/analysis/<Name>_<Plot>.png` / `.svg`), its report (by default `<output root, else project root>/analysis/analysis_report.html`) and `<report folder>/analysis_runs/<runId>_<name>.json` | Analysis (a dry run writes nothing) |
 | `cluster_notes.tsv`, `quality_metrics.json`, `quality_report.html` in the sorted-output folder | a Review **Notes** edit; loading a sort on the Review tab (the metrics' cache); Review **QC report** |
 | probe `.json` in the probe folder | Import, Designer save, Notes edit |
 | `<probe>.ks4.json` next to a probe map | **Optimize for probe**, when it generates the file |
 | a diagram `.html` | Diagram **Save as HTML...**; **Open in Browser** writes one to a temporary file |
 | `<parent>/synthetic_ephys/...` | File → Create synthetic test project (recordings, sessions, sorted output, probe, config, README) |
-| `<Folder>/<Subject>/<Subject>_<start>/`: the recording, the session copy, `kilosort4/` (ground truth), `<Name>_manifest.json`, `<Name>_synthetic.json` and, with a synthetic probe, `<Name>_probe.json`; a design `.json` | Synthetic → Generate... (Preview writes nothing); Save design... |
+| `<Folder>/<Subject>/<Subject>_<start>/`: the recording, its Epsych2 session, `kilosort4/` (ground truth), `<Name>_manifest.json`, `<Name>_synthetic.json` and, with a synthetic probe, `<Name>_probe.json`; a design `.json` | Synthetic → Generate... (Preview writes nothing); Save design... |
 | `<Destination>/<SUBJ>/<recording folder>/`: the copied files (for a stitched session, `<earliest ePsych file>_stitched.mat` instead of the ePsych files), `session_manifest.json`, `session_copy_robocopy.log` | Copy → Copy selected, in the background (Preview writes nothing); each scheduled run |
 | `%LOCALAPPDATA%\ephys_analysis\copy_jobs\<batch>\`: the copy engine's job, progress and heartbeat files | while a copy batch is in flight; removed when it ends |
 | `%LOCALAPPDATA%\ephys_analysis\copy_schedule\`: `schedule.json`, `task.xml`, `startup.m`; the Windows task `\ephys_analysis\Copy sessions (<user>)` | Copy → Save schedule (Remove deletes the task and the first two) |

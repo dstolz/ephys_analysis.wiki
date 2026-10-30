@@ -1,6 +1,6 @@
 `EphysReader` is the abstract contract between an acquisition system and the pipeline. Everything above the raw-data layer — artifacts, spike detection, derived signals, sorting, manifests, exports, the GUI — talks to an `EphysDataset`, and the dataset talks to a reader. Four readers ship with the pipeline: [`IntanReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@IntanReader/IntanReader.m) for Intan RHD2000 recordings in all three layouts, [`BinaryReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@BinaryReader/BinaryReader.m) for the universal `recording.json` + flat binary format, [`OpenEphysReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@OpenEphysReader/OpenEphysReader.m) for Open Ephys GUI sessions (Binary, Open Ephys and NWB formats) and [`TDTReader`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@TDTReader/TDTReader.m) for TDT Synapse (and OpenEx) blocks.
 
-For converting a recording to the universal format see [Custom recording formats](Custom-Recording-Formats); for writing a reader class see [Extending the pipeline](Extending-the-Pipeline); for the reader options see [Pipeline configs](Pipeline-Configs#reader-options-acquisition).
+For converting a recording to the universal format see [Custom recording formats](Custom-Recording-Formats); for the reader options see [Pipeline configs](Pipeline-Configs#reader-options-acquisition).
 
 ## The contract
 
@@ -465,7 +465,7 @@ A block without an Epsych2 session whose `Behavior.TrialLine` is one of its epoc
 
 ## Storage format and the `.bin`
 
-Sorting reads a `.bin` that `EphysDataset.toBin` streams from the reader (`EphysDataset.runKilosort`: `toBin`, then `run_ks4.py`), so a new reader needs no change on the Python side ([Python drivers](Python-Drivers#run_ks4py)). `storageFormat()` tells `toBin` how the recording stores its samples, so the `.bin` can keep the recording's own resolution:
+Sorting reads a `.bin` that `EphysDataset.toBin` streams from the reader (`EphysDataset.runKilosort`: `toBin`, then `run_ks4.py`), so a new reader needs no change on the Python side ([Python drivers](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#run_ks4py)). `storageFormat()` tells `toBin` how the recording stores its samples, so the `.bin` can keep the recording's own resolution:
 
 | Reader | `class` | `offset` | `gainUV` |
 | --- | --- | --- | --- |
@@ -527,7 +527,7 @@ Sorting reads a `.bin` that `EphysDataset.toBin` streams from the reader (`Ephys
 | `TDTReader:NoBlock`, `TDTReader:SeveralStreams`, `TDTReader:Gaps`, `TDTReader:UnequalChannels`, `TDTReader:Epocs` | *warnings*: no block found; automatic stream choice; chunk-time gaps (not zero-filled); channels of different lengths; epoc stores that did not pair one to one |
 | `TDTReader:NoSevFiles`, `TDTReader:SevRate`, `TDTReader:SevPartial`, `TDTReader:NoStopMark`, `TDTReader:TrailingBytes`, `TDTReader:BadHeaders` | *warnings*: a SEV stream without its files; a SEV rate that differs from the `.Tbk` (the `.Tbk` rate is used); a trailing partial sample; no stop mark; a partial TSQ header; TSQ headers with code 0 |
 
-Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysDataset.m), [`test_IntanReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_IntanReader.m), [`test_BinaryReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinaryReader.m), [`test_OpenEphysReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_OpenEphysReader.m), [`test_TDTReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TDTReader.m) and [`test_BinScale.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinScale.m); see [Testing](Testing).
+Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysDataset.m), [`test_IntanReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_IntanReader.m), [`test_BinaryReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinaryReader.m), [`test_OpenEphysReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_OpenEphysReader.m), [`test_TDTReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TDTReader.m) and [`test_BinScale.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinScale.m).
 
 ## Reference
 
@@ -586,7 +586,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`tf = claims(folder)`](#ephysreaderclaims) | *(abstract)* |
 | [`key = eventKey(name)`](#ephysreadereventkey) | Field name of a digital line in an events struct. |
 | [`folders = findAllRecordingFolders(root, recursive, opts)`](#ephysreaderfindallrecordingfolders) | Union of every reader's recording folders. |
-| [`folders = findRecordingFolders(root, recursive, options)`](#ephysreaderfindrecordingfolders) | *(abstract)* |
+| [`folders = findRecordingFolders(root, recursive, options, files)`](#ephysreaderfindrecordingfolders) | *(abstract)* |
 | [`r = forFolder(folder, opts)`](#ephysreaderforfolder) | The first registered reader that claims FOLDER, or []. |
 | [`R = highRuns(x, offset)`](#ephysreaderhighruns) | [k x 2] [first last] rows of the contiguous high runs of x. |
 | [`iv = highSegments(x, Fs)`](#ephysreaderhighsegments) | [k x 2] [t_on t_off] (s) for contiguous high runs of x. |
@@ -759,7 +759,8 @@ Union of every reader's recording folders.
 ```text
   Options is the reader options struct (see forFolder); readers
   whose folder layout depends on it (Open Ephys recording modes)
-  use it.
+  use it. The tree is walked once (listTree, hidden folders
+  skipped) and every reader picks its files from that listing.
 ```
 
 </details>
@@ -767,7 +768,7 @@ Union of every reader's recording folders.
 ##### EphysReader.findRecordingFolders
 
 ```matlab
-folders = findRecordingFolders(root, recursive, options)
+folders = findRecordingFolders(root, recursive, options, files)
 ```
 
 *Abstract:* declared here; every subclass implements it.
@@ -1077,7 +1078,7 @@ True where bit BIT (0-based) of the uint16 words W is set.
 | [`nums = channelNumbersFor(nativeNames, where)`](#intanreaderchannelnumbersfor) | Hardware numbers from native names ("A-012" -&gt; 12). |
 | [`tf = claims(folder)`](#intanreaderclaims) | True when FOLDER holds an Intan recording in any layout. |
 | [`fmt = detectFormat(folder)`](#intanreaderdetectformat) | Classify a folder's Intan acquisition file layout. |
-| [`folders = findRecordingFolders(root, recursive, options)`](#intanreaderfindrecordingfolders) | Folders directly containing &gt;=1 \*.rhd file. |
+| [`folders = findRecordingFolders(root, recursive, options, files)`](#intanreaderfindrecordingfolders) | Folders directly containing &gt;=1 \*.rhd file. |
 | [`t = nameTime(name)`](#intanreadernametime) | The start time RHX puts at the end of a name (NaT if none). |
 | [`[Y, zf] = notchFilter(X, Fs, fNotch, zi)`](#intanreadernotchfilter) | The software notch filter of Intan's RHD2000 files before version 3.0. |
 | [`n = notchLeadIn(Fs)`](#intanreadernotchleadin) | Samples after which notchFilter has forgotten how it started. |
@@ -1216,21 +1217,23 @@ Inventory the recording folder for the detected layout.
 ##### IntanReader.findRecordingFolders
 
 ```matlab
-folders = findRecordingFolders(root, recursive, options)
+folders = findRecordingFolders(root, recursive, options, files)
 ```
 
 Folders directly containing &gt;=1 \*.rhd file.
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `root` | `(1,1) string` | *(required)* |  |
-| `recursive` | `(1,1) logical` | `true` |  |
-| `options` | `struct` | `struct()` |  |
+| `root` | `(1,1) string` | *(required)* | #ok&lt;INUSA&gt; |
+| `recursive` | `(1,1) logical` | `true` | #ok&lt;INUSA&gt; |
+| `options` | `struct` | `struct()` | #ok&lt;INUSA&gt; |
+| `files` | `struct` | `listTree(root, recursive)` |  |
 
 <details><summary>Help text</summary>
 
 ```text
   info.rhd matches too, so the split layouts are found as well.
+  FILES is listTree(ROOT, RECURSIVE), when the caller has it.
 ```
 
 </details>
@@ -1933,7 +1936,7 @@ Every Intan layout allows bounded window reads.
 | Method | Description |
 | --- | --- |
 | [`tf = claims(folder)`](#binaryreaderclaims) | True when FOLDER holds a recording.json with this schema. |
-| [`folders = findRecordingFolders(root, recursive, options)`](#binaryreaderfindrecordingfolders) | Folders holding an ephys-recording/1 recording.json. |
+| [`folders = findRecordingFolders(root, recursive, options, files)`](#binaryreaderfindrecordingfolders) | Folders holding an ephys-recording/1 recording.json. |
 | [`[prec, bytes] = precisionFor(dtype)`](#binaryreaderprecisionfor) | fread precision + bytes per sample for a dtype name. |
 | [`d = readDescriptor(file)`](#binaryreaderreaddescriptor) | Parse and validate a recording.json. |
 | [`s = stringList(d, field, n, prefix)`](#binaryreaderstringlist) | Optional string-list field with a "&lt;prefix&gt;k" default. |
@@ -2001,7 +2004,7 @@ Source: [pipeline/@BinaryReader/BinaryReader.m](https://github.com/dstolz/ephys_
   recording to this layout and writing the descriptor (see
   BinaryReader.writeDescriptor); the whole pipeline (artifacts, spike
   detection, derived signals, Kilosort4 sorting, exports) then runs
-  unchanged. Only recording.json is used to recognise a folder, so the
+  unchanged. Only recording.json is used to recognize a folder, so the
   .bin + <name>.json sidecar pairs that toBin writes into output folders
   are never mistaken for recordings.
 
@@ -2032,16 +2035,25 @@ discoverFiles(obj)
 ##### BinaryReader.findRecordingFolders
 
 ```matlab
-folders = findRecordingFolders(root, recursive, options)
+folders = findRecordingFolders(root, recursive, options, files)
 ```
 
 Folders holding an ephys-recording/1 recording.json.
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `root` | `(1,1) string` | *(required)* |  |
-| `recursive` | `(1,1) logical` | `true` |  |
-| `options` | `struct` | `struct()` |  |
+| `root` | `(1,1) string` | *(required)* | #ok&lt;INUSA&gt; |
+| `recursive` | `(1,1) logical` | `true` | #ok&lt;INUSA&gt; |
+| `options` | `struct` | `struct()` | #ok&lt;INUSA&gt; |
+| `files` | `struct` | `listTree(root, recursive)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  FILES is listTree(ROOT, RECURSIVE), when the caller has it.
+```
+
+</details>
 
 ##### BinaryReader.precisionFor
 
@@ -2245,7 +2257,7 @@ Write a validated recording.json into FOLDER.
 | [`nums = channelNumbersFor(names, where)`](#openephysreaderchannelnumbersfor) | "CH13" -&gt; 12, else trailing digits, else position. |
 | [`tf = claims(folder)`](#openephysreaderclaims) | True for an Open Ephys session folder or a part folder. |
 | [`[aux, auxFs] = decimateHeldAux(aux, Fs)`](#openephysreaderdecimateheldaux) | AUX at Fs/4 when every channel holds each value for 4 rows. |
-| [`folders = findRecordingFolders(root, recursive, options)`](#openephysreaderfindrecordingfolders) | Session folders (or part folders in "separate" mode). |
+| [`folders = findRecordingFolders(root, recursive, options, files)`](#openephysreaderfindrecordingfolders) | Session folders (or part folders in "separate" mode). |
 | [`o = modeOptions(options)`](#openephysreadermodeoptions) | The OpenEphys reader options with defaults filled in. |
 | [`folders = partFolders(session, options)`](#openephysreaderpartfolders) | The session itself (one recording) or its part folders. |
 | [`names = partNames(leaf, parts)`](#openephysreaderpartnames) | Part folder names: the leaf with its GUI timestamp replaced by each start. |
@@ -2406,7 +2418,7 @@ Pick node, stream and recordings; list their files.
 ##### OpenEphysReader.findRecordingFolders
 
 ```matlab
-folders = findRecordingFolders(root, recursive, options)
+folders = findRecordingFolders(root, recursive, options, files)
 ```
 
 Session folders (or part folders in "separate" mode).
@@ -2416,6 +2428,7 @@ Session folders (or part folders in "separate" mode).
 | `root` | `(1,1) string` | *(required)* |  |
 | `recursive` | `(1,1) logical` | `true` |  |
 | `options` | `struct` | `struct()` |  |
+| `files` | `struct` | `listTree(root, recursive)` |  |
 
 <details><summary>Help text</summary>
 
@@ -2424,6 +2437,7 @@ Session folders (or part folders in "separate" mode).
   *.continuous, experiment*.nwb) inside a "Record Node" folder.
   In "separate" mode a session with several recordings is
   replaced by its part folders, which are created as needed.
+  FILES is listTree(ROOT, RECURSIVE), when the caller has it.
 ```
 
 </details>
@@ -2654,7 +2668,7 @@ tf = supportsRandomAccess(obj)
 | Method | Description |
 | --- | --- |
 | [`tf = claims(folder)`](#tdtreaderclaims) | True for a folder with one TSQ file, or with SEV files and no TSQ. |
-| [`folders = findRecordingFolders(root, recursive, options)`](#tdtreaderfindrecordingfolders) | Block folders: the folders holding a .tsq or .sev file. |
+| [`folders = findRecordingFolders(root, recursive, options, files)`](#tdtreaderfindrecordingfolders) | Block folders: the folders holding a .tsq or .sev file. |
 | [`o = tdtOptions(options)`](#tdtreadertdtoptions) | The TDT reader options (Acquisition.TDT) with defaults filled in. |
 
 #### Non-public methods
@@ -2818,16 +2832,25 @@ Trials from the epocs: one per epoc of TRIALSTORE, with parameters.
 ##### TDTReader.findRecordingFolders
 
 ```matlab
-folders = findRecordingFolders(root, recursive, options)
+folders = findRecordingFolders(root, recursive, options, files)
 ```
 
 Block folders: the folders holding a .tsq or .sev file.
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `root` | `(1,1) string` | *(required)* |  |
-| `recursive` | `(1,1) logical` | `true` |  |
-| `options` | `struct` | `struct()` |  |
+| `root` | `(1,1) string` | *(required)* | #ok&lt;INUSA&gt; |
+| `recursive` | `(1,1) logical` | `true` | #ok&lt;INUSA&gt; |
+| `options` | `struct` | `struct()` | #ok&lt;INUSA&gt; |
+| `files` | `struct` | `listTree(root, recursive)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  FILES is listTree(ROOT, RECURSIVE), when the caller has it.
+```
+
+</details>
 
 ##### TDTReader.readChunkUV
 

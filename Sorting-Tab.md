@@ -24,8 +24,9 @@ For each ticked dataset, the Sorting step:
    than half of the recording refuse the dataset, because Kilosort4 would
    find no spikes in it and fail;
 2. writes the recording to `<output folder>/<Name>.bin` (with its `.json`
-   sidecar) with those periods erased and, when the Artifacts tab sets one,
-   the common reference subtracted (Kilosort4's own `do_CAR` is then off);
+   sidecar), or to `<Bin folder>/<Name>.bin` when the **Bin folder** is set,
+   with those periods erased and, when the Artifacts tab sets one, the common
+   reference subtracted (Kilosort4's own `do_CAR` is then off);
 3. writes `settings.json` and a copy of `run_ks4.py` into
    `<output folder>/kilosort4/`, with the probe map Kilosort4 sorts with: a
    copy without the excluded channels' sites (`<probe>_excluded.json`) or with
@@ -49,14 +50,16 @@ executable to be sorted.
 | Python exe (+ Browse), Conda env | `Sorting.PythonExe`, `CondaEnv` (optional: when set, commands run as `conda run -n <env> "<Python exe>" ...`). A new config starts with the Python exe last set in the app (the `PythonExe` preference), else the `kilosort` conda env's `python.exe` found under `CONDA_EXE` or a `miniconda3`, `anaconda3`, `miniforge3` or `mambaforge` folder in `%LOCALAPPDATA%`, `%USERPROFILE%`, `%ProgramData%` or `C:\` |
 | Phy command | preference `PhyCmd`, not part of the config. Blank = the `phy` executable of the `phy` conda env, found in the conda install that holds the Python exe, the one `CONDA_EXE` names, or `%LOCALAPPDATA%\miniconda3`, `%USERPROFILE%\miniconda3` or `%USERPROFILE%\anaconda3`; else `conda run -n phy phy`. phy is started in the sorted-output folder with `pushd` and delayed expansion, so a folder whose path holds `&` or spaces, or a UNC folder, works |
 | Execution (background / blocking), Dry run | `Sorting.Execution`, `DryRun`. How many background runs go at once is set on the [Run](Run-and-Flow-Tabs#run) tab |
+| Bin folder (+ Browse) | `Sorting.BinDir`: the folder the sorting `.bin` and its `.json` sidecar are written to, as `<Bin folder>/<Name>.bin`. The `.bin` is as large as the recording, so this keeps it out of the per-dataset output folders you copy. Blank (the default) = the dataset's output folder, `<output root>/<Name>`. Only the `.bin` moves: the `kilosort4` folder and every other output stay under the output root. Kilosort4 is given the `.bin`'s full path. Two recordings with the same name would write the same `.bin`, so the plan refuses the second (`error: .bin shared with <key>`) |
 | note about artifact periods | read-only: the periods set on the Artifacts tab are erased in the `.bin` Kilosort4 sorts |
 | Kilosort4 parameters (five groups, from `EphysPipelineConfig.kilosortParamSpec`), Extra settings (JSON), Kilosort4 parameter docs link | `Sorting.KS4`, `KS4ExtraJSON` ([Kilosort4 parameters](#kilosort4-parameters)) |
 | **Optimize for probe** | loads the Kilosort4 parameters saved for the active dataset's probe (else the default probe) from `<probe>.ks4.json` next to the probe map; without that file, offers to generate it from the current parameters or from the probe layout ([details](#optimize-for-probe)) |
 | **Reset to defaults** | every `Sorting.KS4` parameter back to its `kilosortParamSpec` default and `KS4ExtraJSON` cleared; the Python and execution settings stay |
 | a SpikeInterface sorter's parameters (JSON), their descriptions, **Reset to defaults**, SpikeInterface sorter docs link | in place of the Kilosort4 parameters when a SpikeInterface sorter is chosen: `Sorting.SIParams.<sorter>` ([SpikeInterface sorters](#spikeinterface-sorters)) |
+| a Kilosort4 parameter's name (a link) | opens a window of that parameter's definition, function, impact, tuning and defaults ([Parameter details](#parameter-details)) |
 | **Sorted output** panel: Dataset, label, **Use folder...**, **Use auto**, **Open in phy** | the active dataset's sorted-output association ([Sorted output](#sorted-output)) |
 | **Run this step** | `EphysPipeline.runSorting` over the selected datasets |
-| progress label + **Kilosort4 log** | background runs (`ks4_run.log` tail, `ks4_status.json`), see [Watching background runs](#watching-background-runs) |
+| progress label + **<sorter> log** (named for the selected sorter) | background runs (`ks4_run.log` or `si_run.log` tail, `ks4_status.json` or `si_status.json`), see [Watching background runs](#watching-background-runs) |
 
 ## SpikeInterface sorters
 
@@ -85,7 +88,7 @@ The run (`EphysDataset.runSpikeInterface`, `run_si.py`):
 
 1. the same `.bin` Kilosort4 would sort: the artifact periods erased and the
    common reference applied once. When the `.bin` carries the common
-   reference, the sorter's own is kept out: SpikeInterface's internal sorters
+   reference (CAR, CMR or the weighted CAR), the sorter's own is kept out: SpikeInterface's internal sorters
    (`spykingcircus2`, `tridesclous2`, `lupin`) subtract a median reference on
    32 channels or more, which is skipped, and a `do_CAR` / `car` parameter is
    set false, as Kilosort4's `do_CAR` is. The sorter's other preprocessing
@@ -94,7 +97,7 @@ The run (`EphysDataset.runSpikeInterface`, `run_si.py`):
    excluded channels' sites left out;
 3. templates, amplitudes, spike positions and quality metrics computed on a
    300 Hz high-pass of the `.bin`;
-4. each unit labelled `good` or `mua` by the good-unit criteria
+4. each unit labeled `good` or `mua` by the good-unit criteria
    (`Sorting.Quality`, set on the [Review](Review-Tab#review) tab), with
    SpikeInterface's quality metrics and `unitQualityPass`'s rules: these
    sorters give no labels of their own. phy or the Review tab can change
@@ -132,6 +135,25 @@ not accept. One entry is not a Kilosort4 setting: `shank_spacing` (µm, 0 =
 off) moves the shanks apart in the probe Kilosort4 sorts with, and only there.
 For choosing `whitening_range` and `shank_spacing`, see the
 [Kilosort4 notes](Kilosort4-Notes#shank_spacing).
+
+### Parameter details
+
+Each Kilosort4 parameter's name is a link. Clicking it opens a modal
+window (**Close** or **Esc** closes it) with the parameter's
+
+- **Definition**: what it is, in which units;
+- **Function**: what Kilosort4 does with it;
+- **Impact**: what raising or lowering it changes in the sort;
+- **Tuning**: when and how to change it, and whether
+  [Optimize for probe](#optimize-for-probe) sets it;
+- **Default**: this pipeline's (a new config's) and Kilosort4 4.1.7's own.
+  Besides `n_chan_bin` and `fs` (filled in from the recording here), they
+  differ for `batch_size`, `nblocks`, `Th_universal`, `nearest_templates`,
+  `min_template_size` and `x_centers`.
+
+The text was checked against the installed Kilosort4 4.1.7 (its
+`parameters.py` and the code that reads each setting) and lives in the app's
+private `ks4ParamHelp.m`.
 
 ## Optimize for probe
 
@@ -201,14 +223,15 @@ step, the Review tab, phy and the analysis read the units from there.
 | Control | Effect |
 | --- | --- |
 | Dataset + label | the active dataset, its association (`auto` or `manual`) and folder, its cluster count, and whether it is phy-curated (`cluster_group.tsv`) or not (`cluster_KSLabel.tsv`) |
-| **Use folder...** | pick any folder holding Kilosort4 / phy output (`params.py`), or a folder whose `kilosort4` subfolder holds it. Saved as `manual`, and kept while that folder is not there (a disk not connected): the steps then report it missing, and no other sort stands in for it. The [Review](Review-Tab#review) tab's **Use this sort** does the same for the sort it shows |
+| phy lamp + line, **Refresh** | what phy did in that folder ([What phy changed](#what-phy-changed)). **Refresh** reads the folder again, for instance after you save in phy |
+| **Use folder...** | pick any folder holding sorted (phy) output (`params.py`), or a folder whose `kilosort4` subfolder holds it. Saved as `manual`, and kept while that folder is not there (a disk not connected): the steps then report it missing, and no other sort stands in for it. The [Review](Review-Tab#review) tab's **Use this sort** does the same for the sort it shows |
 | **Use auto** | back to automatic: `kilosort4/` in the dataset's output folder, where the step writes |
-| **Open in phy** | opens the associated output in phy with the **Phy command** |
+| **Open in phy** | opens the associated output in phy with the **Phy command**. Once the sort is curated in phy (the green state of [What phy changed](#what-phy-changed)) the button is green and reads **Open in phy (curated)**, with the save time in its tooltip |
 
 ## Watching background runs
 
 Each background run is handed to a MATLAB `timer` (every 3 s) as soon as it
-starts: it appends new lines of `ks4_run.log` to the **Kilosort4 log**, logs
+starts: it appends new lines of `ks4_run.log` (`si_run.log`) to the **<sorter> log**, logs
 `[done]` / `[error]` when `ks4_status.json` appears (a run whose
 process exits without a status file is an error: it leaves `ks4_exit.txt`,
 so a missing Python or conda env never looks like a run still going),
@@ -255,8 +278,28 @@ touched.
    `cluster_group.tsv`, whose labels win over Kilosort4's `cluster_KSLabel.tsv`
    wherever units are read. A note per unit is a cluster label named `notes`
    (`cluster_notes.tsv`), which the [Review](Review-Tab#review) tab edits too.
-3. Run **Export** again with **Overwrite** so its files carry the curated
+3. Run **Export** again with **Overwrite** so the NWB file carries the curated
    labels. The Review tab and the analysis read them from the sort folder.
+
+## What phy changed
+
+The phy line of the **Sorted output** panel reads the dataset's sort folder
+([EphysDataset.phyStatus](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#other-helpers)). Its lamp shows
+one of these states:
+
+| Lamp | Line | Read from |
+| --- | --- | --- |
+| gray | *Not opened in phy.* | no `phy.log` or `.phy/` cache in the folder |
+| amber | *Opened in phy, nothing saved* | `phy.log` or `.phy/`, but no file that phy saved |
+| amber | *Saved in phy … with no change* | phy saved, but no cluster is labeled and none was merged or split |
+| green | *Modified in phy (saved …)*: the labels set in phy (`12 good, 30 mua, 5 noise`), clusters from merges / splits, clusters now | `cluster_info.tsv`, which phy writes on every save and no sorter writes, or phy's `cluster_group.tsv` (header `group`) |
+
+The save time is when `cluster_info.tsv` was last modified, so a copy that
+keeps file times (robocopy, the Copy tab) still shows it. phy numbers each
+cluster it makes by merging or splitting from the largest id on. The count of
+those clusters is therefore the ids in `cluster_info.tsv` beyond the sorter's
+(the rows of `templates.npy`). The Project table's **Sorting** column reads
+`phy: <n> good units` for the same green state.
 
 ## Things to know
 
@@ -264,14 +307,16 @@ touched.
   (positions), not hardware channel numbers. They agree when the channel
   numbers have no gaps; when channels were disabled at acquisition, the probe
   map must allow for the gap
-  ([Python drivers](Python-Drivers#channel-numbering-caveat)).
+  ([Python drivers](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#channel-numbering-caveat)).
 - **Artifact scan before launch.** With automatic artifact detection on, each
   dataset's scan runs **in MATLAB, synchronously**, before Python is launched,
   even for a background run (and is cached afterwards). Running the
   `artifacts` step first fills the cache.
 - **Disk space.** `<Name>.bin` is as large as the recording, and Kilosort4
   leaves its own filtered copy (`temp_wh.dat`). The sorted units need neither;
-  the [Clean up](Clean-Up-Tab#clean-up) tab removes them.
+  the [Clean up](Clean-Up-Tab#clean-up) tab removes them. To keep the `.bin` out of the
+  output folders (say, to copy those without it), give the **Bin folder** a
+  place of its own, on a scratch disk for example.
 - **From a script.** `ds.runKilosort()` writes the `.bin` and runs
   Kilosort4; `Launch=false` writes a run's files and `ds.launchSorting(result)`
   starts it later, on a chosen GPU ([Running Kilosort4](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#running-kilosort4)).
@@ -290,7 +335,7 @@ parsed ([Kilosort4 parameters](#kilosort4-parameters)).
 | | `tmax` | floatinf | `Infinity` | End time, s (Infinity = end of recording). |
 | Preprocessing | `highpass_cutoff` | float | `300` | Kilosort4 high-pass cutoff, Hz (Kilosort4 filters internally). |
 | | `whitening_range` | int | `32` | Number of nearby channels for whitening. |
-| | `shank_spacing` | float | `0` | Extra distance, µm, between neighbouring shanks, for sorting only (0 = the probe as it is). Not a Kilosort4 setting: Kilosort4 sorts with a copy of the probe whose shanks are that much further apart |
+| | `shank_spacing` | float | `0` | Extra distance, µm, between neighboring shanks, for sorting only (0 = the probe as it is). Not a Kilosort4 setting: Kilosort4 sorts with a copy of the probe whose shanks are that much further apart |
 | | `artifact_threshold` | floatinf | `Infinity` | Zero out any batch with an absolute value at or above this amplitude (Infinity = off). Units are raw ADC counts, not volts: Kilosort4 applies it after its own high-pass filter and CAR, before whitening. For Intan and Open Ephys headstage data 1 count = 0.195 µV, so 5000 is about 1 mV. |
 | | `nskip` | int | `25` | Batch stride for computing whitening/drift. |
 | | `batch_size` | int | `120000` | Samples per processing batch. |

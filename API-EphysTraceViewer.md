@@ -7,7 +7,7 @@ v.setLayers(EphysTraceViewer.unitLayer(ds.readSortedUnits()));
 v.setView(10, 2);            % 10 .. 12 s
 ```
 
-**Source:** [`pipeline/EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceViewer.m). It replaced the vendored `MultiChannelViewer`. Tested by [`test_EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysTraceViewer.m), without the app.
+**Source:** [`pipeline/EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceViewer.m). Tested by [`test_EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysTraceViewer.m), without the app.
 
 ## Reference
 
@@ -39,7 +39,7 @@ v.setView(10, 2);            % 10 .. 12 s
 | `Colormap` | `(1,1) string` = `"turbo"` |  |  |
 | `Filter` | `struct` = `struct('type', "", 'cutoff', [], 'order', 4)` |  | display filter ("" = none) |
 | `Reference` | `(1,1) string {mustBeMember(Reference, ["none" "car" "cmr"])}` = `"none"` |  | across the channels shown |
-| `RemoveOffset` | `(1,1) logical` = `true` |  | centre each lane on its median in view |
+| `RemoveOffset` | `(1,1) logical` = `true` |  | center each lane on its median in view |
 | `Shading` | `struct` = `struct('intervals', {}, 'color', {}, 'alpha', {})` |  | shaded periods (s) |
 | `EventOverlay` | `(1,1) logical` = `false` |  | event onsets / offsets drawn across the lanes |
 | `EventStrip` | `(1,1) logical` = `false` |  | event lines drawn as TTL traces above the lanes |
@@ -60,9 +60,9 @@ v.setView(10, 2);            % 10 .. 12 s
 | `TotalDuration` |  | Dependent | the time axis: the source's length, else Duration (s) |
 | `NumLanes` |  | Dependent | trace lanes + raster lanes |
 | `TraceLines` | = `gobjects(0, 1)` | Access=private |  |
-| `SpikeLines` | = `gobjects(0, 1)` | Access=private | waveforms, one line per palette colour |
-| `TickLines` | = `gobjects(0, 1)` | Access=private | ticks, one line per palette colour |
-| `TickHalo` | = `gobjects(0)` | Access=private | every tick, wider, in the axes' colour behind them |
+| `SpikeLines` | = `gobjects(0, 1)` | Access=private | waveforms, one line per palette color |
+| `TickLines` | = `gobjects(0, 1)` | Access=private | ticks, one line per palette color |
+| `TickHalo` | = `gobjects(0)` | Access=private | every tick, wider, in the axes' color behind them |
 | `EventMarks` | = `gobjects(0, 1)` | Access=private | per event line: onsets (2i-1), offsets (2i) |
 | `EventTraces` | = `gobjects(0, 1)` | Access=private | per event line: its TTL trace |
 | `StripLine` | = `gobjects(0)` | Access=private | between the TTL rows and the lanes |
@@ -118,8 +118,8 @@ v.setView(10, 2);            % 10 .. 12 s
 | [`resetView(obj)`](#ephystraceviewerresetview) | DefaultWidth from the current start, top lane, automatic scale. |
 | [`scaleVoltage(obj, f)`](#ephystraceviewerscalevoltage) | Traces, and the waveforms on their own lanes, F times taller. |
 | [`scrollLanes(obj, n)`](#ephystraceviewerscrolllanes) | Move the lanes shown by N (positive = further down). |
-| [`seekOverview(obj, t)`](#ephystraceviewerseekoverview) | Centre the view on T seconds. |
-| [`setChannels(obj, channels, colors, breaks)`](#ephystraceviewersetchannels) | Lanes: source columns CHANNELS, their COLORS ([] = one colour), BREAKS. |
+| [`seekOverview(obj, t)`](#ephystraceviewerseekoverview) | Center the view on T seconds. |
+| [`setChannels(obj, channels, colors, breaks)`](#ephystraceviewersetchannels) | Lanes: source columns CHANNELS, their COLORS ([] = one color), BREAKS. |
 | [`setEvents(obj, events)`](#ephystraceviewersetevents) | Event lines to draw (an eventLines struct; [] = none). |
 | [`setEventShow(obj, show)`](#ephystraceviewerseteventshow) | Which event lines are drawn (SHOW, one per line). |
 | [`setFirstLane(obj, k)`](#ephystraceviewersetfirstlane) | Show lanes from K. |
@@ -128,21 +128,21 @@ v.setView(10, 2);            % 10 .. 12 s
 | [`setLayerStyle(obj, name, style, placement)`](#ephystraceviewersetlayerstyle) | STYLE ("ticks" \| "waveforms" \| "off") and PLACEMENT of layer NAME. |
 | [`setSelection(obj, iv)`](#ephystraceviewersetselection) | Shade [t0 t1] as a selection being made ([] = none). |
 | [`setSource(obj, src, channels)`](#ephystraceviewersetsource) | Show SRC (an EphysTraceSource, or [] for none) on CHANNELS. |
-| [`setSpacing(obj, s)`](#ephystraceviewersetspacing) | S source units (microvolts) between neighbouring lanes. |
+| [`setSpacing(obj, s)`](#ephystraceviewersetspacing) | S source units (microvolts) between neighboring lanes. |
 | [`setView(obj, t0, width)`](#ephystraceviewersetview) | Show T0 .. T0+WIDTH seconds (clamped to the recording). |
 | [`setVisibleLanes(obj, n)`](#ephystraceviewersetvisiblelanes) | Show N lanes at once. |
-| [`zoomTime(obj, f, anchor)`](#ephystraceviewerzoomtime) | The view F times wider, ANCHOR (s; default the centre) staying put. |
+| [`zoomTime(obj, f, anchor)`](#ephystraceviewerzoomtime) | The view F times wider, ANCHOR (s; default the center) staying put. |
 
 #### Static methods
 
 | Method | Description |
 | --- | --- |
-| [`P = defaultPalette()`](#ephystraceviewerdefaultpalette) | Twelve spike colours, distinct from the grey traces. |
+| [`P = defaultPalette()`](#ephystraceviewerdefaultpalette) | Twelve spike colors, distinct from the gray traces. |
 | [`L = detectedLayer(detected, opts)`](#ephystraceviewerdetectedlayer) | A spike layer of detected spikes (the spikes file's DETECTED struct). |
 | [`E = emptyEvents()`](#ephystracevieweremptyevents) | The struct every event line has (no lines). |
 | [`L = emptyLayers()`](#ephystracevieweremptylayers) | The struct every spike layer has (no layers). |
 | [`E = eventLines(events, eventFs, opts)`](#ephystraceviewereventlines) | Event lines from a digital-input events struct. |
-| [`P = eventPalette()`](#ephystraceviewereventpalette) | Colours of the event lines, apart from the spikes' palette. |
+| [`P = eventPalette()`](#ephystraceviewereventpalette) | Colors of the event lines, apart from the spikes' palette. |
 | [`s = niceSpacing(v)`](#ephystraceviewernicespacing) | V rounded up to 1, 2 or 5 times a power of ten. |
 | [`L = unitLayer(units, opts)`](#ephystraceviewerunitlayer) | A spike layer of sorted units (the readSortedUnits / readPhyUnits struct). |
 
@@ -158,13 +158,13 @@ v.setView(10, 2);            % 10 .. 12 s
 | `drawEvents(obj, span, S)` | private | Each event line shown: its onsets (solid) and offsets (dotted) |
 | `drawOverviewSignal(obj)` | private | The signal in the overview strip, once the envelope is built: |
 | `drawShading(obj, span, lanes)` | private |  |
-| `R = drawSpikes(obj, T, lanes, vis, span, R)` | private | Ticks and waveforms of every layer: per palette colour one |
-| `drawTraces(obj, T, lanes, vis)` | private | The visible trace lanes: one line per lane colour, or the heatmap. |
+| `R = drawSpikes(obj, T, lanes, vis, span, R)` | private | Ticks and waveforms of every layer: per palette color one |
+| `drawTraces(obj, T, lanes, vis)` | private | The visible trace lanes: one line per lane color, or the heatmap. |
 | `drawView(obj)` | private | render's draw. |
 | `dropEnvelope(obj)` | private | Let go of the envelope (its build stops) and what was drawn from it. |
 | `env = ensureEnvelope(obj, b)` | private | The reduced samples covering the view plus its margin, at bin |
 | `tf = envelopeInUse(obj)` | private | True when views wider than one full-rate read are drawn from |
-| `fillPool(obj, pool, X, Y)` | private | The non-empty X{c}, Y{c} as lines of POOL in palette colour c; |
+| `fillPool(obj, pool, X, Y)` | private | The non-empty X{c}, Y{c} as lines of POOL in palette color c; |
 | `pad = filterPad(obj)` | private | Samples read beyond each end so the display filter settles. |
 | `env = fromEnvelope(obj, b)` | private | As ensureEnvelope, from the source's envelope (Envelope): the |
 | `hidePooled(obj, pool, i)` | private | Empty and hide line I of POOL, when it was ever made. |
@@ -172,7 +172,7 @@ v.setView(10, 2);            % 10 .. 12 s
 | `off = laneOffsets(obj, env, view)` | private | Each lane's median over the rows VIEW of ENV (RemoveOffset), else 0. |
 | `L = laneTable(obj)` | private | Every lane: kind (1 trace, 2 raster), column or layer + group, label. |
 | `notifyView(obj)` | private |  |
-| `placeScale(obj)` | private | A bar one lane tall at the view's right edge, labelled with Spacing. |
+| `placeScale(obj)` | private | A bar one lane tall at the view's right edge, labeled with Spacing. |
 | `h = poolLine(obj, pool, i)` | private | Line I of POOL ("TraceLines" \| "SpikeLines" \| "TickLines" \| |
 | `s = rasterSpacing(obj)` | private | Microvolts between own lanes for the stored waveforms: picked |
 | `R = rate(obj)` | private | Spike density of the layers shown over the whole recording, |
@@ -230,8 +230,8 @@ Source: [pipeline/EphysTraceViewer.m](https://github.com/dstolz/ephys_analysis/b
   recording's length. Panning inside the margin moves the axes limits
   only; a zoom or a pan past the margin draws again from the samples
   kept in memory (CacheSamples) and reads the disk only for rows it
-  does not hold. Lanes of one colour are drawn as one line, and each
-  spike colour as one line, so the number of graphics objects stays
+  does not hold. Lanes of one color are drawn as one line, and each
+  spike color as one line, so the number of graphics objects stays
   small whatever the channel or unit count. Interactions that arrive
   faster than a draw are merged (RenderDelay).
 
@@ -253,9 +253,9 @@ Source: [pipeline/EphysTraceViewer.m](https://github.com/dstolz/ephys_analysis/b
 
   Lanes
   -----
-  Lane k is centred at y = -(k-1), one unit apart; a signal value v is
-  drawn at centre + (v - offset) / Spacing, so Spacing is the voltage
-  between neighbouring lanes (source units, microvolts). The trace
+  Lane k is centerd at y = -(k-1), one unit apart; a signal value v is
+  drawn at center + (v - offset) / Spacing, so Spacing is the voltage
+  between neighboring lanes (source units, microvolts). The trace
   lanes (Channels, in order) come first; a spike layer placed on its
   own lanes ("raster") adds one lane per unit or channel after them.
   Row k of the source is drawn at (k-1)/Fs s and a spike at its time,
@@ -266,9 +266,9 @@ Source: [pipeline/EphysTraceViewer.m](https://github.com/dstolz/ephys_analysis/b
     "ticks"      a tick per spike: in the top half of its channel's
                  trace lane (detected spikes: the bottom half), or
                  across its own lane. Ticks are 2 points wide, edged in
-                 the axes' colour and drawn in front of the traces,
+                 the axes' color and drawn in front of the traces,
                  so a dense trace does not hide them
-    "waveforms"  on a trace lane, the trace itself is recoloured over
+    "waveforms"  on a trace lane, the trace itself is recolored over
                  each spike's window (as phy's trace view does); on
                  its own lane (or with no trace), the stored waveform:
                  the detected snippet, or the unit's template. Stored
@@ -278,7 +278,7 @@ Source: [pipeline/EphysTraceViewer.m](https://github.com/dstolz/ephys_analysis/b
                  traces' Spacing. More than MaxWaveforms spikes in
                  view, or a trace below 10 kHz, fall back to ticks
                  (LastRender.notes says so)
-  Each unit or channel takes a colour of Palette.
+  Each unit or channel takes a color of Palette.
 
   Events (setEvents, eventLines): digital-input lines, each drawn
     over the traces   (EventOverlay) a solid line at every onset and
@@ -299,7 +299,7 @@ Source: [pipeline/EphysTraceViewer.m](https://github.com/dstolz/ephys_analysis/b
                                   PageUp/Down: a window; Home/End;
                                   a: auto scale; r: reset
     beginDrag / dragTo / endDrag  drag to pan time (and lanes)
-    seekOverview(t)               centre the view on T (overview strip)
+    seekOverview(t)               center the view on T (overview strip)
   and programmatically: setView, zoomTime, panTime, scaleVoltage,
   setSpacing, autoScale, scrollLanes, setVisibleLanes, resetView,
   jumpToEvent; setEvents / setEventShow with EventOverlay / EventStrip;
@@ -332,7 +332,7 @@ Start panning at POINT (figure pixels).
 P = defaultPalette()
 ```
 
-Twelve spike colours, distinct from the grey traces.
+Twelve spike colors, distinct from the gray traces.
 
 ##### EphysTraceViewer.delete
 
@@ -362,7 +362,7 @@ A spike layer of detected spikes (the spikes file's DETECTED struct).
 <details><summary>Help text</summary>
 
 ```text
-  One lane per channel, coloured by channel; the waveforms are
+  One lane per channel, colored by channel; the waveforms are
   the stored snippets (detected.wf) when there are any, and a
   channel's wfPeak the median of its snippets' largest
   absolute values.
@@ -453,7 +453,7 @@ Event lines from a digital-input events struct.
   On the traces' clock, (row-1)/Fs, a line turns on at
   t_on - 1/EVENTFS and off at t_off (the first row after its
   last on row). EVENTFS NaN (unknown) leaves the times as they
-  are. Each line takes a colour of Palette.
+  are. Each line takes a color of Palette.
 ```
 
 </details>
@@ -464,7 +464,7 @@ Event lines from a digital-input events struct.
 P = eventPalette()
 ```
 
-Colours of the event lines, apart from the spikes' palette.
+Colors of the event lines, apart from the spikes' palette.
 
 ##### EphysTraceViewer.handleKey
 
@@ -607,7 +607,7 @@ Move the lanes shown by N (positive = further down).
 seekOverview(obj, t)
 ```
 
-Centre the view on T seconds.
+Center the view on T seconds.
 
 ##### EphysTraceViewer.setChannels
 
@@ -615,7 +615,7 @@ Centre the view on T seconds.
 setChannels(obj, channels, colors, breaks)
 ```
 
-Lanes: source columns CHANNELS, their COLORS ([] = one colour), BREAKS.
+Lanes: source columns CHANNELS, their COLORS ([] = one color), BREAKS.
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -725,7 +725,7 @@ Show SRC (an EphysTraceSource, or [] for none) on CHANNELS.
 setSpacing(obj, s)
 ```
 
-S source units (microvolts) between neighbouring lanes.
+S source units (microvolts) between neighboring lanes.
 
 ##### EphysTraceViewer.setView
 
@@ -781,4 +781,4 @@ A spike layer of sorted units (the readSortedUnits / readPhyUnits struct).
 zoomTime(obj, f, anchor)
 ```
 
-The view F times wider, ANCHOR (s; default the centre) staying put.
+The view F times wider, ANCHOR (s; default the center) staying put.

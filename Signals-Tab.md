@@ -32,20 +32,21 @@ reads these files.
   tab's *Erase in the signals* is ticked) become a straight line between the
   levels on either side, so no filter or resampler spreads an artifact into
   the samples around it. Every file records them (`info.artifacts`), and the
-  analysis and Export's epochs (with *Artifact periods: drop*) leave out the
+  analysis and the DatasetBrowser (its **Artifacts** selection) leave out the
   epochs that touch one. AUX is not changed.
 - **Common reference: LFP / MUA / SPIKE**, the row below it:
   `Signals.LFP_Reference` / `MUA_Reference` / `SPIKE_Reference` (off / on /
   on by default), which signals the common reference (the config's
-  `Reference` section, set in the Artifacts tab's common-reference panel)
-  is subtracted from, once, before they are derived. It suits MUA and SPIKE,
+  `Reference` section, set in the Artifacts tab's common-reference panel:
+  CAR, CMR or the adaptive weighted CAR, which runs here over the whole
+  recording in memory) is subtracted from, once, before they are derived. It suits MUA and SPIKE,
   which it rids of the noise every channel shares; the LFP is usually kept as
   recorded, since the reference would take out the LFP the channels share.
   Each box is on only while its signal is ticked, and nothing is subtracted
   while the reference is *None*. Every file records what its signal took
   (`info.<TYPE>.reference`). The tab's note gives the order: keep channels →
-  common reference (the signals ticked for it; taken over every channel) →
-  erase artifact periods → LFP (resample, then filters) / MUA / SPIKE →
+  common reference, CAR / CMR / WCAR (the signals ticked for it; taken over
+  every channel) → erase artifact periods → LFP (resample, then filters) / MUA / SPIKE →
   interpolate bad channels → remap.
 - **Channels**: label field (`custom` / `native` names for channels, aux
   inputs and digital lines; lines renamed on the Trials tab keep their
@@ -65,13 +66,14 @@ reads these files.
   probe, else the config's default): each is replaced by the
   1/distance-weighted mean of the 4 nearest good sites on its shank. Without
   a probe layout, or for a site with no good site on its shank, it is
-  interpolated across the neighbouring columns instead (with a warning).
+  interpolated across the neighboring columns instead (with a warning).
   *Auto* needs LFP ticked and the Statistics and Machine Learning Toolbox
   (`zscore`), and cannot be combined with *interpolate* for the manifest
   exclusions.
 - The targets table on the right, *This step for the selected datasets*, is
   `plan(Steps="signals")` for the datasets ticked on the Project tab (all
-  when none is ticked), one row per file: **Dataset**, **Output file**,
+  when none is ticked), one row per file: **Dataset**, **Subject** and **Date**
+  (the dataset's subject ID and the day it was recorded), **Output file**,
   **Status** (`ready`, `exists: skip`, `exists: overwrite`,
   `no recording files`, `error: ...` for a setting that cannot apply to the
   dataset, which blocks the run) and **Note**. It is planned again on every edit while the

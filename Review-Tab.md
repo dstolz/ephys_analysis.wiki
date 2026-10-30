@@ -18,7 +18,30 @@ dataset whose name does not match `Project.NamePattern`, is read with
 
 ![The Review tab with a unit selected](images/app-review-tab.png)
 
-- **Dataset**: the active dataset. Its own sorted output loads when the tab
+- **Datasets** (across the top, beside the loaded sort's **Summary**): one
+  row per dataset the other tabs' **Dataset** boxes list (the ticked
+  datasets, every one when none is ticked, and the active one), the active
+  dataset's row selected. A click on a row makes that dataset active, here
+  and on every other tab. Its columns show where each dataset's sorting
+  stands, so you can see which have been curated without opening them:
+
+  | Column | Shows |
+  |---|---|
+  | Dataset | its name |
+  | Sorter | the sorter of the sort in use (the run's `settings.json`, else the folder's name); `missing` for a pinned folder that is not there, `-` for none |
+  | Units, Good, MUA | the sort's clusters, and how many are labeled good and mua: phy's labels once curated (`cluster_group.tsv`), else the sorter's (`cluster_KSLabel.tsv`, `cluster_SILabel.tsv`), as the units table shows them |
+  | phy saved | when phy last saved there (`cluster_info.tsv`, which phy writes on every save, else its `cluster_group.tsv`); `opened` when phy opened the sort but saved nothing; blank when phy has not touched it |
+  | Sorts | how many sorts the **Sort** list has, filled in once the tab has shown the dataset (counting them walks its output folder) |
+
+  A header click sorts the rows and is kept, like the other
+  [sorted tables](App-Overview#sorted-tables); it never changes which dataset a click
+  picks. The project may be on a slow share, so each dataset's sort is read
+  once, and only while the tab is open (until then a row shows its name
+  alone); a row is read again when its sort in use changes, when the tab
+  shows that dataset or is opened again on it (so a save in phy shows),
+  after **Open in phy** and **Use this sort**, when a sorting run starts or
+  ends, and every row after a scan.
+- The active dataset's own sorted output loads when the tab
   opens and whenever the active dataset changes while it is open: the
   folder pinned with **Use folder...** on the Sorting tab, else the run
   folder of the config's **Sorter** (`kilosort4`, or `si_<sorter>`), else
@@ -37,6 +60,11 @@ dataset whose name does not match `Project.NamePattern`, is read with
   units. Choosing one loads it for review only: it changes nothing the
   other steps read. With a pinned folder that is not there, the list still
   offers the others.
+- **Refresh** (beside Sort): reads the active dataset's row of the Datasets
+  table, the **Sort** list and the sort shown (summary, units table, plots)
+  again, and keeps the selected unit when the sort still has it. For after
+  phy saved or a sorting run finished. With nothing shown, or the folder
+  gone, it looks for the dataset's own sort again.
 - **Use this sort** (beside Sort): makes the sort shown the active
   dataset's sorted output, as **Use folder...** on the Sorting tab does,
   so Export, the analysis, Visualize's units and phy from the Sorting tab
@@ -49,8 +77,8 @@ dataset whose name does not match `Project.NamePattern`, is read with
 - **Browse...** / **Load** accept any sorted-output folder, a dataset
   folder or a `kilosort4` folder (the folder itself, else its `kilosort4`
   subfolder); one that is not among the dataset's sorts is added to
-  **Sort** as **other**. **Open folder in explorer**, **Open in phy**.
-- **Summary**: the dataset key and label form (or the folder and why labels
+  **Sort** as **other**. **Open folder in explorer**, **Open in phy** (green, **Open in phy (curated)**, for a sort curated in phy).
+- **Summary** (beside the Datasets table; it scrolls): the dataset key and label form (or the folder and why labels
   are short), the sorter and where the groups come from (curated in phy,
   Kilosort4's `KSLabel`, or a SpikeInterface sort's `SILabel`: good / mua by
   the good-unit criteria), Fs, the sorted time (**Sorted:** its length and
@@ -58,7 +86,7 @@ dataset whose name does not match `Project.NamePattern`, is read with
   over the sorted time, units per shank.
 - **Units table**: Unit, Group (phy's `cluster_group.tsv` when present, else
   `cluster_KSLabel.tsv`, or a SpikeInterface sort's `cluster_SILabel.tsv`), Shank, Ch (the peak channel's native name, else its
-  recording channel number), X / Y (µm, the template centre on the probe),
+  recording channel number), X / Y (µm, the template center on the probe),
   #Spk, FR (Hz), Amp, Cont%, **QC** (meets the criteria: yes / no), the
   metrics it judges (ISIv: ISI violations ratio, Pres: presence ratio,
   Cutoff: amplitude cutoff, SNR), **Notes**. The quality metrics are
@@ -87,8 +115,8 @@ dataset whose name does not match `Project.NamePattern`, is read with
   the table by it.
 - **Notes**: the one editable column. Typing a note saves it at once to
   `cluster_notes.tsv` next to the sort (`EphysDataset.writeUnitNotes`), the
-  file phy uses for a `notes` label, so the Chronux export's `units`, the
-  FieldTrip export's `spike.hdr.orig` and `unitTable` carry it. A note that
+  file phy uses for a `notes` label, so the `notes` of the units
+  `readSortedUnits` returns and `unitTable` carry it. A note that
   cannot be saved is put back, with an alert.
 - **Plots**: the selected unit's inter-spike interval histogram (intervals up
   to 50 ms in 0.5 ms bins; those under the 1.5 ms refractory period in red,
@@ -108,7 +136,7 @@ dataset whose name does not match `Project.NamePattern`, is read with
     **Mean + subsample** both. The box is captioned with the channel and the
     mean's peak-to-peak amplitude.
   - **at** puts the box at a compass point of each plot: North is the top edge,
-    East the right, and so on round to North-west, with **Centre**.
+    East the right, and so on round to North-west, with **Center**.
   - **scale** sizes the box: 1x is a third of the plot's width and height,
     0.25x to 3x.
   - It draws from the spikes the shank plot read, so changing it never reads
@@ -117,7 +145,7 @@ dataset whose name does not match `Project.NamePattern`, is read with
 - **Unit on its shank** (the large plot on the right): the selected
   unit's spikes at every site of the shank it was detected on (its peak
   channel's). Each site is drawn where it sits on the probe
-  (`channel_positions.npy`) and labelled with its channel. The peak channel
+  (`channel_positions.npy`) and labeled with its channel. The peak channel
   is drawn in red, and a scale bar gives amplitude and time.
   - **Spikes** draws the spikes as thin lines. The number beside it is how
     many to read, picked at random (the same ones each time).

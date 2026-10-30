@@ -40,6 +40,8 @@ A probe map is a Kilosort4 probe `.json`
   same reasons.
 - The **preview plot** shows sites by shank; excluded sites are gray `x`.
   **Show channel numbers** labels each site with its 1-based channel.
+  **Show kcoords** labels each site with its `kcoords` group (`k1`), or
+  `12 (k1)` with the channel number when both are ticked.
 - **Design probe (probeinterface)...** opens the
   [probe designer](#the-probe-designer); **Import probe .json into
   folder...** copies a probe map into the folder, and its `.ks4.json`
@@ -112,7 +114,7 @@ manufactured probe in its library, or from a generated geometry (linear,
 multi-column, tetrode). You wire each contact to an amplifier channel and
 save a plain Kilosort4 probe `.json` into the probe folder, so nothing
 downstream depends on probeinterface. The designer runs
-[`probe_tool.py`](Python-Drivers#probe_toolpy) with the Sorting tab's
+[`probe_tool.py`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#probe_toolpy) with the Sorting tab's
 **Python exe** (the `kilosort` environment has probeinterface).
 
 ![The probe designer with a generated two-column probe](images/probe-designer.png)
