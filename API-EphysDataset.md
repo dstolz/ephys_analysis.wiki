@@ -794,7 +794,7 @@ The manifest is a JSON state file at `<Folder>/<Name>_manifest.json` — in the 
 | --- | --- |
 | `f = ds.manifestFile()` | the path |
 | `m = ds.manifestStruct()` | the snapshot: `schema`, `name`, `folder`, `recording_format`, `reader` (`"intan"`, `"binary"`, `"openephys"`, `"tdt"`), `updated`, `metadata`, `probe`, `exclude_channels`, `reference_exclude` (`channels`, `source`), `manual_artifacts`, `artifact_adjustments`, `artifacts` (`artifactsManifest()`), `bin`, `kilosort` (the run in `kilosortDir()`, `DatasetTracker.kilosortRunAt`), `sorting` (`sortingStruct()`) and `behavior` (`behaviorManifest()`). The associations (probe, sorting, behavior) are written as recorded, with `exists` saying whether their file or folder is there now |
-| `tf = ds.writeManifest()` | writes it through `writeJsonFile` (temp file + rename); `tf` is true when it did. A manifest file it cannot read (not JSON, or an unknown schema such as a newer version's) is never replaced: it warns `EphysDataset:writeManifest:Kept`. Other failures only warn (`:Failed`) |
+| `tf = ds.writeManifest()` | writes it through `writeJsonFile` (temp file + rename); `tf` is true when it did. A manifest file it cannot read (not JSON, or an unknown schema such as a newer version's) is never replaced: it warns `EphysDataset:writeManifest:Kept`. Other failures only warn (`:Failed`). The file's `custom` block ([`addToManifest`](Working-with-Datasets#add-your-own-fields-to-the-manifest)) is carried over as it is |
 | `[tf, why] = ds.applyManifest()` | restores state from the file; `tf` is true when one was found and read, `why` says why one was ignored (`"not valid JSON"`, `"unknown schema ..."`, with the warning `EphysDataset:applyManifest:Unreadable` or `:Schema`) |
 | `[m, why] = EphysDataset.readManifest(file)` | static; decodes a manifest, or says why it cannot be used (`"missing"`, `"not valid JSON"`, `"unknown schema ..."`) |
 | `s = ds.artifactsManifest()` | the `artifacts` block: the interval file `artifactsFile()` (`<outputFolder>/<Name>_artifacts.json`, the pipeline's cache of the detection) with its counts, the numbers of manual and moved artifacts, and `handling` (`ArtifactHandling`) |
@@ -6518,6 +6518,8 @@ Write/refresh this dataset's JSON manifest on disk.
   (EphysDataset:writeManifest:Kept) and leaves the file for you to
   fix or delete. Other failures warn too but never interrupt the
   caller (the manifest is a convenience, not the source of truth).
+  The file's "custom" block (addToManifest) is carried over as it
+  is: the file is its only home, so no object can hold a stale copy.
 ```
 
 </details>

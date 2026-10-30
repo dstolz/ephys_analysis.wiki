@@ -61,6 +61,7 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | `folderReachable(folder, timeout)` | whether a folder is there, without hanging on a network share that does not answer | |
 | `listTree(root, recursive, ...)`, `matchFiles(D, patterns)` | the files under a folder, listing each sub-folder once, and the entries of that listing whose name matches a wildcard | |
 | **File I/O** | | |
+| `addToManifest(target, Name=Value, ...)` | adds your own fields to a dataset's manifest, in its `custom` block | [Working with datasets](Working-with-Datasets#add-your-own-fields-to-the-manifest) |
 | `readJsonFile(file, ...)`, `writeJsonFile(file, s, ...)` | JSON with atomic writes and `NaN`/`Inf` handling (`stringifyNonFinite`) | [File formats](File-Formats) |
 | `readNPY(file)`, `writeNPY(file, data)` | `.npy` files, no toolbox needed | |
 | `readNPZ(file)`, `writeNPZ(file, S)` | `.npz` archives (what the kCSD-python estimator takes and returns), no toolbox needed | |
@@ -161,6 +162,7 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | [`listTree`](#listtree) | Files under a folder, listing each sub-folder once. |
 | [`matchFiles`](#matchfiles) | The entries of a dir struct whose name matches a wildcard. |
 | **File I/O** | |
+| [`addToManifest`](#addtomanifest) | Add your own fields to a dataset's manifest. |
 | [`readJsonFile`](#readjsonfile) | Read and decode a JSON file. |
 | [`writeJsonFile`](#writejsonfile) | Write a struct as pretty-printed JSON, atomically. |
 | [`stringifyNonFinite`](#stringifynonfinite) | Replace non-finite numbers with "Inf" / "-Inf" / "NaN" strings. |
@@ -3706,6 +3708,64 @@ Source: [pipeline/matchFiles.m](https://github.com/dstolz/ephys_analysis/blob/ma
   ignoring case on Windows, as dir does there.
 
   See also listTree, dir.
+```
+
+</details>
+
+### addToManifest
+
+```matlab
+c = addToManifest(target, varargin)
+```
+
+Add your own fields to a dataset's manifest.
+
+Source: [pipeline/addToManifest.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/addToManifest.m)
+
+<details><summary>Help text</summary>
+
+```text
+  addToManifest(TARGET, Name=Value, ...) writes each Name and Value to the
+  "custom" block of the dataset's <Name>_manifest.json and changes nothing
+  else but the file's "updated" time. A name already there gets the new
+  value; the block's other fields stay.
+  addToManifest(TARGET, S) takes the fields from the scalar struct S.
+  C = addToManifest(...) returns the whole block as it now stands.
+
+  TARGET is one of
+    an EphysDataset  a manifest is written first when it has none yet
+    a folder         holding one dataset manifest (session_manifest.json,
+                     the Copy tab's, does not count)
+    a file           the manifest itself
+
+  Each name must be a valid MATLAB field name. A value is anything
+  jsonencode takes: numbers, text, logicals, structs, cells. It comes back
+  as jsondecode returns it, so a row vector reads as a column and a
+  string array as a cell column, and NaN is written as null, which reads
+  as [].
+
+  The block is the file's alone: writeManifest carries it over from the
+  file each time it rewrites it, so a Scan, a pipeline step or the app
+  keeps what a script added, also while the app has the dataset open. No
+  step reads it. To read it back:
+    m = EphysDataset.readManifest(file);  m.custom
+
+  The manifest counts in outputsStamp, so a dataset's results in a
+  DatasetRuns folder are computed again after this, as after a tag edit.
+
+  Errors (nothing is written): addToManifest:BadInput, :BadValue,
+  :NotFound (no such file or folder), :NoManifest, :Ambiguous (a folder of
+  several manifests: name the file), :Unreadable (not JSON, an unknown
+  schema, or a custom field that is not an object).
+
+  Example
+    addToManifest("D:\EPHYS\subjA\subjA_260101_120000", surgeon="DS", depth_um=1200);
+    for d = P.Datasets
+        addToManifest(d, batch="pilot");
+    end
+
+  See also EphysDataset.writeManifest, EphysDataset.readManifest,
+  ManifestViewerApp, TagSet.
 ```
 
 </details>

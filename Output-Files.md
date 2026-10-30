@@ -83,7 +83,8 @@ In the **one dataset per recording** mode for Open Ephys sessions ([Open Ephys s
 - the sorted-output folder and the behavior session associated with it;
 - the approved trial pairing and its cuts;
 - the dataset's tags ([Dataset tags](Project-Tab#dataset-tags));
-- how each output was made (the settings and the reference of every step that wrote a file).
+- how each output was made (the settings and the reference of every step that wrote a file);
+- any fields of your own that a script added ([`addToManifest`](Working-with-Datasets#add-your-own-fields-to-the-manifest)).
 
 Open it in the manifest viewer with **Dataset → View manifest...**. Don't delete it unless you want to lose all of that. The config, by contrast, holds only settings that apply to every dataset.
 

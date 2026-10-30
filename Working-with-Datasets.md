@@ -252,6 +252,31 @@ ManifestViewerApp(ds);                                       % a read-only windo
 
 `EphysProject.refresh` (and `ds.applyManifest()`) restores the state; a manifest it cannot read is left as it is. The schema is in [File formats](File-Formats#dataset-manifest).
 
+### Add your own fields to the manifest
+
+`addToManifest` keeps facts of your own with a recording, such as who did the surgery or the depth reached. They go in the manifest's `custom` block, where they cannot overwrite the pipeline's fields. Call it with a dataset, the recording folder or the manifest file:
+
+```matlab
+addToManifest("D:\EPHYS\subjA\subjA_260101_120000", surgeon="DS", depth_um=1200);   % by folder
+
+for d = P.Datasets                                   % or every dataset of a project
+    addToManifest(d, batch="pilot");
+end
+
+addToManifest(ds, struct('surgeon', "DS", 'depth_um', 1200));   % the same fields from a struct
+
+m = EphysDataset.readManifest(ds.manifestFile());    % read them back
+m.custom.surgeon
+```
+
+- **Adding a name again replaces its value.** There is never a duplicate and no history is kept, and a list is not appended to: to add to one, read it, extend it and write it back.
+- **The fields stay.** A Scan, a pipeline step or the app rewrites the manifest and keeps the block, even while the app has the dataset open.
+- **No step reads them.** They change no processing. The manifest viewer lists them under Other. To select datasets by a label, use [tags](#tags), which the apps can filter on.
+- **Cached results are computed again.** The manifest is one of the files `DatasetRuns` watches, so adding a field makes that dataset's kept results stale, as a tag edit does. That happens even when the values are the same as before.
+- **Values come back as `jsondecode` returns them.** A row vector reads as a column, a string array as a cell column, and `NaN` as `[]`.
+
+Nothing is written when it errors: a name that is not a valid MATLAB field name (`addToManifest:BadInput`), a value that cannot be written as JSON (`:BadValue`), a path that does not exist (`:NotFound`), a folder with no dataset manifest (`:NoManifest`) or several (`:Ambiguous`; name the file), or a manifest it cannot read (`:Unreadable`). A dataset object with no manifest yet gets one first.
+
 ### Processed files
 
 ```matlab
