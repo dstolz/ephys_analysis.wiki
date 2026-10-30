@@ -7,6 +7,23 @@ disp(pipe.plan())               % what would happen; writes nothing
 R = pipe.run();                 % run the enabled steps, in order
 ```
 
+<!-- toc -->
+**Contents**
+
+- [Building a pipeline](#building-a-pipeline)
+- [Planning](#planning)
+- [Running](#running)
+  - [Reading the results](#reading-the-results)
+- [Progress, logging and canceling](#progress-logging-and-canceling)
+- [Run records and the saved script](#run-records-and-the-saved-script)
+- [Copying the outputs elsewhere](#copying-the-outputs-elsewhere)
+- [The Analysis step](#the-analysis-step)
+- [Batch recipes](#batch-recipes)
+- [Generated scripts](#generated-scripts)
+- [A complete script](#a-complete-script)
+
+<!-- /toc -->
+
 ## Building a pipeline
 
 ```matlab

@@ -266,6 +266,14 @@ dataset) drops it. **Mark artifacts** and **Measure** are one drag in two
 modes: turning one on turns the other off. Measuring writes nothing, so it
 works during a run too.
 
+<!-- toc -->
+**Contents**
+
+- [In a run](#in-a-run)
+- [Artifacts from a script](#artifacts-from-a-script)
+
+<!-- /toc -->
+
 ## In a run
 
 While **Enable automatic detection** is ticked, the pipeline's `artifacts`

@@ -2,6 +2,19 @@
 
 Source: [analysis/@EphysAnalysisConfig/EphysAnalysisConfig.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisConfig/EphysAnalysisConfig.m). The settings, field by field, are on [Analysis configs](Analysis-Configs); this page is the class reference.
 
+<!-- toc -->
+**Contents**
+
+- [Value semantics](#value-semantics)
+- [Sections](#sections)
+- [Normalization](#normalization)
+- [Figures](#figures)
+- [Validation and JSON](#validation-and-json)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Value semantics
 
 Like [`EphysPipelineConfig`](API-EphysPipelineConfig), a config is a value: every method that changes it returns the changed copy.

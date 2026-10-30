@@ -13,6 +13,58 @@ v.setView(10, 2);            % 10 .. 12 s
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/EphysTraceViewer.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceViewer.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [EphysTraceViewer.EphysTraceViewer](#ephystraceviewerephystraceviewer)
+  - [EphysTraceViewer.autoScale](#ephystraceviewerautoscale)
+  - [EphysTraceViewer.beginDrag](#ephystraceviewerbegindrag)
+  - [EphysTraceViewer.defaultPalette](#ephystraceviewerdefaultpalette)
+  - [EphysTraceViewer.delete](#ephystraceviewerdelete)
+  - [EphysTraceViewer.detectedLayer](#ephystraceviewerdetectedlayer)
+  - [EphysTraceViewer.dragTo](#ephystraceviewerdragto)
+  - [EphysTraceViewer.emptyEvents](#ephystracevieweremptyevents)
+  - [EphysTraceViewer.emptyLayers](#ephystracevieweremptylayers)
+  - [EphysTraceViewer.endDrag](#ephystraceviewerenddrag)
+  - [EphysTraceViewer.envelopeNote](#ephystraceviewerenvelopenote)
+  - [EphysTraceViewer.eventLines](#ephystraceviewereventlines)
+  - [EphysTraceViewer.eventPalette](#ephystraceviewereventpalette)
+  - [EphysTraceViewer.handleKey](#ephystraceviewerhandlekey)
+  - [EphysTraceViewer.handleScroll](#ephystraceviewerhandlescroll)
+  - [EphysTraceViewer.isOver](#ephystraceviewerisover)
+  - [EphysTraceViewer.jumpToEvent](#ephystraceviewerjumptoevent)
+  - [EphysTraceViewer.maxWidth](#ephystraceviewermaxwidth)
+  - [EphysTraceViewer.niceSpacing](#ephystraceviewernicespacing)
+  - [EphysTraceViewer.panTime](#ephystraceviewerpantime)
+  - [EphysTraceViewer.render](#ephystraceviewerrender)
+  - [EphysTraceViewer.requestRender](#ephystraceviewerrequestrender)
+  - [EphysTraceViewer.resetView](#ephystraceviewerresetview)
+  - [EphysTraceViewer.scaleVoltage](#ephystraceviewerscalevoltage)
+  - [EphysTraceViewer.scrollLanes](#ephystraceviewerscrolllanes)
+  - [EphysTraceViewer.seekOverview](#ephystraceviewerseekoverview)
+  - [EphysTraceViewer.setChannels](#ephystraceviewersetchannels)
+  - [EphysTraceViewer.setEvents](#ephystraceviewersetevents)
+  - [EphysTraceViewer.setEventShow](#ephystraceviewerseteventshow)
+  - [EphysTraceViewer.setFirstLane](#ephystraceviewersetfirstlane)
+  - [EphysTraceViewer.setLayerGroups](#ephystraceviewersetlayergroups)
+  - [EphysTraceViewer.setLayers](#ephystraceviewersetlayers)
+  - [EphysTraceViewer.setLayerStyle](#ephystraceviewersetlayerstyle)
+  - [EphysTraceViewer.setSelection](#ephystraceviewersetselection)
+  - [EphysTraceViewer.setSource](#ephystraceviewersetsource)
+  - [EphysTraceViewer.setSpacing](#ephystraceviewersetspacing)
+  - [EphysTraceViewer.setView](#ephystraceviewersetview)
+  - [EphysTraceViewer.setVisibleLanes](#ephystraceviewersetvisiblelanes)
+  - [EphysTraceViewer.unitLayer](#ephystraceviewerunitlayer)
+  - [EphysTraceViewer.zoomTime](#ephystraceviewerzoomtime)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

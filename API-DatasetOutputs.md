@@ -11,6 +11,21 @@ u   = out.Units;
 beh = out.Behavior;
 ```
 
+<!-- toc -->
+**Contents**
+
+- [Construction](#construction)
+- [Discovery](#discovery)
+- [Paths in effect, and pinning them](#paths-in-effect-and-pinning-them)
+- [Loading](#loading)
+  - [Units](#units)
+  - [Behavior](#behavior)
+- [Example: a batch analysis script](#example-a-batch-analysis-script)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Construction
 
 ```matlab

@@ -2,6 +2,18 @@
 
 Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m). How to use it from a script is on [Analysis scripting](Analysis-Scripting).
 
+<!-- toc -->
+**Contents**
+
+- [Construction](#construction)
+- [Properties](#properties)
+- [One figure on one dataset](#one-figure-on-one-dataset)
+- [Methods](#methods)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Construction
 
 ```matlab

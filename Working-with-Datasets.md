@@ -1,5 +1,30 @@
 `EphysProject` finds recordings; `EphysDataset` is one recording and does the work. Use them directly for one-off analyses, for steps the pipeline does not have, or inside your own batch scripts.
 
+<!-- toc -->
+**Contents**
+
+- [A project](#a-project)
+- [One recording](#one-recording)
+  - [Reading data](#reading-data)
+  - [Filtering](#filtering)
+  - [Common reference](#common-reference)
+  - [Bad channels](#bad-channels)
+  - [Artifacts](#artifacts)
+  - [Spike detection](#spike-detection)
+  - [Spike sorting from a script](#spike-sorting-from-a-script)
+  - [Derived signals](#derived-signals)
+  - [Behavior and trials](#behavior-and-trials)
+  - [Tags](#tags)
+  - [The manifest](#the-manifest)
+  - [Add your own fields to the manifest](#add-your-own-fields-to-the-manifest)
+  - [Processed files](#processed-files)
+- [Writing your own step](#writing-your-own-step)
+- [Batch helpers on a project](#batch-helpers-on-a-project)
+- [Freeing local disk space](#freeing-local-disk-space)
+- [Related](#related)
+
+<!-- /toc -->
+
 ## A project
 
 ```matlab

@@ -1,5 +1,21 @@
 Behavior comes from [Epsych2](https://github.com/dstolz/epsych2), which saves one `.mat` per session. The pipeline associates a session with its recording, pairs each trial with an interval of a digital line, and writes both into `<Name>_behavior.mat`. A TDT block without a session can take its trials from its epocs instead ([below](#tdt-epocs-as-trials)), and new digital lines can be cut from a line's intervals in the trials that meet conditions ([derived events](#derived-events)). This page covers that from a script. The interactive side is the [Trials tab](Trials-Tab).
 
+<!-- toc -->
+**Contents**
+
+- [Epsych2 session files](#epsych2-session-files)
+- [Associating a session with a recording](#associating-a-session-with-a-recording)
+- [Digital lines and polarity](#digital-lines-and-polarity)
+- [Pairing trials with the trial line](#pairing-trials-with-the-trial-line)
+- [On a dataset](#on-a-dataset)
+- [Derived events](#derived-events)
+- [TDT epocs as trials](#tdt-epocs-as-trials)
+- [Writing the behavior file](#writing-the-behavior-file)
+- [A complete script](#a-complete-script)
+- [Related](#related)
+
+<!-- /toc -->
+
 ## Epsych2 session files
 
 A session file holds two variables, and no Epsych2 code is needed to read them:

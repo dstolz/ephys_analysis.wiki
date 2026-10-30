@@ -4,6 +4,26 @@ This page is for people changing the app. The tab-by-tab user guide starts at [A
 
 **Source:** [`pipeline/@EphysPipelineApp/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40EphysPipelineApp) — the classdef plus about 370 method files; the source map in [documentation/EphysPipelineApp.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipelineApp.md#source-map) says which file does what. Two PowerShell helpers sit beside it in `pipeline/`: `copy_engine.ps1` (the Copy tab's detached copy) and `resource_monitor.ps1` (the Run tab's resource sampler); both are Windows-only ([Platforms](Platforms)).
 
+<!-- toc -->
+**Contents**
+
+- [File-naming conventions](#file-naming-conventions)
+- [Startup and shutdown](#startup-and-shutdown)
+- [The config model](#the-config-model)
+- [The active dataset](#the-active-dataset)
+- [Running](#running)
+- [Diagram tab](#diagram-tab)
+- [Background Kilosort4 runs](#background-kilosort4-runs)
+- [Other timers](#other-timers)
+- [Help menu](#help-menu)
+- [Preferences](#preferences)
+- [Dialogs, and driving the app headlessly](#dialogs-and-driving-the-app-headlessly)
+- [Python from the app](#python-from-the-app)
+- [Tests](#tests)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## File-naming conventions
 
 | Pattern | Role |

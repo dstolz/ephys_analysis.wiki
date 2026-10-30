@@ -14,6 +14,21 @@ has the details of every control.
 
 ![The dataset browser after a compute: the filtered datasets on the left, the settings on the right](images/dataset-browser.png)
 
+<!-- toc -->
+**Contents**
+
+- [What it does](#what-it-does)
+- [Before you start](#before-you-start)
+- [Open it](#open-it)
+- [The window](#the-window)
+- [A typical session](#a-typical-session)
+- [Pick recordings by tag](#pick-recordings-by-tag)
+- [Common tasks](#common-tasks)
+- [When something goes wrong](#when-something-goes-wrong)
+- [Next](#next)
+
+<!-- /toc -->
+
 ## What it does
 
 - **Finds** every recording of a project the pipeline has processed, and

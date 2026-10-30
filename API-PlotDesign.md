@@ -11,6 +11,40 @@ PlotDesign.save(PlotDesign.capture(fig, Name="Mine"), "Mine");   % a drawn figur
 
 **Kind:** value class &nbsp;·&nbsp; **Source:** [analysis/PlotDesign.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/PlotDesign.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [PlotDesign.PlotDesign](#plotdesignplotdesign)
+  - [PlotDesign.capture](#plotdesigncapture)
+  - [PlotDesign.colormap](#plotdesigncolormap)
+  - [PlotDesign.current](#plotdesigncurrent)
+  - [PlotDesign.currentName](#plotdesigncurrentname)
+  - [PlotDesign.folder](#plotdesignfolder)
+  - [PlotDesign.import](#plotdesignimport)
+  - [PlotDesign.kindNames](#plotdesignkindnames)
+  - [PlotDesign.list](#plotdesignlist)
+  - [PlotDesign.listen](#plotdesignlisten)
+  - [PlotDesign.load](#plotdesignload)
+  - [PlotDesign.none](#plotdesignnone)
+  - [PlotDesign.normalize](#plotdesignnormalize)
+  - [PlotDesign.paint](#plotdesignpaint)
+  - [PlotDesign.read](#plotdesignread)
+  - [PlotDesign.redrawAll](#plotdesignredrawall)
+  - [PlotDesign.remove](#plotdesignremove)
+  - [PlotDesign.rulesFor](#plotdesignrulesfor)
+  - [PlotDesign.save](#plotdesignsave)
+  - [PlotDesign.setFolder](#plotdesignsetfolder)
+  - [PlotDesign.toStruct](#plotdesigntostruct)
+  - [PlotDesign.track](#plotdesigntrack)
+  - [PlotDesign.use](#plotdesignuse)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

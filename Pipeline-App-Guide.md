@@ -9,6 +9,22 @@ tab to use for what, and in what order.
 
 New to the app? The [Quick start](Quick-Start) walks through it in 15 minutes on made-up data.
 
+<!-- toc -->
+**Contents**
+
+- [What it does](#what-it-does)
+- [Before you start](#before-you-start)
+- [Open the app](#open-the-app)
+- [Find your way around](#find-your-way-around)
+- [A typical session](#a-typical-session)
+- [Tag your datasets](#tag-your-datasets)
+- [Common tasks](#common-tasks)
+- [Where the results go](#where-the-results-go)
+- [When something goes wrong](#when-something-goes-wrong)
+- [Next](#next)
+
+<!-- /toc -->
+
 ## What it does
 
 For each recording (the app calls one recording a *dataset*), the app can:

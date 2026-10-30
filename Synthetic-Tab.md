@@ -1,5 +1,13 @@
 <!-- Generated from documentation/EphysPipelineApp.md ("## Synthetic", "## Synthetic test project") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
+<!-- toc -->
+**Contents**
+
+- [Synthetic](#synthetic)
+- [Synthetic test project](#synthetic-test-project)
+
+<!-- /toc -->
+
 # Synthetic
 
 This tab exists to create ground-truth data for testing the accuracy of the

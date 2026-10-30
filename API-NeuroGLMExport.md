@@ -11,6 +11,25 @@ P = NeuroGLMExport.predict(F, 1:5);                                      % the m
 
 **Kind:** value class &nbsp;·&nbsp; **Source:** [pipeline/@NeuroGLMExport/NeuroGLMExport.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@NeuroGLMExport/NeuroGLMExport.m)
 
+<!-- toc -->
+**Contents**
+
+- [Constructor](#constructor)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [NeuroGLMExport.NeuroGLMExport](#neuroglmexportneuroglmexport)
+  - [NeuroGLMExport.designSpec](#neuroglmexportdesignspec)
+  - [NeuroGLMExport.experiment](#neuroglmexportexperiment)
+  - [NeuroGLMExport.fit](#neuroglmexportfit)
+  - [NeuroGLMExport.hasMatRegress](#neuroglmexporthasmatregress)
+  - [NeuroGLMExport.hasNeuroGLM](#neuroglmexporthasneuroglm)
+  - [NeuroGLMExport.predict](#neuroglmexportpredict)
+  - [NeuroGLMExport.requireMatRegress](#neuroglmexportrequirematregress)
+  - [NeuroGLMExport.requireNeuroGLM](#neuroglmexportrequireneuroglm)
+
+<!-- /toc -->
+
 #### Constructor
 
 | Method | Description |

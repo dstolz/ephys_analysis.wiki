@@ -47,6 +47,19 @@ press **Approve pairing** (or **Mark unreviewed**).
 
 ![The Trials tab with a count mismatch: 12 trials, 10 intervals, the first partial](images/app-trials-mismatch.png)
 
+<!-- toc -->
+**Contents**
+
+- [How trials are paired](#how-trials-are-paired)
+- [Auto approval](#auto-approval)
+- [Derived events](#derived-events)
+- [Naming digital lines](#naming-digital-lines)
+- [Line polarity](#line-polarity)
+- [Prefetching many datasets](#prefetching-many-datasets)
+- [What gets written](#what-gets-written)
+
+<!-- /toc -->
+
 ## How trials are paired
 
 Epsych2 holds a digital line on for the duration of every trial: `InTrial` by

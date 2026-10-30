@@ -2,6 +2,53 @@
 
 For converting a recording to the universal format see [Custom recording formats](Custom-Recording-Formats); for the reader options see [Pipeline configs](Pipeline-Configs#reader-options-acquisition).
 
+<!-- toc -->
+**Contents**
+
+- [The contract](#the-contract)
+  - [Properties a reader fills](#properties-a-reader-fills)
+  - [Abstract methods](#abstract-methods)
+  - [Optional overrides](#optional-overrides)
+  - [Reader options](#reader-options)
+  - [Channel numbers](#channel-numbers)
+- [The universal data struct](#the-universal-data-struct)
+- [The registry](#the-registry)
+- [How EphysDataset delegates](#how-ephysdataset-delegates)
+- [IntanReader](#intanreader)
+  - [Layout detection](#layout-detection)
+  - [Files and metadata](#files-and-metadata)
+  - [Scaling to microvolts](#scaling-to-microvolts)
+  - [Software notch (files before version 3.0)](#software-notch-files-before-version-30)
+  - [Auxiliary, board ADC and digital inputs](#auxiliary-board-adc-and-digital-inputs)
+  - [Streaming and random access](#streaming-and-random-access)
+- [BinaryReader](#binaryreader)
+  - [The descriptor](#the-descriptor)
+  - [Digital inputs](#digital-inputs)
+  - [Reading](#reading)
+  - [Writing a descriptor](#writing-a-descriptor)
+- [OpenEphysReader](#openephysreader)
+  - [Formats and folders](#formats-and-folders)
+  - [Reader options](#reader-options-1)
+  - [Files and metadata](#files-and-metadata-1)
+  - [Channels and scaling](#channels-and-scaling)
+  - [TTL / digital events](#ttl--digital-events)
+  - [Streaming and random access](#streaming-and-random-access-1)
+- [TDTReader](#tdtreader)
+  - [Files and folders](#files-and-folders)
+  - [Reader options and the amplifier stream](#reader-options-and-the-amplifier-stream)
+  - [Epocs](#epocs)
+  - [Streaming and random access](#streaming-and-random-access-2)
+- [Storage format and the `.bin`](#storage-format-and-the-bin)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+  - [EphysReader](#ephysreader)
+  - [IntanReader](#intanreader-1)
+  - [BinaryReader](#binaryreader-1)
+  - [OpenEphysReader](#openephysreader-1)
+  - [TDTReader](#tdtreader-1)
+
+<!-- /toc -->
+
 ## The contract
 
 Source: [pipeline/@EphysReader/EphysReader.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysReader/EphysReader.m).

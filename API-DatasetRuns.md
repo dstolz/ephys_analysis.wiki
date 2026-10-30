@@ -13,6 +13,27 @@ Here `runner` is an `EphysAnalysisRunner` that has found its datasets, and `keys
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [analysis/DatasetRuns.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/DatasetRuns.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [DatasetRuns.DatasetRuns](#datasetrunsdatasetruns)
+  - [DatasetRuns.defaultId](#datasetrunsdefaultid)
+  - [DatasetRuns.forget](#datasetrunsforget)
+  - [DatasetRuns.fromStruct](#datasetrunsfromstruct)
+  - [DatasetRuns.idText](#datasetrunsidtext)
+  - [DatasetRuns.run](#datasetrunsrun)
+  - [DatasetRuns.status](#datasetrunsstatus)
+  - [DatasetRuns.toStruct](#datasetrunstostruct)
+  - [DatasetRuns.value](#datasetrunsvalue)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

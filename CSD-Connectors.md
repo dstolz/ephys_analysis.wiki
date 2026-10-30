@@ -25,6 +25,16 @@ table (`R.rows`, `D.channels`, `selectChannels`' META) into the profiles.
 The [browser scripts](#the-browser-scripts) below run both estimators on the
 browser's results.
 
+<!-- toc -->
+**Contents**
+
+- [Laminar profiles](#laminar-profiles)
+- [icsdEstimate](#icsdestimate)
+- [kcsdEstimate](#kcsdestimate)
+- [The browser scripts](#the-browser-scripts)
+
+<!-- /toc -->
+
 ## Laminar profiles
 
 A CSD is estimated along a line of contacts. `laminarColumns` finds those

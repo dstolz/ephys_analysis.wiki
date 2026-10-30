@@ -14,6 +14,31 @@ X   = src.read(0, 30000);                    % the first 30000 rows
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/EphysTraceSource.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceSource.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [EphysTraceSource.EphysTraceSource](#ephystracesourceephystracesource)
+  - [EphysTraceSource.appliedReference](#ephystracesourceappliedreference)
+  - [EphysTraceSource.binFile](#ephystracesourcebinfile)
+  - [EphysTraceSource.binMinMax](#ephystracesourcebinminmax)
+  - [EphysTraceSource.clearCache](#ephystracesourceclearcache)
+  - [EphysTraceSource.forDataset](#ephystracesourcefordataset)
+  - [EphysTraceSource.key](#ephystracesourcekey)
+  - [EphysTraceSource.read](#ephystracesourceread)
+  - [EphysTraceSource.readMinMax](#ephystracesourcereadminmax)
+  - [EphysTraceSource.recording](#ephystracesourcerecording)
+  - [EphysTraceSource.signal](#ephystracesourcesignal)
+  - [EphysTraceSource.stamp](#ephystracesourcestamp)
+  - [EphysTraceSource.threadSafe](#ephystracesourcethreadsafe)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

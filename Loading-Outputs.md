@@ -6,6 +6,24 @@ out = P.Datasets(1).outputs();               % from a dataset
 out = DatasetOutputs("D:\EPHYS\out\SUBJ-ID-1255_260908_103949");   % or from a folder alone
 ```
 
+<!-- toc -->
+**Contents**
+
+- [What it finds](#what-it-finds)
+- [Loading](#loading)
+  - [Sorted units and their quality](#sorted-units-and-their-quality)
+- [All units in one table](#all-units-in-one-table)
+- [Trial-aligned analysis](#trial-aligned-analysis)
+  - [Already aligned: the dataset browser](#already-aligned-the-dataset-browser)
+  - [Quick-look figures](#quick-look-figures)
+- [Scanning many datasets](#scanning-many-datasets)
+- [Copying what the analysis needs](#copying-what-the-analysis-needs)
+- [Which code and settings wrote a file](#which-code-and-settings-wrote-a-file)
+- [Loading files directly](#loading-files-directly)
+- [Related](#related)
+
+<!-- /toc -->
+
 ## What it finds
 
 `refresh()` (run at construction) scans the dataset's output folder and its recording folder, plus any `SearchDirs` you give. It lists every `.mat` whose name starts with the dataset name and classifies each by **the variables it holds**, so a changed file suffix still works. A `.nwb` named like the dataset counts when the notes inside it name the NWB exporter:

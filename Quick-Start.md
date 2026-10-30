@@ -2,6 +2,22 @@ A 15-minute tour of the pipeline app on a synthetic project: made-up recordings 
 
 You need MATLAB and this repository on the MATLAB path ([Installation](Installation), steps 1–2). You do not need Python or any real data.
 
+<!-- toc -->
+**Contents**
+
+- [1. Start the app](#1-start-the-app)
+- [2. Create a synthetic test project](#2-create-a-synthetic-test-project)
+- [3. Review the trial pairing](#3-review-the-trial-pairing)
+- [4. Run the pipeline](#4-run-the-pipeline)
+- [5. Look at the sorted units](#5-look-at-the-sorted-units)
+- [6. Save the config, or write a script](#6-save-the-config-or-write-a-script)
+- [Next: look at the results](#next-look-at-the-results)
+  - [The analysis app: figures and reports](#the-analysis-app-figures-and-reports)
+  - [The dataset browser: one table over many datasets](#the-dataset-browser-one-table-over-many-datasets)
+- [Next: your own recordings](#next-your-own-recordings)
+
+<!-- /toc -->
+
 ## 1. Start the app
 
 ```matlab

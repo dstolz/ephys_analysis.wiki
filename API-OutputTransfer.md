@@ -11,6 +11,33 @@ disp(X.table())
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/OutputTransfer.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/OutputTransfer.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [OutputTransfer.OutputTransfer](#outputtransferoutputtransfer)
+  - [OutputTransfer.add](#outputtransferadd)
+  - [OutputTransfer.bytesText](#outputtransferbytestext)
+  - [OutputTransfer.cancel](#outputtransfercancel)
+  - [OutputTransfer.cleanKey](#outputtransfercleankey)
+  - [OutputTransfer.close](#outputtransferclose)
+  - [OutputTransfer.datasetFolder](#outputtransferdatasetfolder)
+  - [OutputTransfer.isFullPath](#outputtransferisfullpath)
+  - [OutputTransfer.poll](#outputtransferpoll)
+  - [OutputTransfer.progress](#outputtransferprogress)
+  - [OutputTransfer.progressText](#outputtransferprogresstext)
+  - [OutputTransfer.statusOf](#outputtransferstatusof)
+  - [OutputTransfer.table](#outputtransfertable)
+  - [OutputTransfer.versionFolder](#outputtransferversionfolder)
+  - [OutputTransfer.wait](#outputtransferwait)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

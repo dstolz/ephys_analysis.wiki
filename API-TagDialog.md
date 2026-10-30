@@ -9,6 +9,27 @@ dlg = TagDialog({d.Tags}, TagSet.vocabulary({P.Datasets.Tags}), ...
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/TagDialog.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/TagDialog.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [TagDialog.TagDialog](#tagdialogtagdialog)
+  - [TagDialog.addTyped](#tagdialogaddtyped)
+  - [TagDialog.cancel](#tagdialogcancel)
+  - [TagDialog.clearAll](#tagdialogclearall)
+  - [TagDialog.delete](#tagdialogdelete)
+  - [TagDialog.ok](#tagdialogok)
+  - [TagDialog.pick](#tagdialogpick)
+  - [TagDialog.removeCurrent](#tagdialogremovecurrent)
+  - [TagDialog.setMode](#tagdialogsetmode)
+  - [TagDialog.setPolicy](#tagdialogsetpolicy)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

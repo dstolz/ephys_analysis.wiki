@@ -11,6 +11,33 @@ cfg = cfg.addFigure(FigureTemplate.figureOf(t), Id="card_2");     % as a new fig
 
 **Kind:** value class &nbsp;·&nbsp; **Source:** [analysis/FigureTemplate.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/FigureTemplate.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [FigureTemplate.FigureTemplate](#figuretemplatefiguretemplate)
+  - [FigureTemplate.check](#figuretemplatecheck)
+  - [FigureTemplate.export](#figuretemplateexport)
+  - [FigureTemplate.figureOf](#figuretemplatefigureof)
+  - [FigureTemplate.folder](#figuretemplatefolder)
+  - [FigureTemplate.fromFigure](#figuretemplatefromfigure)
+  - [FigureTemplate.import](#figuretemplateimport)
+  - [FigureTemplate.list](#figuretemplatelist)
+  - [FigureTemplate.load](#figuretemplateload)
+  - [FigureTemplate.normalize](#figuretemplatenormalize)
+  - [FigureTemplate.read](#figuretemplateread)
+  - [FigureTemplate.remove](#figuretemplateremove)
+  - [FigureTemplate.save](#figuretemplatesave)
+  - [FigureTemplate.setFolder](#figuretemplatesetfolder)
+  - [FigureTemplate.summary](#figuretemplatesummary)
+  - [FigureTemplate.toStruct](#figuretemplatetostruct)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

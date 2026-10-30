@@ -17,6 +17,25 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/ManifestViewerApp.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ManifestViewerApp.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [ManifestViewerApp.ManifestViewerApp](#manifestviewerappmanifestviewerapp)
+  - [ManifestViewerApp.delete](#manifestviewerappdelete)
+  - [ManifestViewerApp.load](#manifestviewerappload)
+  - [ManifestViewerApp.reload](#manifestviewerappreload)
+  - [ManifestViewerApp.resolveFile](#manifestviewerappresolvefile)
+  - [ManifestViewerApp.rewrite](#manifestviewerapprewrite)
+  - [ManifestViewerApp.summaryRows](#manifestviewerappsummaryrows)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

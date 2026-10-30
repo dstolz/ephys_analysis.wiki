@@ -12,6 +12,22 @@ The usual order is the pipeline first: the other two read the files it wrote. Th
 addpath_nogit('C:\src\ephys_analysis')   % once per MATLAB session (adds the repo and its subfolders)
 ```
 
+<!-- toc -->
+**Contents**
+
+- [The object model](#the-object-model)
+- [Four ways to run the same processing](#four-ways-to-run-the-same-processing)
+  - [1. A saved config, headless](#1-a-saved-config-headless)
+  - [2. A config built in code](#2-a-config-built-in-code)
+  - [3. A generated script](#3-a-generated-script)
+  - [4. Directly on datasets](#4-directly-on-datasets)
+- [Where settings live](#where-settings-live)
+- [Conventions](#conventions)
+- [Select datasets by tag](#select-datasets-by-tag)
+- [Where to go next](#where-to-go-next)
+
+<!-- /toc -->
+
 ## The object model
 
 ```mermaid

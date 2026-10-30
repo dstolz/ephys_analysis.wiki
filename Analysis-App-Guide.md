@@ -11,6 +11,22 @@ programming beyond the line that opens it. The
 
 ![The analysis app, Figures tab, previewing a unit's raster over its PSTH, grouped by Depth](images/analysis-figures-tab.png)
 
+<!-- toc -->
+**Contents**
+
+- [What it does](#what-it-does)
+- [Before you start](#before-you-start)
+- [Open the app](#open-the-app)
+- [The five tabs](#the-five-tabs)
+- [Your first figure](#your-first-figure)
+- [Common tasks](#common-tasks)
+- [Use your tags](#use-your-tags)
+- [Words you will see](#words-you-will-see)
+- [When something goes wrong](#when-something-goes-wrong)
+- [Next](#next)
+
+<!-- /toc -->
+
 ## What it does
 
 - **Aligns** every figure to an event: any digital line the recording saw (a

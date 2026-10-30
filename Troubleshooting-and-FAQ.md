@@ -2,6 +2,26 @@ Common problems, what causes them, and what to do. Installation problems (Python
 
 Problems with the analysis app and the dataset browser have their own sections below: [Analysis app](#analysis-app) and [Dataset browser](#dataset-browser).
 
+<!-- toc -->
+**Contents**
+
+- [Scanning and metadata](#scanning-and-metadata)
+- [Name pattern and unit labels](#name-pattern-and-unit-labels)
+- [Tags](#tags)
+- [Trials and behavior](#trials-and-behavior)
+- [Probes, channels and sorting](#probes-channels-and-sorting)
+- [Artifacts and bad channels](#artifacts-and-bad-channels)
+- [Signals, spikes, exports](#signals-spikes-exports)
+- [Analysis app](#analysis-app)
+- [Dataset browser](#dataset-browser)
+- [Configs and the app](#configs-and-the-app)
+- [Copying sessions](#copying-sessions)
+- [Cleaning up](#cleaning-up)
+- [Reporting a problem](#reporting-a-problem)
+- [FAQ](#faq)
+
+<!-- /toc -->
+
 ## Scanning and metadata
 
 | Problem | Cause and fix |

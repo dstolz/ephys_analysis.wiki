@@ -12,6 +12,39 @@ e = bank.get("neuronexus/H32");                % HardwareBank:NotFound when miss
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/HardwareBank.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/HardwareBank.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Method details](#method-details)
+  - [HardwareBank.HardwareBank](#hardwarebankhardwarebank)
+  - [HardwareBank.chainFromMapping](#hardwarebankchainfrommapping)
+  - [HardwareBank.channelCounts](#hardwarebankchannelcounts)
+  - [HardwareBank.defaultFolder](#hardwarebankdefaultfolder)
+  - [HardwareBank.emptyEntry](#hardwarebankemptyentry)
+  - [HardwareBank.emptyMapping](#hardwarebankemptymapping)
+  - [HardwareBank.encode](#hardwarebankencode)
+  - [HardwareBank.entryFile](#hardwarebankentryfile)
+  - [HardwareBank.entryId](#hardwarebankentryid)
+  - [HardwareBank.get](#hardwarebankget)
+  - [HardwareBank.has](#hardwarebankhas)
+  - [HardwareBank.kindFolder](#hardwarebankkindfolder)
+  - [HardwareBank.list](#hardwarebanklist)
+  - [HardwareBank.manufacturers](#hardwarebankmanufacturers)
+  - [HardwareBank.normalize](#hardwarebanknormalize)
+  - [HardwareBank.numList](#hardwarebanknumlist)
+  - [HardwareBank.problems](#hardwarebankproblems)
+  - [HardwareBank.reload](#hardwarebankreload)
+  - [HardwareBank.safeName](#hardwarebanksafename)
+  - [HardwareBank.saveEntry](#hardwarebanksaveentry)
+  - [HardwareBank.stringList](#hardwarebankstringlist)
+  - [HardwareBank.structList](#hardwarebankstructlist)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

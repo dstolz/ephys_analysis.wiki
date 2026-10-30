@@ -12,6 +12,49 @@ the readers take both. Probe maps are the exception
 
 What lands where, seen from the app: [Output files](Output-Files).
 
+<!-- toc -->
+**Contents**
+
+- [Folder layout](#folder-layout)
+- [Universal recording format (`recording.json`)](#universal-recording-format-recordingjson)
+- [Open Ephys GUI sessions](#open-ephys-gui-sessions)
+  - [Open Ephys part folders](#open-ephys-part-folders)
+- [Copy manifest (`session_manifest.json`)](#copy-manifest-session_manifestjson)
+- [Clean-up record](#clean-up-record)
+- [Scheduled copy](#scheduled-copy)
+- [Dataset manifest](#dataset-manifest)
+- [Pipeline config JSON](#pipeline-config-json)
+- [Artifact cache](#artifact-cache)
+- [Favorites (`<Name>_favorites.json`)](#favorites-name_favoritesjson)
+- [Notes (`<Name>_notes.json`)](#notes-name_notesjson)
+- [Events cache (`<Name>_events.mat`)](#events-cache-name_eventsmat)
+- [Weighted CAR state (`<Name>_wcar.mat`)](#weighted-car-state-name_wcarmat)
+- [Signal envelope (`<Name>_envelope_<what>.dat`)](#signal-envelope-name_envelope_whatdat)
+- [Kilosort4 probe JSON](#kilosort4-probe-json)
+- [Kilosort4 probe parameters (`<probe>.ks4.json`)](#kilosort4-probe-parameters-probeks4json)
+- [Channel-map sidecar (`<probe>.chanmap.json`)](#channel-map-sidecar-probechanmapjson)
+- [Hardware bank (`pipeline/hardware`)](#hardware-bank-pipelinehardware)
+- [`.bin` JSON sidecar](#bin-json-sidecar)
+- [`settings.json`](#settingsjson)
+- [`ks4_status.json`](#ks4_statusjson)
+- [`ks4_exit.txt`](#ks4_exittxt)
+- [Kilosort4 / phy output](#kilosort4--phy-output)
+  - [Unit notes (`cluster_notes.tsv`)](#unit-notes-cluster_notestsv)
+- [Derived-signal `.mat` (`EphysDataset.toMat`; the Signals step)](#derived-signal-mat-ephysdatasettomat-the-signals-step)
+- [Spikes `.mat` (`EphysDataset.spikesToMat`; the Spikes step)](#spikes-mat-ephysdatasetspikestomat-the-spikes-step)
+- [Behavior `.mat` (`EphysDataset.behaviorToMat`; the behavior step)](#behavior-mat-ephysdatasetbehaviortomat-the-behavior-step)
+- [NWB export (`EphysDataset.exportNWB`; the Export step)](#nwb-export-ephysdatasetexportnwb-the-export-step)
+- [Provenance](#provenance)
+- [Unit quality metrics (quality_metrics.json)](#unit-quality-metrics-quality_metricsjson)
+- [Run records](#run-records)
+- [Analysis config JSON](#analysis-config-json)
+- [Exported figure names](#exported-figure-names)
+- [Report files](#report-files)
+- [Session figure data `.mat`](#session-figure-data-mat)
+- [Unit mapping CSV](#unit-mapping-csv)
+
+<!-- /toc -->
+
 ## Folder layout
 
 ```text

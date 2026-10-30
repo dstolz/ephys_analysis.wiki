@@ -4,6 +4,25 @@ Source: [pipeline/@DatasetTracker/DatasetTracker.m](https://github.com/dstolz/ep
 
 `DatasetTracker` answers "what exists under this directory" across many recordings. [`DatasetOutputs`](API-DatasetOutputs) answers "give me this dataset's processed data" for one.
 
+<!-- toc -->
+**Contents**
+
+- [Construction](#construction)
+- [Properties](#properties)
+- [What counts as each item](#what-counts-as-each-item)
+  - [Recordings](#recordings)
+  - [Probe files](#probe-files)
+  - [Bin files](#bin-files)
+  - [Kilosort4 runs](#kilosort4-runs)
+- [Methods](#methods)
+- [Static helpers](#static-helpers)
+- [Who uses it](#who-uses-it)
+- [Example](#example)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Construction
 
 ```matlab

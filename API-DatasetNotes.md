@@ -11,6 +11,26 @@ T = notes.list()                               % level, id, label, text, updated
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [analysis/DatasetNotes.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/DatasetNotes.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [DatasetNotes.DatasetNotes](#datasetnotesdatasetnotes)
+  - [DatasetNotes.fileFor](#datasetnotesfilefor)
+  - [DatasetNotes.hasNote](#datasetnoteshasnote)
+  - [DatasetNotes.list](#datasetnoteslist)
+  - [DatasetNotes.note](#datasetnotesnote)
+  - [DatasetNotes.reload](#datasetnotesreload)
+  - [DatasetNotes.save](#datasetnotessave)
+  - [DatasetNotes.setNote](#datasetnotessetnote)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

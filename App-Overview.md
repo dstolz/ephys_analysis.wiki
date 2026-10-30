@@ -1,5 +1,25 @@
 <!-- Generated from documentation/EphysPipelineApp.md ("## Launching", "## Window layout", "## Typical workflow", "## Reporting an issue", "## Sorted tables", "## Preferences", "## What the app writes to disk", "## Scripting against a running app") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
+<!-- toc -->
+**Contents**
+
+- [Launching](#launching)
+- [Window layout](#window-layout)
+  - [The tab strip](#the-tab-strip)
+  - [The status bar](#the-status-bar)
+  - [The analysis app](#the-analysis-app)
+  - [Copying files for the analysis app](#copying-files-for-the-analysis-app)
+  - [The config model](#the-config-model)
+  - [Which dataset does an action act on?](#which-dataset-does-an-action-act-on)
+- [Typical workflow](#typical-workflow)
+- [Reporting an issue](#reporting-an-issue)
+- [Sorted tables](#sorted-tables)
+- [Preferences](#preferences)
+- [What the app writes to disk](#what-the-app-writes-to-disk)
+- [Scripting against a running app](#scripting-against-a-running-app)
+
+<!-- /toc -->
+
 # Launching
 
 This page and the tab pages are the reference for every control. New to the app? Start with the [pipeline app guide](Pipeline-App-Guide).

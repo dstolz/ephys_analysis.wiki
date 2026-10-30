@@ -15,6 +15,25 @@ works without it.
 
 ![The Sorting tab](images/app-sorting-tab.png)
 
+<!-- toc -->
+**Contents**
+
+- [What a sorting run does](#what-a-sorting-run-does)
+- [Settings](#settings)
+- [SpikeInterface sorters](#spikeinterface-sorters)
+- [Kilosort4 parameters](#kilosort4-parameters)
+  - [Parameter details](#parameter-details)
+- [Optimize for probe](#optimize-for-probe)
+- [Sorted output](#sorted-output)
+- [Watching background runs](#watching-background-runs)
+- [Dry runs and checking the environment](#dry-runs-and-checking-the-environment)
+- [Curating in phy](#curating-in-phy)
+- [What phy changed](#what-phy-changed)
+- [Things to know](#things-to-know)
+- [All Kilosort4 parameters](#all-kilosort4-parameters)
+
+<!-- /toc -->
+
 ## What a sorting run does
 
 For each ticked dataset, the Sorting step:

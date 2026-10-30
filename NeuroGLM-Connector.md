@@ -38,6 +38,17 @@ neuroGLM's tutorial names. Like the [FieldTrip](https://github.com/dstolz/ephys_
 [Chronux](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ChronuxDataset.md) connectors, this one shares no code with the
 others.
 
+<!-- toc -->
+**Contents**
+
+- [Static functions](#static-functions)
+  - [Conventions](#conventions)
+- [`sessionDataNeuroGLM`](#sessiondataneuroglm)
+- [From the DatasetBrowser](#from-the-datasetbrowser)
+- [Notes](#notes)
+
+<!-- /toc -->
+
 ## Static functions
 
 | Call | Returns |

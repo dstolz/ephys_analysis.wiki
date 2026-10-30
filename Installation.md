@@ -13,6 +13,23 @@ end to end (what runs on macOS and Linux:
 sorting, probe design and the NWB export needs MATLAB alone, so the MATLAB
 steps can run before Python is installed.
 
+<!-- toc -->
+**Contents**
+
+- [What you need, at a glance](#what-you-need-at-a-glance)
+- [1. Install MATLAB](#1-install-matlab)
+- [2. Put the repository on the MATLAB path](#2-put-the-repository-on-the-matlab-path)
+- [3. (Recommended) Set up an NVIDIA GPU](#3-recommended-set-up-an-nvidia-gpu)
+- [4. Miniconda and the `kilosort` environment](#4-miniconda-and-the-kilosort-environment)
+- [5. (Optional) Install `phy` for manual curation](#5-optional-install-phy-for-manual-curation)
+  - [(Optional) SpikeInterface sorters](#optional-spikeinterface-sorters)
+  - [(Optional) A Python for the NWB export](#optional-a-python-for-the-nwb-export)
+- [6. Point the app at your Python environments](#6-point-the-app-at-your-python-environments)
+- [7. Verify everything works](#7-verify-everything-works)
+- [Troubleshooting installation](#troubleshooting-installation)
+
+<!-- /toc -->
+
 ## What you need, at a glance
 
 | Component | Purpose | Required? |

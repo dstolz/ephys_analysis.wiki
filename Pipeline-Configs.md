@@ -2,6 +2,45 @@ A pipeline config holds every setting of every step, which steps are enabled, th
 
 Per-recording state (probe, excluded channels, channels left out of the common reference, bad channels, tags, manual artifact periods and hand-moved artifact bounds, sorted-output folder, Epsych2 session, approved trial cuts) is **not** in the config. It lives in each dataset's manifest.
 
+<!-- toc -->
+**Contents**
+
+- [Creating, loading, saving](#creating-loading-saving)
+- [Validating](#validating)
+- [Choosing datasets](#choosing-datasets)
+  - [Tags for new datasets](#tags-for-new-datasets)
+- [Reader options (`Acquisition`)](#reader-options-acquisition)
+- [Naming digital lines](#naming-digital-lines)
+- [Derived events](#derived-events)
+- [The common reference (`Reference`)](#the-common-reference-reference)
+  - [Leaving out bad channels](#leaving-out-bad-channels)
+- [Copying the outputs elsewhere (`Transfer`)](#copying-the-outputs-elsewhere-transfer)
+- [Turning a config into method options](#turning-a-config-into-method-options)
+- [Kilosort4 parameters](#kilosort4-parameters)
+- [SpikeInterface sorters](#spikeinterface-sorters)
+- [Drawing a config](#drawing-a-config)
+- [Recipes](#recipes)
+- [Every section and field](#every-section-and-field)
+  - [`Project`](#project)
+  - [`Acquisition`](#acquisition)
+  - [`Parallel`](#parallel)
+  - [`Probe`](#probe)
+  - [`Reference`](#reference)
+  - [`Behavior`](#behavior)
+  - [`Behavior.DerivedEvents` (derived events)](#behaviorderivedevents-derived-events)
+  - [`Artifacts`](#artifacts)
+  - [`Sorting`](#sorting)
+  - [`Signals`](#signals)
+  - [`Spikes`](#spikes)
+  - [`Export`](#export)
+  - [`Analysis`](#analysis)
+  - [`Transfer`](#transfer)
+  - [`AnalysisCopy`](#analysiscopy)
+  - [`Sorting.Quality` (good-unit criteria)](#sortingquality-good-unit-criteria)
+  - [`Export.NWB`](#exportnwb)
+
+<!-- /toc -->
+
 ## Creating, loading, saving
 
 ```matlab

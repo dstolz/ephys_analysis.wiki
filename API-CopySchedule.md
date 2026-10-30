@@ -2,6 +2,20 @@
 
 Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/CopySchedule.m).
 
+<!-- toc -->
+**Contents**
+
+- [Construction](#construction)
+- [Settings](#settings)
+- [Saving, starting, removing](#saving-starting-removing)
+- [What a run does](#what-a-run-does)
+- [The task](#the-task)
+- [Files](#files)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Construction
 
 ```matlab

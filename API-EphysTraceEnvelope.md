@@ -12,6 +12,30 @@ env.start();                         % build it in the background
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/EphysTraceEnvelope.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceEnvelope.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [EphysTraceEnvelope.EphysTraceEnvelope](#ephystraceenvelopeephystraceenvelope)
+  - [EphysTraceEnvelope.blockSizes](#ephystraceenvelopeblocksizes)
+  - [EphysTraceEnvelope.build](#ephystraceenvelopebuild)
+  - [EphysTraceEnvelope.cancel](#ephystraceenvelopecancel)
+  - [EphysTraceEnvelope.delete](#ephystraceenvelopedelete)
+  - [EphysTraceEnvelope.fileFor](#ephystraceenvelopefilefor)
+  - [EphysTraceEnvelope.isReady](#ephystraceenvelopeisready)
+  - [EphysTraceEnvelope.levelFor](#ephystraceenvelopelevelfor)
+  - [EphysTraceEnvelope.read](#ephystraceenveloperead)
+  - [EphysTraceEnvelope.rebind](#ephystraceenveloperebind)
+  - [EphysTraceEnvelope.reduceSpan](#ephystraceenvelopereducespan)
+  - [EphysTraceEnvelope.start](#ephystraceenvelopestart)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

@@ -9,6 +9,27 @@ trf = mTRFtrain(M{1}.stim, M{1}.resp, M{1}.fs, 1, 0, 400, 1e2);  % the toolbox f
 
 **Kind:** value class &nbsp;·&nbsp; **Source:** [pipeline/@mTRFExport/mTRFExport.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@mTRFExport/mTRFExport.m)
 
+<!-- toc -->
+**Contents**
+
+- [Constructor](#constructor)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [mTRFExport.mTRFExport](#mtrfexportmtrfexport)
+  - [mTRFExport.envelope](#mtrfexportenvelope)
+  - [mTRFExport.hasMTRF](#mtrfexporthasmtrf)
+  - [mTRFExport.lagSamples](#mtrfexportlagsamples)
+  - [mTRFExport.lines](#mtrfexportlines)
+  - [mTRFExport.package](#mtrfexportpackage)
+  - [mTRFExport.pulses](#mtrfexportpulses)
+  - [mTRFExport.requireMTRF](#mtrfexportrequiremtrf)
+  - [mTRFExport.resample](#mtrfexportresample)
+  - [mTRFExport.segments](#mtrfexportsegments)
+  - [mTRFExport.trials](#mtrfexporttrials)
+
+<!-- /toc -->
+
 #### Constructor
 
 | Method | Description |

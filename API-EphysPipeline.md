@@ -4,6 +4,25 @@ Task-oriented coverage is on [Running pipelines from scripts](Running-Pipelines-
 
 **Source:** [`pipeline/@EphysPipeline/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40EphysPipeline)
 
+<!-- toc -->
+**Contents**
+
+- [Construction](#construction)
+- [Properties](#properties)
+- [plan](#plan)
+- [run](#run)
+  - [Provenance, run records and the saved script](#provenance-run-records-and-the-saved-script)
+  - [Step methods](#step-methods)
+  - [Background Kilosort4 runs](#background-kilosort4-runs)
+  - [Artifact intervals and the cache](#artifact-intervals-and-the-cache)
+- [Progress, logging and canceling](#progress-logging-and-canceling)
+- [Paths and outputs](#paths-and-outputs)
+- [Parallel execution](#parallel-execution)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Construction
 
 ```matlab

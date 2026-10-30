@@ -11,6 +11,20 @@ html = PipelineDiagram.detail(cfg, ds, Layout="steps");   % every parameter, for
 
 **Kind:** value class &nbsp;·&nbsp; **Source:** [pipeline/@PipelineDiagram/PipelineDiagram.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@PipelineDiagram/PipelineDiagram.m)
 
+<!-- toc -->
+**Contents**
+
+- [Constructor](#constructor)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [PipelineDiagram.PipelineDiagram](#pipelinediagrampipelinediagram)
+  - [PipelineDiagram.detail](#pipelinediagramdetail)
+  - [PipelineDiagram.overview](#pipelinediagramoverview)
+  - [PipelineDiagram.zoomFrame](#pipelinediagramzoomframe)
+
+<!-- /toc -->
+
 #### Constructor
 
 | Method | Description |

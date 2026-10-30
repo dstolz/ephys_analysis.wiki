@@ -16,6 +16,15 @@ mTRF, [FieldTrip](https://github.com/dstolz/ephys_analysis/blob/main/documentati
 separate toolboxes with separate connectors. They take the same neutral inputs
 but share no code, and no output is derived from another's.
 
+<!-- toc -->
+**Contents**
+
+- [What the toolbox fits](#what-the-toolbox-fits)
+- [Static functions](#static-functions)
+- [From the analysis results](#from-the-analysis-results)
+
+<!-- /toc -->
+
 ## What the toolbox fits
 
 A **forward model** (direction `1`, a temporal response function, TRF) is a

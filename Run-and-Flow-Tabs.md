@@ -1,5 +1,23 @@
 <!-- Generated from documentation/EphysPipelineApp.md ("## Diagram", "## Run") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
+<!-- toc -->
+**Contents**
+
+- [Diagram](#diagram)
+  - [Data-flow overview](#data-flow-overview)
+- [Run](#run)
+  - [Steps and selection](#steps-and-selection)
+  - [Validate, plan, run](#validate-plan-run)
+  - [The plan](#the-plan)
+  - [Progress and results](#progress-and-results)
+  - [Queued sorting runs](#queued-sorting-runs)
+  - [Stopping a run](#stopping-a-run)
+  - [Copying the outputs elsewhere](#copying-the-outputs-elsewhere)
+  - [The run diagram](#the-run-diagram)
+  - [Resource use](#resource-use)
+
+<!-- /toc -->
+
 # Diagram
 
 A diagram of what the working config does, redrawn whenever the tab is

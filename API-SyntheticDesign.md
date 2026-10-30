@@ -12,6 +12,31 @@ D.save("design.json");  D2 = SyntheticDesign.load("design.json");
 
 **Kind:** value class &nbsp;·&nbsp; **Source:** [pipeline/SyntheticDesign.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/SyntheticDesign.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [SyntheticDesign.SyntheticDesign](#syntheticdesignsyntheticdesign)
+  - [SyntheticDesign.builtIn](#syntheticdesignbuiltin)
+  - [SyntheticDesign.fromStruct](#syntheticdesignfromstruct)
+  - [SyntheticDesign.lfpTable](#syntheticdesignlfptable)
+  - [SyntheticDesign.load](#syntheticdesignload)
+  - [SyntheticDesign.newLFP](#syntheticdesignnewlfp)
+  - [SyntheticDesign.newUnit](#syntheticdesignnewunit)
+  - [SyntheticDesign.save](#syntheticdesignsave)
+  - [SyntheticDesign.toStruct](#syntheticdesigntostruct)
+  - [SyntheticDesign.unitTable](#syntheticdesignunittable)
+  - [SyntheticDesign.usedLines](#syntheticdesignusedlines)
+  - [SyntheticDesign.usedParameters](#syntheticdesignusedparameters)
+  - [SyntheticDesign.validate](#syntheticdesignvalidate)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

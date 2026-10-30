@@ -9,6 +9,20 @@ In the app: **File → Create synthetic test project...**, which asks for a pare
 
 [`S_ExampleAnalysis.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/scripts/S_ExampleAnalysis.m), in `analysis/scripts`, is a walkthrough that runs on any machine: it writes a small synthetic project to `tempdir` and goes through the project, the pairing review, the pipeline, the outputs, unit quality, a PSTH, response statistics and a population summary.
 
+<!-- toc -->
+**Contents**
+
+- [What a project contains](#what-a-project-contains)
+- [The four scenarios](#the-four-scenarios)
+- [Options](#options)
+- [One recording](#one-recording)
+- [Designing the data](#designing-the-data)
+- [Scoring detection](#scoring-detection)
+- [Running the generated project](#running-the-generated-project)
+- [Using it in your own checks](#using-it-in-your-own-checks)
+
+<!-- /toc -->
+
 ## What a project contains
 
 ```text

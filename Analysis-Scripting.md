@@ -45,6 +45,49 @@ usable without the next:
 
 The app, [`EphysAnalysisApp`](Analysis-App), is a GUI over the runner.
 
+<!-- toc -->
+**Contents**
+
+- [A worked script](#a-worked-script)
+- [The source](#the-source)
+- [Event reference, window, selection](#event-reference-window-selection)
+  - [`eventRef`: what each epoch is aligned to](#eventref-what-each-epoch-is-aligned-to)
+  - [`epochWindow`: the span of each epoch](#epochwindow-the-span-of-each-epoch)
+  - [`trialSelection`: which trials, in which groups](#trialselection-which-trials-in-which-groups)
+  - [`epochTable`](#epochtable)
+  - [Units and channels](#units-and-channels)
+- [Time base](#time-base)
+- [Compute](#compute)
+- [Response statistics](#response-statistics)
+- [auROC](#auroc)
+- [Population analysis](#population-analysis)
+- [Across datasets: epochMatrix and the dataset browser](#across-datasets-epochmatrix-and-the-dataset-browser)
+- [Across sessions](#across-sessions)
+  - [The merged result](#the-merged-result)
+  - [Data export](#data-export)
+- [Render](#render)
+  - [Unit waveforms](#unit-waveforms)
+  - [Plot aesthetics](#plot-aesthetics)
+  - [Plot designs](#plot-designs)
+  - [Figure templates](#figure-templates)
+  - [Figures](#figures)
+- [Favorites (stars)](#favorites-stars)
+- [Tags](#tags)
+- [Notes](#notes)
+- [Export and reports](#export-and-reports)
+  - [Reports](#reports)
+- [Runner](#runner)
+  - [Session figures in a run](#session-figures-in-a-run)
+  - [Changing a config in code](#changing-a-config-in-code)
+- [Generated scripts](#generated-scripts)
+  - [A previewed figure as a script](#a-previewed-figure-as-a-script)
+  - [Figures in a standalone script](#figures-in-a-standalone-script)
+  - [Session figures in a standalone script](#session-figures-in-a-standalone-script)
+- [Chronux analyses](#chronux-analyses)
+- [Related](#related)
+
+<!-- /toc -->
+
 ## A worked script
 
 The runner is a thin sequence of public functions. Call them yourself to

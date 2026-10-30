@@ -11,6 +11,34 @@ ds.Tags = TagSet.remove(ds.Tags, 'draft');                      % a dataset's ta
 
 **Kind:** value class &nbsp;·&nbsp; **Source:** [pipeline/TagSet.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/TagSet.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Static methods](#static-methods)
+- [Method details](#method-details)
+  - [TagSet.TagSet](#tagsettagset)
+  - [TagSet.add](#tagsetadd)
+  - [TagSet.bulkApply](#tagsetbulkapply)
+  - [TagSet.canon](#tagsetcanon)
+  - [TagSet.check](#tagsetcheck)
+  - [TagSet.checkCount](#tagsetcheckcount)
+  - [TagSet.clear](#tagsetclear)
+  - [TagSet.fromText](#tagsetfromtext)
+  - [TagSet.intersect](#tagsetintersect)
+  - [TagSet.matches](#tagsetmatches)
+  - [TagSet.parse](#tagsetparse)
+  - [TagSet.remove](#tagsetremove)
+  - [TagSet.require](#tagsetrequire)
+  - [TagSet.search](#tagsetsearch)
+  - [TagSet.summarize](#tagsetsummarize)
+  - [TagSet.toText](#tagsettotext)
+  - [TagSet.union](#tagsetunion)
+  - [TagSet.vocabulary](#tagsetvocabulary)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

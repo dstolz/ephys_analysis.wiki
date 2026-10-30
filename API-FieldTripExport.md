@@ -15,6 +15,15 @@ cfg = []; cfg.trl = G{1}.cfg.trl;
 trials = ft_redefinetrial(cfg, G{1});
 ```
 
+<!-- toc -->
+**Contents**
+
+- [Static functions](#static-functions)
+- [From the dataset browser](#from-the-dataset-browser)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Static functions
 
 | Call | Returns |

@@ -6,6 +6,16 @@ The user-facing walkthrough is on the [Probe tab](Probe-Tab#the-probe-designer) 
 
 **Source:** [`pipeline/ProbeDesignerApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ProbeDesignerApp.m)
 
+<!-- toc -->
+**Contents**
+
+- [Opening it](#opening-it)
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Opening it
 
 ```matlab

@@ -10,6 +10,15 @@ txt = EphysAnalysisScript.preview(cfg, "unit_card", Datasets="SUBJ-1/SUBJ-1_2609
 
 Each returns the script text and writes the file when `File=` is given.
 
+<!-- toc -->
+**Contents**
+
+- [The forms](#the-forms)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## The forms
 
 | | `compact` | `standalone` | `preview` |

@@ -80,6 +80,15 @@ reads these files.
   tab is shown; **Refresh plan** does it by hand. **Run this step** runs
   `EphysPipeline.runSignals` on the Run tab.
 
+<!-- toc -->
+**Contents**
+
+- [Processing](#processing)
+- [The files](#the-files)
+- [Signals from a script](#signals-from-a-script)
+
+<!-- /toc -->
+
 ## Processing
 
 | Signal | Defaults | Processing |

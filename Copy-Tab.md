@@ -93,6 +93,16 @@ never guessed at.
 | Result, Message | what Preview or the copy did with the row: `planned` (Preview), `copying`, `copied`, `already_present`, `skipped`, `failed` or `canceled` |
 | Note | why a row is unpaired or ambiguous; for a stitched row, each file's start |
 
+<!-- toc -->
+**Contents**
+
+- [Watching a copy](#watching-a-copy)
+- [Stitching ePsych files](#stitching-epsych-files)
+- [Scheduled copy](#scheduled-copy)
+- [After copying](#after-copying)
+
+<!-- /toc -->
+
 ## Watching a copy
 
 While a batch is in flight a progress panel sits between the options and the

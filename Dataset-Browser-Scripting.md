@@ -1,5 +1,24 @@
 <!-- Generated from documentation/DatasetBrowser.md ("## From a script", "## The result", "## Settings", "## The cache and the result file", "## `forEach`") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
+<!-- toc -->
+**Contents**
+
+- [From a script](#from-a-script)
+  - [Without waiting](#without-waiting)
+  - [Without a window](#without-a-window)
+  - [Export a script](#export-a-script)
+  - [A script's own progress](#a-scripts-own-progress)
+- [The result](#the-result)
+  - [Each epoch (`R.epochs`)](#each-epoch-repochs)
+  - [Trial rasters](#trial-rasters)
+  - [Normalization](#normalization)
+  - [Labels](#labels)
+- [Settings](#settings)
+- [The cache and the result file](#the-cache-and-the-result-file)
+- [`forEach`](#foreach)
+
+<!-- /toc -->
+
 # From a script
 
 The owner's main use: sections 2 to 4 of an analysis script (pick the

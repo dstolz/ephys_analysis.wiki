@@ -1,5 +1,25 @@
 <!-- Generated from documentation/DatasetBrowser.md ("## Opening it", "## The window", "## Preferences", "## Errors and warnings") by tools/wiki/gen_pages.py. Edit that file, not this page: the next update replaces it. -->
 
+<!-- toc -->
+**Contents**
+
+- [Opening it](#opening-it)
+- [The window](#the-window)
+  - [The filter](#the-filter)
+  - [The table](#the-table)
+  - [The settings form](#the-settings-form)
+  - [Shanks and channels](#shanks-and-channels)
+  - [Event & trial definitions](#event--trial-definitions)
+  - [Compute](#compute)
+  - [Load whole sessions](#load-whole-sessions)
+  - [The post-processing script](#the-post-processing-script)
+  - [The progress strip](#the-progress-strip)
+  - [Workers](#workers)
+- [Preferences](#preferences)
+- [Errors and warnings](#errors-and-warnings)
+
+<!-- /toc -->
+
 # Opening it
 
 ```matlab

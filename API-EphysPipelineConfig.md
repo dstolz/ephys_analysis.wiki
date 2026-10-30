@@ -4,6 +4,24 @@ Task-oriented coverage, including the full field reference, is on [Pipeline conf
 
 **Source:** [`pipeline/@EphysPipelineConfig/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40EphysPipelineConfig)
 
+<!-- toc -->
+**Contents**
+
+- [Value semantics](#value-semantics)
+- [Sections and steps](#sections-and-steps)
+- [Sections without a step](#sections-without-a-step)
+- [Step settings worth knowing](#step-settings-worth-knowing)
+- [Normalization](#normalization)
+- [JSON](#json)
+- [Validation](#validation)
+- [Option builders](#option-builders)
+- [Kilosort4 parameters](#kilosort4-parameters)
+- [Dataset selection and names](#dataset-selection-and-names)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Value semantics
 
 Every assignment returns a new object; nothing is shared by reference.

@@ -12,6 +12,19 @@ You usually use them in that order: the pipeline makes the files the other two r
 
 ![The pipeline app, Project tab, with a scanned synthetic project](images/app-project-tab.png)
 
+<!-- toc -->
+**Contents**
+
+- [Which pages are for me?](#which-pages-are-for-me)
+- [Getting started](#getting-started)
+- [Tag your recordings](#tag-your-recordings)
+- [Key terms](#key-terms)
+- [Requirements](#requirements)
+- [In four lines](#in-four-lines)
+- [Where things are in the repository](#where-things-are-in-the-repository)
+
+<!-- /toc -->
+
 ## Which pages are for me?
 
 | | Pipeline app | Analysis app | Dataset browser |

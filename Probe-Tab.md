@@ -8,6 +8,17 @@ channels to leave out.
 
 ![The Probe tab with the synthetic project's probe and one excluded channel](images/app-probe-tab.png)
 
+<!-- toc -->
+**Contents**
+
+- [Probe maps](#probe-maps)
+- [The probe list](#the-probe-list)
+- [Assigning probes](#assigning-probes)
+- [Excluding channels](#excluding-channels)
+- [The probe designer](#the-probe-designer)
+
+<!-- /toc -->
+
 ## Probe maps
 
 A probe map is a Kilosort4 probe `.json`

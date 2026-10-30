@@ -5,6 +5,25 @@ Nothing above the reader layer knows about any acquisition system. Three systems
 
 Once a folder is recognized, everything works: scanning, artifacts, sorting with Kilosort4 or a SpikeInterface sorter, derived signals, spike detection, exports and the GUI.
 
+<!-- toc -->
+**Contents**
+
+- [The universal binary format](#the-universal-binary-format)
+- [Converting data you have in MATLAB](#converting-data-you-have-in-matlab)
+- [Digital inputs](#digital-inputs)
+- [What works afterwards](#what-works-afterwards)
+- [Checking a converted recording](#checking-a-converted-recording)
+- [Generating test data in this format](#generating-test-data-in-this-format)
+- [Open Ephys sessions](#open-ephys-sessions)
+- [TDT Synapse blocks](#tdt-synapse-blocks)
+- [Writing a reader for your own format](#writing-a-reader-for-your-own-format)
+  - [Skeleton](#skeleton)
+  - [Registering it](#registering-it)
+  - [Making sorting work](#making-sorting-work)
+  - [Trying it](#trying-it)
+
+<!-- /toc -->
+
 ## The universal binary format
 
 A recording folder holds one data file and one descriptor:

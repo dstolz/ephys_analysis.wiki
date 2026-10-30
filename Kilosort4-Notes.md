@@ -8,6 +8,21 @@ out from the installed source and checked against our probes.
 > [Installation](Installation#4-miniconda-and-the-kilosort-environment)).
 > Re-check these notes after upgrading Kilosort4: the code is authoritative.
 
+<!-- toc -->
+**Contents**
+
+- [`whitening_range`](#whitening_range)
+  - [What Kilosort4 does with it](#what-kilosort4-does-with-it)
+  - [Choosing a value](#choosing-a-value)
+  - [Example: H64LP 4×16](#example-h64lp-416)
+  - [Setting it](#setting-it)
+- [`shank_spacing`](#shank_spacing)
+  - [What it does](#what-it-does)
+  - [Choosing a value](#choosing-a-value-1)
+  - [Setting it](#setting-it-1)
+
+<!-- /toc -->
+
 ## `whitening_range`
 
 Kilosort4's own description is only "Number of nearby channels used to

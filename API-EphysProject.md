@@ -2,6 +2,24 @@
 
 Source: [pipeline/@EphysProject/EphysProject.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysProject/EphysProject.m).
 
+<!-- toc -->
+**Contents**
+
+- [Construction](#construction)
+- [Properties](#properties)
+  - [Order of Datasets](#order-of-datasets)
+- [Discovery](#discovery)
+- [Refreshing: headers plus manifests](#refreshing-headers-plus-manifests)
+- [Dataset keys](#dataset-keys)
+- [Unit identities](#unit-identities)
+- [Batch operations](#batch-operations)
+- [What the pipeline pushes, and what it leaves alone](#what-the-pipeline-pushes-and-what-it-leaves-alone)
+- [Example](#example)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Construction
 
 ```matlab

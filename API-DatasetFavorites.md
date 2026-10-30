@@ -11,6 +11,26 @@ T = fav.list()                         % level, id, label: everything starred
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [analysis/DatasetFavorites.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/DatasetFavorites.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Public methods](#public-methods)
+- [Static methods](#static-methods)
+- [Non-public methods](#non-public-methods)
+- [Method details](#method-details)
+  - [DatasetFavorites.DatasetFavorites](#datasetfavoritesdatasetfavorites)
+  - [DatasetFavorites.fileFor](#datasetfavoritesfilefor)
+  - [DatasetFavorites.isStarred](#datasetfavoritesisstarred)
+  - [DatasetFavorites.list](#datasetfavoriteslist)
+  - [DatasetFavorites.observationStarred](#datasetfavoritesobservationstarred)
+  - [DatasetFavorites.reload](#datasetfavoritesreload)
+  - [DatasetFavorites.save](#datasetfavoritessave)
+  - [DatasetFavorites.star](#datasetfavoritesstar)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

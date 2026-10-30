@@ -10,6 +10,16 @@ txt = EphysPipelineScript.standalone(cfg, Note=["Saved for the 2026-10 batch."])
 
 Both return the script text and write the file when `File=` is given. `standalone(cfg, Note=)` adds its lines as comments after the header's "Generated" line; a pipeline run's saved script names the run there.
 
+<!-- toc -->
+**Contents**
+
+- [The two forms](#the-two-forms)
+- [Helpers](#helpers)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## The two forms
 
 | | `compact` | `standalone` |

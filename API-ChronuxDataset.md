@@ -8,6 +8,19 @@ Worked examples are on [Dataset browser scripting](Dataset-Browser-Scripting) an
 
 Chronux is bundled in `toolboxes/chronux` and is on the path after `addpath_nogit`; it is needed only to analyze, never to prepare. `ChronuxDataset.hasChronux()` reports whether it is there, and `requireChronux()` errors with an install hint (`ChronuxDataset:NoChronux`).
 
+<!-- toc -->
+**Contents**
+
+- [Sources](#sources)
+- [Analysis parameters](#analysis-parameters)
+- [Methods](#methods)
+- [Conventions](#conventions)
+- [Spike sources](#spike-sources)
+- [Error identifiers](#error-identifiers)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Sources
 
 ```matlab

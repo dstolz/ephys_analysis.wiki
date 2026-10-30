@@ -6,6 +6,45 @@
 
 **Kind:** value class &nbsp;·&nbsp; **Source:** [pipeline/ChannelMap.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ChannelMap.m)
 
+<!-- toc -->
+**Contents**
+
+- [Properties](#properties)
+- [Constructor](#constructor)
+- [Static methods](#static-methods)
+- [Method details](#method-details)
+  - [ChannelMap.ChannelMap](#channelmapchannelmap)
+  - [ChannelMap.canonicalToken](#channelmapcanonicaltoken)
+  - [ChannelMap.cellClass](#channelmapcellclass)
+  - [ChannelMap.defaultMates](#channelmapdefaultmates)
+  - [ChannelMap.emptyFaces](#channelmapemptyfaces)
+  - [ChannelMap.exportKS4](#channelmapexportks4)
+  - [ChannelMap.faceFromRows](#channelmapfacefromrows)
+  - [ChannelMap.fillChain](#channelmapfillchain)
+  - [ChannelMap.kcoordsProblem](#channelmapkcoordsproblem)
+  - [ChannelMap.makeFace](#channelmapmakeface)
+  - [ChannelMap.mappingStruct](#channelmapmappingstruct)
+  - [ChannelMap.mate](#channelmapmate)
+  - [ChannelMap.mateProblems](#channelmapmateproblems)
+  - [ChannelMap.parseDesignName](#channelmapparsedesignname)
+  - [ChannelMap.parseRow](#channelmapparserow)
+  - [ChannelMap.pathText](#channelmappathtext)
+  - [ChannelMap.pinName](#channelmappinname)
+  - [ChannelMap.recordingRows](#channelmaprecordingrows)
+  - [ChannelMap.resolve](#channelmapresolve)
+  - [ChannelMap.resultStruct](#channelmapresultstruct)
+  - [ChannelMap.sidecarFile](#channelmapsidecarfile)
+  - [ChannelMap.siteKCoords](#channelmapsitekcoords)
+  - [ChannelMap.sitesFromTemplate](#channelmapsitesfromtemplate)
+  - [ChannelMap.sortTable](#channelmapsorttable)
+  - [ChannelMap.summary](#channelmapsummary)
+  - [ChannelMap.templates](#channelmaptemplates)
+  - [ChannelMap.toText](#channelmaptotext)
+  - [ChannelMap.trust](#channelmaptrust)
+  - [ChannelMap.versionText](#channelmapversiontext)
+
+<!-- /toc -->
+
 #### Properties
 
 | Property | Type / default | Attributes | Description |

@@ -34,6 +34,31 @@ More on those toolbox inputs: [Analysis toolbox exports](Analysis-Toolbox-Export
 This page is the reference for every control. New to the app? Start with
 the [analysis app guide](Analysis-App-Guide).
 
+<!-- toc -->
+**Contents**
+
+- [Quick start](#quick-start)
+- [Launching](#launching)
+- [Tabs](#tabs)
+  - [Data tab](#data-tab)
+  - [Alignment tab](#alignment-tab)
+  - [Figures tab](#figures-tab)
+  - [Epoch diagram](#epoch-diagram)
+  - [Export tab](#export-tab)
+  - [Log tab](#log-tab)
+  - [Favorites](#favorites)
+  - [Notes](#notes)
+- [Panel types](#panel-types)
+- [Menus](#menus)
+- [Reporting an issue](#reporting-an-issue)
+- [Toolbar](#toolbar)
+- [Outputs](#outputs)
+- [Preferences](#preferences)
+- [Why is my figure skipped?](#why-is-my-figure-skipped)
+- [Related](#related)
+
+<!-- /toc -->
+
 ## Quick start
 
 On the [synthetic test project](Synthetic-Tab#synthetic-test-project)

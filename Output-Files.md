@@ -1,5 +1,27 @@
 What the pipeline, the analysis app and the dataset browser write, where it goes, and what each file is for. Your recordings are only ever read. For the exact contents of every JSON and `.mat` file, see [File formats](File-Formats). To open the files from MATLAB without remembering their names, use [Loading outputs](Loading-Outputs).
 
+<!-- toc -->
+**Contents**
+
+- [Where files go](#where-files-go)
+- [Which step writes what](#which-step-writes-what)
+- [The manifest](#the-manifest)
+- [Time and channel conventions](#time-and-channel-conventions)
+- [Behavior](#behavior)
+- [Derived signals](#derived-signals)
+- [Spikes](#spikes)
+- [Sorted units](#sorted-units)
+- [Exports](#exports)
+- [Files of the analysis app](#files-of-the-analysis-app)
+- [Files of the dataset browser](#files-of-the-dataset-browser)
+- [Stars, notes and tags](#stars-notes-and-tags)
+- [Provenance and run records](#provenance-and-run-records)
+- [Caches and bookkeeping](#caches-and-bookkeeping)
+- [Copies of outputs](#copies-of-outputs)
+- [Other files the apps keep](#other-files-the-apps-keep)
+
+<!-- /toc -->
+
 ## Where files go
 
 Each dataset (recording folder) has an **output folder**:

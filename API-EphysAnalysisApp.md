@@ -2,6 +2,18 @@
 
 Source: [analysis/@EphysAnalysisApp/EphysAnalysisApp.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/EphysAnalysisApp.m), with one file per method in the same folder. The user guide is [Analysis app](Analysis-App).
 
+<!-- toc -->
+**Contents**
+
+- [Opening it](#opening-it)
+- [Tabs](#tabs)
+- [The config model](#the-config-model)
+- [Preferences](#preferences)
+- [Tests](#tests)
+- [Reference](#reference)
+
+<!-- /toc -->
+
 ## Opening it
 
 ```matlab

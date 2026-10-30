@@ -1,5 +1,27 @@
 External analysis toolboxes (Chronux, FieldTrip, kCSD and iCSD, neuroGLM, mTRF) get their data from the **dataset browser**: it cuts the processed outputs around an event, or hands over whole sessions, and small connectors turn the result into the structures each toolbox documents. The connectors only select and re-package: they never change a sample value and never call the toolbox, which is needed only to analyze. The pipeline's own **Export step** writes one format, an **NWB 2** file, for other tools and for archiving ([below](#nwb-2)).
 
+<!-- toc -->
+**Contents**
+
+- [Which route to use](#which-route-to-use)
+- [The browser's connectors](#the-browsers-connectors)
+- [Chronux](#chronux)
+  - [LFP spectrum](#lfp-spectrum)
+  - [Trial-averaged spectrogram](#trial-averaged-spectrogram)
+  - [Spike trains](#spike-trains)
+  - [Spike–field coherence](#spikefield-coherence)
+  - [From the dataset browser](#from-the-dataset-browser)
+- [FieldTrip](#fieldtrip)
+  - [Cutting trials](#cutting-trials)
+  - [Building structures without the browser](#building-structures-without-the-browser)
+- [kCSD and iCSD](#kcsd-and-icsd)
+- [neuroGLM and mTRF](#neuroglm-and-mtrf)
+- [NWB 2](#nwb-2)
+- [Event-organized (epoch) data](#event-organized-epoch-data)
+- [Notes](#notes)
+
+<!-- /toc -->
+
 ## Which route to use
 
 | You want | Use |
