@@ -602,6 +602,8 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `Duration` | `(1,1) double` = `NaN` | SetAccess=protected |  |
 | `AcqDate` | `datetime` = `NaT` | SetAccess=protected |  |
 | `PerFile` | `struct` = `struct([])` | SetAccess=protected | per-file summary; name + numAmplifierSamples at least |
+| `Gaps` | `struct` = `struct('file', {}, 'row', {}, 'samples', {})` | SetAccess=protected | Discontinuities of the acquisition clock that the rows hide (filled by refreshMetadata): the readers number the stored samples 1..N, so a pause or dropped samples leave no trace in the row grid. |
+| `EventsVersion` | = `"2"` | Constant | Version of the digital-event decoding (the rows, polarity and inclusive-row convention every reader's events follow). |
 | `Kind` |  | Abstract, Constant | short reader id, e.g. "intan", "binary", "openephys", "tdt" |
 
 #### Constructor
@@ -615,6 +617,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | Method | Description |
 | --- | --- |
 | [`discoverFiles(obj)`](#ephysreaderdiscoverfiles) | *(abstract)* |
+| [`s = eventFingerprint(obj)`](#ephysreadereventfingerprint) | What the digital events depend on beyond Files, as text. |
 | [`m = metadataStruct(obj)`](#ephysreadermetadatastruct) | The header metadata as one struct. |
 | [`X = readChunkUV(obj, chunk)`](#ephysreaderreadchunkuv) | *(abstract)* |
 | [`data = readData(obj, opts)`](#ephysreaderreaddata) | *(abstract)* |
@@ -707,7 +710,15 @@ Source: [pipeline/@EphysReader/EphysReader.m](https://github.com/dstolz/ephys_an
                      the line's NATIVE name (matlab.lang.makeValidName) ->
                      [k x 2] [t_on t_off] seconds, t = row/Fs (1-based
                      row). EphysDataset renames the lines (LabelField,
-                     LineNames); see EphysDataset.readData.
+                     LineNames); see EphysDataset.readData. The rows
+                     are inclusive: t_on is the first HIGH row (the
+                     onset) and t_off the LAST HIGH row (not the first
+                     low one), so a pulse high for n rows has
+                     t_off - t_on = (n-1)/Fs and lasts n/Fs, and a
+                     one-sample pulse has t_off == t_on. A row r
+                     happened at the continuous time (r-1)/Fs, where
+                     sample k of a signal lies (see
+                     ChronuxDataset.eventOnsets).
     digInNames / digInNativeNames   aligned custom / native line names
                      (the custom name equals the native one when the
                      format has none)
@@ -775,6 +786,27 @@ discoverFiles(obj)
 ```
 
 *Abstract:* declared here; every subclass implements it.
+
+##### EphysReader.eventFingerprint
+
+```matlab
+s = eventFingerprint(obj)
+```
+
+What the digital events depend on beyond Files, as text.
+
+<details><summary>Help text</summary>
+
+```text
+  EphysDataset.digitalEvents adds it to the fingerprint of its
+  cache, so events decoded under another convention or from a
+  replaced data file are read again. The default is the
+  decoding version and the reader class; a reader whose events
+  come from files outside Files (a separate digital-input
+  file) or from reader options extends it.
+```
+
+</details>
 
 ##### EphysReader.eventKey
 
@@ -858,7 +890,10 @@ R = highRuns(x, offset)
 
 ```text
   R = EphysReader.highRuns(x) lists the runs of x > 0 as 1-based
-  row pairs; highRuns(x, OFFSET) adds OFFSET to both, so a long
+  row pairs. The pair is inclusive: [first last] are the first and
+  the LAST HIGH rows (a one-sample pulse is [r r], with zero
+  length as t_off - t_on; its duration is last - first + 1 rows).
+  highRuns(x, OFFSET) adds OFFSET to both, so a long
   line can be decoded one block at a time: take each block's
   runs with its offset (the rows before it) and join them with
   joinRuns. Only logical temporaries are made (1 byte a sample).
@@ -878,7 +913,9 @@ iv = highSegments(x, Fs)
 
 ```text
   Times use the 1-based row index divided by Fs (t = row/Fs), the
-  convention every reader's digital-input events follow.
+  convention every reader's digital-input events follow. Both
+  ends are HIGH rows (inclusive rows, see highRuns): a run of n
+  rows lasts n/Fs, though t_off - t_on is (n-1)/Fs.
 ```
 
 </details>
@@ -1094,6 +1131,7 @@ True where bit BIT (0-based) of the uint16 words W is set.
 | `NotchBandwidth` | = `10` | Constant | Hz: the 3-dB width of Intan's software notch (notchFilter) |
 | `pSplitLayout` | = `[]` | Access=private, Transient | Cached split-format layout (info.rhd header + .dat file map + sample count) so the per-window readers do not re-parse on every chunk. |
 | `pHeaders` | = `[]` | Access=private, Transient | Cached parseIntanHeader structs of the traditional files read so far (block layout for the window reads). |
+| `pNotch` | = `[]` | Access=private, Transient | Each file's software notch, first row and the first row of its run (fileNotch), kept so a window read does not look every header up again. |
 
 #### Constructor
 
@@ -1106,6 +1144,7 @@ True where bit BIT (0-based) of the uint16 words W is set.
 | Method | Description |
 | --- | --- |
 | [`discoverFiles(obj)`](#intanreaderdiscoverfiles) | Inventory the recording folder for the detected layout. |
+| [`s = eventFingerprint(obj)`](#intanreadereventfingerprint) | The decoding version, plus the digital files of a split recording. |
 | [`X = readChunkUV(obj, chunk)`](#intanreaderreadchunkuv) | Read one streaming chunk's amplifier data, in microvolts. |
 | [`data = readData(obj, opts)`](#intanreaderreaddata) | Read amplifier (and optional ADC/aux) data into one struct. |
 | [`E = readDigitalEvents(obj, opts)`](#intanreaderreaddigitalevents) | Digital-input events without reading the amplifier data. |
@@ -1122,6 +1161,7 @@ True where bit BIT (0-based) of the uint16 words W is set.
 
 | Method | Description |
 | --- | --- |
+| [`[first, words] = blockLayout(hdr)`](#intanreaderblocklayout) | Where each signal sits in a data block of a traditional \*.rhd file. |
 | [`nums = channelNumbersFor(nativeNames, where)`](#intanreaderchannelnumbersfor) | Hardware numbers from native names ("A-012" -&gt; 12). |
 | [`tf = claims(folder)`](#intanreaderclaims) | True when FOLDER holds an Intan recording in any layout. |
 | [`fmt = detectFormat(folder)`](#intanreaderdetectformat) | Classify a folder's Intan acquisition file layout. |
@@ -1130,6 +1170,7 @@ True where bit BIT (0-based) of the uint16 words W is set.
 | [`[Y, zf] = notchFilter(X, Fs, fNotch, zi)`](#intanreadernotchfilter) | The software notch filter of Intan's RHD2000 files before version 3.0. |
 | [`n = notchLeadIn(Fs)`](#intanreadernotchleadin) | Samples after which notchFilter has forgotten how it started. |
 | [`hdr = parseIntanHeader(ffn)`](#intanreaderparseintanheader) | Read an Intan \*.rhd header only; stop before data blocks. |
+| [`S = scanTimestamps(ffn, offset, stride, n, step, unsigned)`](#intanreaderscantimestamps) | The acquisition clock of an Intan file: its first stamp, its end and every jump. |
 | [`S = sliceDataBlocks(raw, hdr, signals)`](#intanreaderslicedatablocks) | Split whole data blocks of a traditional \*.rhd file into signals. |
 
 #### Non-public methods
@@ -1187,7 +1228,47 @@ Source: [pipeline/@IntanReader/IntanReader.m](https://github.com/dstolz/ephys_an
   <prefix>_yyMMdd_HHmmss), else a modification time less the data it
   ends: RHX stamps a file when it closes it.
 
+  The rows are the stored samples, numbered on from file to file, so a
+  pause or dropped samples are invisible in them. refreshMetadata
+  checks the acquisition clock instead (the 32-bit sample timestamp of
+  every data block; time.dat of a split recording): a file that does
+  not start where the one before it ended, or a jump between blocks,
+  warns IntanReader:TimestampGap and is listed in Gaps (file, row,
+  samples) and in PerFile (firstTimestamp, endTimestamp, numGaps,
+  gapBefore).
+
   See also EphysReader, EphysDataset, READ_INTAN_RHD2000_FILE_MODIFIED.
+```
+
+</details>
+
+##### IntanReader.blockLayout
+
+```matlab
+[first, words] = blockLayout(hdr)
+```
+
+Where each signal sits in a data block of a traditional \*.rhd file.
+
+Source: [pipeline/@IntanReader/blockLayout.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@IntanReader/blockLayout.m)
+
+<details><summary>Help text</summary>
+
+```text
+  [FIRST, WORDS] = IntanReader.blockLayout(HDR) takes parseIntanHeader's
+  struct and returns, for the signals in the order a block holds them
+  (timestamps, amplifier, aux, supply, temp, adc, digIn, digOut), the
+  number of 16-bit words each takes in a block (WORDS) and the words before
+  it (FIRST). A block holds one 32-bit timestamp per sample (2 words); the
+  amplifier samples channel by channel (spb words each); the aux samples
+  channel by channel (spb/4 each); one supply-voltage word and one
+  temperature word per channel; the ADC samples channel by channel; spb
+  digital-input words (when the file has input lines) and spb
+  digital-output words (when it has output lines). So the digital-input
+  words of block b start at byte
+  HDR.headerBytes + b*HDR.bytesPerBlock + 2*FIRST(7).
+
+  See also IntanReader.sliceDataBlocks, IntanReader.readDigitalEvents.
 ```
 
 </details>
@@ -1257,6 +1338,27 @@ Inventory the recording folder for the detected layout.
   the one "file"; the amplifier sample count comes from the .dat
   file(s) at metadata time (see refreshMetadata / splitLayout).
   AcqDate is the recording start (see startTime).
+```
+
+</details>
+
+##### IntanReader.eventFingerprint
+
+```matlab
+s = eventFingerprint(obj)
+```
+
+The decoding version, plus the digital files of a split recording.
+
+<details><summary>Help text</summary>
+
+```text
+  A split recording lists only info.rhd in Files, but its
+  events come from digitalin.dat (one-file-per-signal) or the
+  board-*.dat files (one-file-per-channel): their names, sizes
+  and modification times are part of the fingerprint, so a
+  replaced digital file is read again. A traditional
+  recording's events are in the files Files lists.
 ```
 
 </details>
@@ -1461,9 +1563,11 @@ Source: [pipeline/@IntanReader/readChunkUV.m](https://github.com/dstolz/ephys_an
   sees the raw count). An empty result ([] or 0x0) means the chunk held no
   amplifier data and should be skipped.
 
-  - "rhd"   chunks read the amplifier data of a whole traditional *.rhd
-            file (microvolts = 0.195*(uint16-32768)) straight from its data
-            blocks (recordingRows: the values READ_INTAN_RHD2000_FILE_MODIFIED
+  - "rhd"   chunks read the amplifier data of a traditional *.rhd file -
+            the chunk's nSamples from its sampleOffset, a whole file or one
+            window of it (streamPlan cuts a big file; microvolts =
+            0.195*(uint16-32768)) - straight from its data blocks
+            (recordingRows: the values READ_INTAN_RHD2000_FILE_MODIFIED
             gives, without decoding the file's other signals). A file
             saved before version 3.0 with the software notch on is
             filtered as part of the recording's stream, from where the
@@ -1583,8 +1687,8 @@ Source: [pipeline/@IntanReader/readDigitalEvents.m](https://github.com/dstolz/ep
   events, rate, sample count and line names readData gives - but decodes
   only the digital inputs, one bounded piece at a time, so memory does not
   grow with the recording:
-    traditional   each file's data blocks are read in batches and only
-                  their digital-input words kept (sliceDataBlocks)
+    traditional   only each data block's digital-input words are read, in
+                  batches (a strided fread, IntanReader.blockLayout)
     split         digitalin.dat, or each line's board-*.dat file, window
                   by window (splitDigitalEvents)
   ProgressFcn(i, nFiles, fileName) is called before each traditional file
@@ -1748,7 +1852,69 @@ Source: [pipeline/@IntanReader/refreshMetadata.m](https://github.com/dstolz/ephy
   tolerate a mid-dataset channel-count change. Dig-in channel counts follow
   the first-file policy used by intan2matlab (later extra lines ignored).
 
+  The acquisition clock is checked too (IntanReader.scanTimestamps): each
+  file's first timestamp and the one it should be followed by are kept in
+  PerFile (firstTimestamp, endTimestamp), a file that does not start where
+  the one before it ended gives PerFile.gapBefore (samples; 0 when it
+  does, NaN for the first), and jumps between the data blocks of a file
+  give PerFile.numGaps. Every jump also warns IntanReader:TimestampGap
+  and is listed in the reader's Gaps (file, row, samples): the rows
+  are read as contiguous whatever the clock did, so a pause shows in no
+  other time. A split recording's time.dat is checked the same way.
+
   See also IntanReader.parseIntanHeader, EphysDataset.readData.
+```
+
+</details>
+
+##### IntanReader.scanTimestamps
+
+```matlab
+S = scanTimestamps(ffn, offset, stride, n, step, unsigned)
+```
+
+The acquisition clock of an Intan file: its first stamp, its end and every jump.
+
+Source: [pipeline/@IntanReader/scanTimestamps.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@IntanReader/scanTimestamps.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ffn` | `(1,1) string` | *(required)* |  |
+| `offset` | `(1,1) double` | *(required)* |  |
+| `stride` | `(1,1) double` | *(required)* |  |
+| `n` | `(1,1) double` | *(required)* |  |
+| `step` | `(1,1) double` | *(required)* |  |
+| `unsigned` | `(1,1) logical` | `false` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  S = IntanReader.scanTimestamps(FFN, OFFSET, STRIDE, N, STEP) reads the
+  32-bit sample timestamps RHX and the RHD2000 Interface count on through
+  a recording. The N stamps sit at byte OFFSET + k*STRIDE of the file FFN
+  (k = 0..N-1) and each should be STEP more than the one before:
+    traditional *.rhd   the first int32 of each data block - OFFSET the
+                        header size, STRIDE the bytes per block, STEP the
+                        samples per block
+    split time.dat      every int32 of the file - OFFSET 0, STRIDE 4, STEP 1
+  S = IntanReader.scanTimestamps(..., UNSIGNED) with UNSIGNED true reads
+  the stamps of a file before version 1.2 as uint32 for S.first / S.end.
+  S has
+    first    the first stamp
+    end      the stamp the next file should start at: the last stamp + STEP
+    index    0-based number of each stamp that does not follow the one
+             before by STEP (the block, or the sample, after a jump)
+    jumps    how far each is from where it should be, in samples: positive
+             = samples missing, negative = the clock went back
+
+  Only the first and the last stamp are read when the file spans exactly
+  the samples it holds (the usual case, so a scan costs two reads). A
+  file that does not is read stamp by stamp, a strided fread of 4 bytes a
+  block, a million blocks at a time, to find where. The stamps are
+  compared modulo 2^32, so the signed 32-bit count wrapping after
+  2^31 samples is no jump.
+
+  See also IntanReader.refreshMetadata, IntanReader.parseIntanHeader.
 ```
 
 </details>
@@ -1905,30 +2071,33 @@ Source: [pipeline/@IntanReader/streamPlan.m](https://github.com/dstolz/ephys_ana
   regardless of the on-disk layout. Each element is read with
   EphysDataset.readChunkUV.
 
-  For the traditional embedded-data format each *.rhd file is one chunk (the
-  long-standing one-file-in-memory invariant). For the split formats
-  (one-file-per-signal / one-file-per-channel) the single big amplifier .dat is
-  carved into fixed-size sample windows so peak memory stays bounded just as it
-  does for the per-file traditional path; a leftover last window shorter
-  than one second joins the one before it (EphysReader.planWindows), so no
-  chunk is too short to filter.
+  Every chunk is a bounded window, so peak memory does not grow with the
+  size of a file. For the traditional embedded-data format each *.rhd file
+  is cut into windows of at most MaxChunkSamples (a file that is smaller is
+  one chunk, as before; a window never crosses a file boundary); for the
+  split formats (one-file-per-signal / one-file-per-channel) the single big
+  amplifier .dat is carved into windows the same way. A leftover last
+  window shorter than one second joins the one before it
+  (EphysReader.planWindows), so no chunk is too short to filter.
 
   Options
   -------
     Files            (1,:) string  subset/order of *.rhd files (traditional
                      only; ignored for split formats, which have one data set).
-    MaxChunkSamples  (1,1) double  cap on samples per split chunk (default:
+    MaxChunkSamples  (1,1) double  cap on samples per chunk (default:
                      a memory-budget-derived size, ~250 MB of double).
 
   Fields per element
   ------------------
     kind          "rhd" | "split"
-    name          display label (file name, or "samples a-b")
+    name          display label (the file name, "<file> samples a-b" for a
+                  window of a file cut in several, or "samples a-b")
     file          full path to the *.rhd file ("" for split chunks)
     sampleOffset  0-based recording-global offset of the chunk's first
                   sample: for rhd chunks the samples of the files before it
                   in the recording (all files, chronological), whatever
-                  Files lists; NaN for a file the header parse did not see
+                  Files lists, plus the window's offset in its file; NaN
+                  for a file the header parse did not see
     nSamples      amplifier samples in this chunk (NaN if header not parsed)
 
   See also EphysDataset.readChunkUV, EphysDataset.toBin, EphysDataset.readSplitWindow.
@@ -2288,6 +2457,7 @@ Write a validated recording.json into FOLDER.
 | Method | Description |
 | --- | --- |
 | [`discoverFiles(obj)`](#openephysreaderdiscoverfiles) | Pick node, stream and recordings; list their files. |
+| [`s = eventFingerprint(obj)`](#openephysreadereventfingerprint) | The decoding version and the options that choose the events. |
 | [`X = readChunkUV(obj, chunk)`](#openephysreaderreadchunkuv) |  |
 | [`data = readData(obj, opts)`](#openephysreaderreaddata) | The whole recording as the universal data struct (EphysReader). |
 | [`E = readDigitalEvents(obj, opts)`](#openephysreaderreaddigitalevents) | TTL intervals of every recording, from the event files only. |
@@ -2305,12 +2475,15 @@ Write a validated recording.json into FOLDER.
 | [`tf = claims(folder)`](#openephysreaderclaims) | True for an Open Ephys session folder or a part folder. |
 | [`[aux, auxFs] = decimateHeldAux(aux, Fs)`](#openephysreaderdecimateheldaux) | AUX at Fs/4 when every channel holds each value for 4 rows. |
 | [`folders = findRecordingFolders(root, recursive, options, files)`](#openephysreaderfindrecordingfolders) | Session folders (or part folders in "separate" mode). |
+| [`g = gapList(parts, Fs)`](#openephysreadergaplist) | The Gaps of a dataset: dropped samples in each recording, a pause between recordings. |
 | [`o = modeOptions(options)`](#openephysreadermodeoptions) | The OpenEphys reader options with defaults filled in. |
 | [`folders = partFolders(session, options)`](#openephysreaderpartfolders) | The session itself (one recording) or its part folders. |
 | [`names = partNames(leaf, parts)`](#openephysreaderpartnames) | Part folder names: the leaf with its GUI timestamp replaced by each start. |
+| [`s = partStreams(inv, part)`](#openephysreaderpartstreams) | The streams of one recording: its own (Binary), else the node's. |
 | [`s = pickStream(streams, want, session)`](#openephysreaderpickstream) | The named stream, else the one with the most headstage channels. |
 | [`[node, inv, stream, parts] = resolve(session, options, selection)`](#openephysreaderresolve) | Node, inventory, stream and (detailed) recordings of a session. |
 | [`[session, selection] = sessionOf(folder)`](#openephysreadersessionof) | Session folder of FOLDER ("" if none) and a part folder's selection. |
+| [`why = streamDiff(a, b)`](#openephysreaderstreamdiff) | How two streams' layouts differ ("" when they do not). |
 
 #### Non-public methods
 
@@ -2327,7 +2500,7 @@ Write a validated recording.json into FOLDER.
 | `iv = oeIntervals(ev, runs, nRows, nLines, where)` | private folder | TTL edges -&gt; [on off] rows (1-based, within one recording) per line. |
 | `inv = oeInventory(node)` | private folder | Experiments, recordings and continuous streams of one Record Node. |
 | `nodes = oeNodes(session)` | private folder | The Open Ephys Record Nodes of a session folder and their formats. |
-| `P = oePartDetails(inv, part, stream, ordinal)` | private folder | Sample count, stored-sample runs, start time and files of one recording. |
+| `P = oePartDetails(inv, part, stream, ordinal, eventStream)` | private folder | Sample count, stored-sample runs, start time and files of one recording. |
 | `ev = oeReadEvents(format, P, stream)` | private folder | TTL edges of one recording of a stream. |
 | `X = oeReadRows(format, P, r0, n, chanIdx)` | private folder | Raw int16 samples of one recording: rows r0..r0+n-1, stream channels CHANIDX. |
 | `[fid, nRec] = openContinuous(file)` | Hidden, Static | Open a .continuous file (little-endian headers) and count its whole records. |
@@ -2338,6 +2511,7 @@ Write a validated recording.json into FOLDER.
 | `rel = relativeTo(base, files)` | Hidden, Static | FILES relative to BASE (with ".." for a part folder's session files). |
 | `n = totalSamples(obj)` | private |  |
 | `warnLayout(obj)` | private | One warning per recording boundary (concatenate) and per recording with gaps. |
+| `warnOtherTTL(obj)` | private | TTL folders of other streams that are not read, listed once. |
 
 #### Method details
 
@@ -2405,6 +2579,21 @@ Source: [pipeline/@OpenEphysReader/OpenEphysReader.m](https://github.com/dstolz/
                 warning, when there are several)
     Stream      continuous stream name ("" = the one with the most
                 headstage channels, with a warning when several have them)
+    EventStream name of another stream to read the TTL lines from ("" =
+                the stream's own; Binary only). Neuropixels data often
+                has its TTLs on an NI-DAQ stream, which the default
+                does not read - it warns OpenEphysReader:TTLOtherStream
+                and lists those TTL folders. A stream is named by its
+                folder name ("NI-DAQmx-103.PXIe-6341"), its stream name
+                or the part of the folder name after the processor
+                ("PXIe-6341"). The events' sample numbers count that
+                stream's own clock, so each event is put on the
+                continuous stream's through the timestamps.npy of
+                both (seconds on the session's synchronized clock;
+                both streams must be synchronized in the GUI).
+    Every recording of a dataset must have the same channels and rate
+    in its own structure.oebin: OpenEphysReader:RecordingsDiffer
+    otherwise ("separate" reads each recording on its own).
 
   Samples are read as stored: a recording's rows are its stored samples
   (dropped samples are not zero-filled; a warning lists the gaps), and
@@ -2462,6 +2651,23 @@ discoverFiles(obj)
 
 Pick node, stream and recordings; list their files.
 
+##### OpenEphysReader.eventFingerprint
+
+```matlab
+s = eventFingerprint(obj)
+```
+
+The decoding version and the options that choose the events.
+
+<details><summary>Help text</summary>
+
+```text
+  Which Record Node, stream and event stream are read decides the
+  events, and they are not in Files.
+```
+
+</details>
+
 ##### OpenEphysReader.findRecordingFolders
 
 ```matlab
@@ -2485,6 +2691,26 @@ Session folders (or part folders in "separate" mode).
   In "separate" mode a session with several recordings is
   replaced by its part folders, which are created as needed.
   FILES is listTree(ROOT, RECURSIVE), when the caller has it.
+```
+
+</details>
+
+##### OpenEphysReader.gapList
+
+```matlab
+g = gapList(parts, Fs)
+```
+
+The Gaps of a dataset: dropped samples in each recording, a pause between recordings.
+
+<details><summary>Help text</summary>
+
+```text
+  One element (file, row, samples) per run break inside a
+  recording (row: the first stored row after it; samples: the
+  sample numbers missing) and, for each recording after the
+  first, the wall-clock time between the end of the one before
+  and its start, in samples (row: its first row).
 ```
 
 </details>
@@ -2538,6 +2764,14 @@ Part folder names: the leaf with its GUI timestamp replaced by each start.
 ```
 
 </details>
+
+##### OpenEphysReader.partStreams
+
+```matlab
+s = partStreams(inv, part)
+```
+
+The streams of one recording: its own (Binary), else the node's.
 
 ##### OpenEphysReader.pickStream
 
@@ -2642,6 +2876,14 @@ S = storageFormat(obj)
 ```
 
 int16 samples; each headstage channel's bit_volts (uV per unit).
+
+##### OpenEphysReader.streamDiff
+
+```matlab
+why = streamDiff(a, b)
+```
+
+How two streams' layouts differ ("" when they do not).
 
 ##### OpenEphysReader.streamPlan
 

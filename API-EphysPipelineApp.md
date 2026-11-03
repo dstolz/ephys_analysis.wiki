@@ -192,6 +192,8 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `TabList` | `matlab.ui.container.Tab` | tabs in strip order |
 | `TabButtons` | `matlab.ui.control.Button` | colored status strip (one per tab) |
 | `TabMarks` | `matlab.ui.container.Panel` | selected-tab underline (one per tab) |
+| `TabState` | `(1,:) string` = `string.empty(1, 0)` | each tab's status: off / ok / warn / error / busy / neutral (syncTabStrip) |
+| `TabReason` | `(1,:) string` = `string.empty(1, 0)` | why, one text per tab (showTabReason says the selected one's) |
 
 **Menu bar**
 
@@ -200,6 +202,8 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | Property | Type / default | Description |
 | --- | --- | --- |
 | `AutoScanMenu` | `matlab.ui.container.Menu` | check item: scan the last config's project at startup (startupScan) |
+| `ConfirmRunMenu` | `matlab.ui.container.Menu` | check item: ask before a run (the preference ConfirmRun, confirmRun) |
+| `ShortcutsFig` | = `[]` | the Help &gt; Keyboard shortcuts and right-click menus window (onShowShortcuts) |
 | `DatasetMenu` | `matlab.ui.container.Menu` | chooses the active dataset (selectDataset) |
 | `DatasetTickedItems` | `matlab.ui.container.Menu` | top of the menu: the ticked datasets (UserData = dataset index) |
 | `DatasetAllMenu` | `matlab.ui.container.Menu` | "All datasets" submenu |
@@ -260,6 +264,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `OERecordingsDropDown` | `matlab.ui.control.DropDown` | Acquisition.OpenEphys.Recordings |
 | `OERecordNodeField` | `matlab.ui.control.EditField` | Acquisition.OpenEphys.RecordNode ("" = automatic) |
 | `OEStreamField` | `matlab.ui.control.EditField` | Acquisition.OpenEphys.Stream ("" = automatic) |
+| `OEEventStreamField` | `matlab.ui.control.EditField` | Acquisition.OpenEphys.EventStream ("" = the continuous stream's own) |
 | `TDTStreamDropDown` | `matlab.ui.control.DropDown` | Acquisition.TDT.Stream (editable; "automatic" = "") |
 | `TDTGainField` | `matlab.ui.control.EditField` | Acquisition.TDT.GainToMicrovolts ("" = automatic, NaN) |
 | `TDTStatusLabel` | `matlab.ui.control.Label` | the stream the active block reads |
@@ -275,6 +280,8 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `AutoTagCheckBox` | `matlab.ui.control.CheckBox` | Project.AutoTag |
 | `AutoTagField` | `matlab.ui.control.EditField` | Project.NewDatasetTags, comma-separated (onAutoTags) |
 | `AutoTagButton` | `matlab.ui.control.Button` | Choose...: the tag dialog over them (onAutoTags "choose") |
+| `ProjectEmptyPanel` | `matlab.ui.container.Panel` | the card shown in place of the datasets table until a project is scanned |
+| `ProjectEmptyButtons` | `matlab.ui.control.Button` | its two buttons (styled in buildUI) |
 | `ToolsScopeDropDown` | `matlab.ui.control.DropDown` | ItemsData "active" \| "ticked" (toolTargets) |
 | `ToolsTargetLabel` | `matlab.ui.control.Label` | names what the buttons open (syncToolsPanel) |
 
@@ -330,6 +337,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `ArtRefExcludeField` | `matlab.ui.control.EditField` | active dataset's channels left out of the reference |
 | `ArtRefWCAREstimateDropDown` | `matlab.ui.control.DropDown` | Reference.WCAR_Estimate (Mode "wcar") |
 | `ArtRefWCARQAutoCheckBox` | `matlab.ui.control.CheckBox` | WCAR_Q NaN = automatic |
+| `ArtCommonModeUnrefCheckBox` | `matlab.ui.control.CheckBox` | Artifacts.CommonModeUnreferenced |
 | `ArtFillDropDown` | `matlab.ui.control.DropDown` | what replaces the artifact samples |
 | `ArtProbeOrderCheckBox` | `matlab.ui.control.CheckBox` | plot / table in probe order (syncArtProbeControls) |
 | `ArtMarkButton` | `matlab.ui.control.StateButton` | Mark artifacts: drag over the plot to mark a manual period |
@@ -435,6 +443,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 
 | Property | Type / default | Description |
 | --- | --- | --- |
+| `SpkThresholdLabel` | `matlab.ui.control.Label` | "Threshold (x noise MAD)", follows the method |
 | `SpkThreshScopeDropDown` | `matlab.ui.control.DropDown` | Spikes.ThresholdScope |
 | `SpkCoincModeDropDown` | `matlab.ui.control.DropDown` | Spikes.Coincidence: remove / tag / none |
 | `SpkCoincRadiusField` | `matlab.ui.control.NumericEditField` | Spikes.CoincidenceRadiusUm |
@@ -472,13 +481,14 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | Property | Type / default | Description |
 | --- | --- | --- |
 | `FlowViewDropDown` | `matlab.ui.control.DropDown` | every parameter \| data-flow overview (a preference) |
+| `FlowDirectionDropDown` | `matlab.ui.control.DropDown` | top to bottom \| left to right (a preference) |
 | `FlowHideCheckBox` | `matlab.ui.control.CheckBox` | Hide unused (a preference) |
 | `FlowHighlight` | `struct` = `struct('Control', {}, 'Saved', {})` | Controls a click in the Diagram marked, with the look to put back (onFlowNavigate / clearFlowHighlight). |
 | `FlowZoom` | `struct` = `struct()` | The zoom each Diagram view was left in (a field per view: overview, detail_tree, detail_steps), handed back to its page on a redraw (onFlowNavigate / refreshFlowChart, flowZoom). |
 
 **Run tab**
 
-`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunKSAtOnceLabel`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunAnalysisCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunTransferBrowseButton`, `RunSelectionLabel`, `RunValidateButton`, `RunPlanButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`, `RunDiagramPanel`, `RunMonitorNote`
+`RunBehaviorCheckBox`, `RunArtifactsCheckBox`, `RunSortingCheckBox`, `RunKSAtOnceLabel`, `RunSignalsCheckBox`, `RunSpikesCheckBox`, `RunExportCheckBox`, `RunAnalysisCheckBox`, `RunParallelCheckBox`, `RunMaxWorkersField`, `RunTransferBrowseButton`, `RunSelectionLabel`, `RunValidateButton`, `RunButton`, `RunDryButton`, `RunCancelButton`, `RunIssuesTable`, `RunOverallText`, `RunStepBar`, `RunStepText`, `RunStepLabel`, `RunResultsTable`, `RunLogArea`, `RunKSLabel`, `RunDiagramPanel`, `RunMonitorNote`
 
 | Property | Type / default | Description |
 | --- | --- | --- |
@@ -492,6 +502,8 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `RunTransferIfExistsDropDown` | `matlab.ui.control.DropDown` | Transfer.IfExists: "version" \| "overwrite" \| "skip" |
 | `RunTransferHashCheckBox` | `matlab.ui.control.CheckBox` | Transfer.Verify "hash" |
 | `RunAnalysisCopyCheckBox` | `matlab.ui.control.CheckBox` | AnalysisCopy.Enabled |
+| `RunPlanButton` | `matlab.ui.control.Button` | Show plan |
+| `RunBanner` | `matlab.ui.control.Label` | red: Sorting.DryRun is ticked (syncRunBanner) |
 | `RunOverallBar` | `matlab.ui.container.GridLayout` | see setRunBar |
 | `RunTimeLabel` | `matlab.ui.control.Label` | the time left and elapsed, beside RunStepLabel (onPipelineProgress) |
 | `RunKSStopRunsButton` | `matlab.ui.control.Button` | stop running sorting runs (onStopKSRuns) |
@@ -546,6 +558,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `KSRuns` | `struct` = `EphysPipeline.emptyRuns()` | Background Kilosort4 runs awaiting completion + the polling timer. |
 | `KSQueue` | `struct` = `struct('Name', {}, 'dataset', {}, 'prepared', {}, 'root', {})` | Runs whose files are written, waiting for the monitor to start them when a slot frees (queueKSRun): the dataset, the prepared result and the root of the project it was queued in (keepKSRuns keeps it there). |
 | `KSMonitorTimer` | = `[]` |  |
+| `KSPolling` | `(1,1) logical` = `false` | pollKSRuns is under way: a timer tick that comes in meanwhile does nothing |
 | `Transfers` | `OutputTransfer` = `OutputTransfer.empty(1, 0)` | Output transfers (OutputTransfer) the Run tab follows: each Run's copies of its outputs, until they are done (followTransfer), the timer that polls them, and the rate history of their progress row. |
 | `TransferMonitorTimer` | = `[]` |  |
 | `TransferRateHistory` | `(:,2) double` = `zeros(0, 2)` | [seconds bytes] samples (showTransferProgress) |
@@ -764,14 +777,24 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`tf = projectAtRoot(obj, root)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/projectAtRoot.m) | Whether the scanned project is the one under ROOT. |
 | [`tf = refuseWhileRunning(obj, what)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refuseWhileRunning.m) | Refuse an action that changes the datasets a run holds. |
 | [`runPipeline(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/runPipeline.m) | Run the pipeline (all enabled steps, or Steps=...) on the Run tab. |
+| [`choice = confirmRun(obj, steps, n)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/confirmRun.m) | Before a run, ask "Run &lt;steps&gt; on &lt;n&gt; datasets?": Run, Show plan or Cancel. |
+| [`alertFailedDatasets(obj, R)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/alertFailedDatasets.m) | End a run that had failures: which datasets failed and why, and a way to the results and the log. |
+| [`reportFailure(obj, title, action, subject, cause, tryText, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/reportFailure.m) | Tell the user an action failed, in the apps' one wording, and keep it in a log. |
+| [`alertNoProject(obj, title)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/alertNoProject.m) | Say there is no project yet, in the apps' one wording, with a button to the Project tab. |
+| [`onIssueActivated(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onIssueActivated.m) | A double-click on a row of the Run tab's issues table: go to the setting it is about. |
+| [`[ok, tab] = openSetting(obj, target)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/openSetting.m) | Show the setting(s) named by TARGET: their tab, scrolled into view, focused and highlighted. |
+| [`syncRunBanner(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncRunBanner.m) | Show the Run tab's red banner while the Sorting tab's "Dry run" box is ticked. |
+| [`showTabReason(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showTabReason.m) | Say in the status bar why the selected tab is amber or red. |
+| [`syncProjectEmptyState(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/syncProjectEmptyState.m) | Show the "No project is loaded yet" card until a project is scanned, the datasets table after. |
+| [`onShowShortcuts(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onShowShortcuts.m) | Help &gt; Keyboard shortcuts and right-click menus: a small window that lists them. |
 | [`onPipelineProgress(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onPipelineProgress.m) | Update the Run-tab bars, results and diagram from an EphysPipeline event. |
 | [`onRunStep(obj, step)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onRunStep.m) | Run one step (even if it is disabled in the config). |
-| [`onCancelRun(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCancelRun.m) | Ask the running pipeline to stop at the next boundary. |
+| [`onCancelRun(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onCancelRun.m) | Ask the running pipeline to stop at its next progress report (after the current dataset). |
 | [`onParallelControlsChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onParallelControlsChanged.m) | A Run-tab parallel control changed: the worker |
 | [`onValidate(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onValidate.m) | Validate the working config and show the issues on the Run tab. |
 | [`showIssues(obj, issues)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showIssues.m) | Fill the Run-tab issues table. |
 | [`showRunResults(obj, T)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showRunResults.m) | Fill the Run tab's results table with a plan or a run's results T. |
-| [`onPlan(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onPlan.m) | Show what a run would do (writes nothing) on the Run tab. |
+| [`onPlan(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onPlan.m) | Show what a run would do (writes nothing) on the Run tab: the Show plan button. |
 | [`refreshStepPlan(obj, step)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/refreshStepPlan.m) | Fill a step tab's targets table from the pipeline plan. |
 | [`runLog(obj, fmt, varargin)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/runLog.m) | Append a timestamped line to the Run-tab log. |
 | [`setRunBar(~, bar, frac)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/setRunBar.m) | Show FRAC (0..1) on a Run-tab progress bar (two weighted columns). |
@@ -907,7 +930,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onReferenceExcludeEdited(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onReferenceExcludeEdited.m) | Set the active dataset's channels left out of the |
 | [`onSuggestBadChannels(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSuggestBadChannels.m) | Suggest the active dataset's bad channels: a noise |
 | [`onBadChannelsEdited(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onBadChannelsEdited.m) | Set the active dataset's bad channels from the |
-| [`onClearManualArtifacts(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onClearManualArtifacts.m) | Remove the active dataset's manual periods (manifest too). |
+| [`onClearManualArtifacts(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onClearManualArtifacts.m) | Remove the active dataset's manual periods (manifest too), after a confirmation. |
 | [`showArtifactView(obj, span)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/showArtifactView.m) | Read the signal around one detected artifact, or a stretch of the recording, and draw it. |
 | [`drawArtifactView(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/drawArtifactView.m) | Draw one detected artifact, or a stretch: what a run removes and keeps. |
 | [`tf = onArtViewInput(obj, kind, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onArtViewInput.m) | The Artifacts tab's plot: scale it, shade it, move a bound, mark a period. |
@@ -1048,7 +1071,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onSaveFlowChart(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onSaveFlowChart.m) | Write the Flow tab's chart as a standalone .html file. |
 | [`onOpenFlowChartInBrowser(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onOpenFlowChartInBrowser.m) | Write the Flow tab's chart to a temp file and open it in the default browser. |
 | [`onFlowViewChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onFlowViewChanged.m) | Redraw the Diagram in the view just picked. |
-| [`onFlowLayoutChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onFlowLayoutChanged.m) | Redraw the Diagram in the layout just picked. |
+| [`onFlowLayoutChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onFlowLayoutChanged.m) | Redraw the Diagram in the layout or direction just picked. |
 | [`onFlowNavigate(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onFlowNavigate.m) | Open the setting a box in the Diagram draws. |
 | [`ctrls = flowNavControls(obj, target)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/flowNavControls.m) | The controls one Diagram box stands for. |
 | [`clearFlowHighlight(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/clearFlowHighlight.m) | Put back the look of the controls a Diagram click marked. |
@@ -1124,7 +1147,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`onTableSorted(obj, id, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onTableSorted.m) | Remember a header click in sortable table ID (its DisplayDataChangedFcn). |
 | [`onTableSortMenu(obj, menu, id)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onTableSortMenu.m) | Build sortable table ID's context menu as it opens. |
 | [`clearTableSort(obj, id)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/clearTableSort.m) | Forget sortable table ID's sort and show its rows in the app's own order. |
-| [`onClose(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onClose.m) | Ask about unsaved changes, stop background work, persist prefs, close. |
+| [`onClose(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/onClose.m) | Ask about unsaved changes, stop background work, persist prefs, close. |
 | [`stopTimers(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/stopTimers.m) | Stop and delete the app's timers: the Kilosort4 monitor, the |
 | [`setStatus(obj, message, hint)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/setStatus.m) | Update the bottom status bar. MESSAGE describes the last action or |
 | [`hint = suggestNextStep(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipelineApp/suggestNextStep.m) | Next useful action from the project / config state. |

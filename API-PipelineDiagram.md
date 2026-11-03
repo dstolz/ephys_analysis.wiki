@@ -20,6 +20,7 @@ html = PipelineDiagram.detail(cfg, ds, Layout="steps");   % every parameter, for
 - [Method details](#method-details)
   - [PipelineDiagram.PipelineDiagram](#pipelinediagrampipelinediagram)
   - [PipelineDiagram.detail](#pipelinediagramdetail)
+  - [PipelineDiagram.manifest](#pipelinediagrammanifest)
   - [PipelineDiagram.overview](#pipelinediagramoverview)
   - [PipelineDiagram.zoomFrame](#pipelinediagramzoomframe)
 
@@ -36,14 +37,27 @@ html = PipelineDiagram.detail(cfg, ds, Layout="steps");   % every parameter, for
 | Method | Description |
 | --- | --- |
 | [`[html, summary] = detail(cfg, d, opts)`](#pipelinediagramdetail) | The pipeline diagram with every parameter, as a standalone HTML page. |
+| [`[html, summary, model] = manifest(src, opts)`](#pipelinediagrammanifest) | A dataset manifest as a flow chart: what was done to the recording, at four levels of detail. |
 | [`[html, summary, model] = overview(cfg, d, opts)`](#pipelinediagramoverview) | The pipeline diagram's overview: how data flows through the steps, as a standalone HTML page. |
-| [`z = zoomFrame(key, initial)`](#pipelinediagramzoomframe) | The diagram pages' zoom and pan: a viewport, its buttons and script. |
+| [`z = zoomFrame(key, initial, anchor)`](#pipelinediagramzoomframe) | The diagram pages' zoom and pan: a viewport, its buttons and script. |
 
 #### Non-public methods
 
 | Method | Access | Description |
 | --- | --- | --- |
 | `[units, detected, what] = figureUse(acfg)` | private folder | What the Analysis step's figures read, and a line on them (overview, detail). |
+| `s = gridCSS()` | private folder | The rules of a grid diagram's page: its legend, boxes, files, arrows and tracing. |
+| `h = gridEdgeSVG(e, nameOf)` | private folder | One arrow: its path with rounded corners, a head on its target and |
+| `s = gridEsc(s)` | private folder | HTML-escape, then typeset the ASCII arrows / comparisons / units. |
+| `s = gridFit(s, maxW, px)` | private folder | S, cut short with an ellipsis if it is wider than MAXW. |
+| `[N, E] = gridHide(N, E)` | private folder | Drop the disabled steps, the files not written, the arrows not |
+| `h = gridJoin(parts)` | private folder | Concatenate a cell array of HTML strings. |
+| `h = gridNodeSVG(n)` | private folder | One box (with its badge and text) and the files hung under it. |
+| `[N, E, W, H] = gridPlace(N, E, opts)` | private folder | Size the boxes, put them on the grid and route the arrows. |
+| `w = gridTextWidth(s, px)` | private folder | Rough width of S in Segoe UI at PX pixels (a little generous). |
+| `s = gridTraceJS()` | private folder | Hovering (or focusing) a box lights its arrows and the boxes at their other ends. |
+| `out = gridWrap(lines, maxW, px)` | private folder | Break each line at spaces to fit MAXW pixels (at PX font size); |
+| `[C, E] = manifestCards(m, defaultProbe)` | private folder | What PipelineDiagram.manifest draws of a decoded manifest M. |
 
 #### Method details
 
@@ -74,7 +88,11 @@ Source: [pipeline/@PipelineDiagram/PipelineDiagram.m](https://github.com/dstolz/
   (data-nav); in the app a click opens them, in a saved page the boxes
   are plain.
 
-  See also EphysPipelineApp, EphysPipelineConfig, EphysPipeline.
+  PipelineDiagram.manifest draws a dataset's manifest in the same way: what
+  was done, where the others draw what a config would do. The manifest
+  viewer's Flow chart tab shows it (ManifestViewerApp).
+
+  See also EphysPipelineApp, EphysPipelineConfig, EphysPipeline, ManifestViewerApp.
 ```
 
 </details>
@@ -98,6 +116,7 @@ Source: [pipeline/@PipelineDiagram/detail.m](https://github.com/dstolz/ephys_ana
 | --- | --- | --- | --- |
 | `Layout` | `(1,1) string` | `"tree"` | `mustBeMember(opts.Layout, ["tree" "steps"])` |
 | `HideUnused` | `(1,1) logical` | `false` |  |
+| `Direction` | `(1,1) string` | `"vertical"` | `mustBeMember(opts.Direction, ["vertical" "horizontal"])` |
 
 <details><summary>Help text</summary>
 
@@ -136,7 +155,8 @@ Source: [pipeline/@PipelineDiagram/detail.m](https://github.com/dstolz/ephys_ana
   for each step that reads the recording, each from the recording box,
   then the steps hung from another step's output -- Sorting and Signals
   from the artifact periods too -- as downstream trees, each under the box
-  it reads), as Layout says.
+  it reads), as Layout says. Direction="horizontal" draws each tree from
+  left to right instead of from top to bottom, one under the other.
 
   Each box names the control(s) that set what it shows (its node target,
   written into the page as data-nav). In the app a click on a box sends
@@ -144,12 +164,90 @@ Source: [pipeline/@PipelineDiagram/detail.m](https://github.com/dstolz/ephys_ana
   the boxes are plain, because only the app calls the page's setup().
 
   The page draws in a viewport it zooms and pans (zoomFrame), opening at
-  100%. SUMMARY is a one-line description.
+  100% (left to right, from the recording at its left edge). SUMMARY is a
+  one-line description.
 
   See also PipelineDiagram.overview, PipelineDiagram.zoomFrame,
   EphysPipelineApp.flowChartHTML, EphysDataset.deriveSignals,
   EphysDataset.detectSpikes, EphysDataset.detectArtifacts,
   EphysDataset.runKilosort.
+```
+
+</details>
+
+##### PipelineDiagram.manifest
+
+```matlab
+[html, summary, model] = manifest(src, opts)
+```
+
+A dataset manifest as a flow chart: what was done to the recording, at four levels of detail.
+
+Source: [pipeline/@PipelineDiagram/manifest.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@PipelineDiagram/manifest.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `src` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Level` | `(1,1) string` | `"outputs"` | `mustBeMember(opts.Level, ["steps" "outputs" "settings" "parameters"])` |
+| `Direction` | `(1,1) string` | `"vertical"` | `mustBeMember(opts.Direction, ["vertical" "horizontal"])` |
+| `HideNotRun` | `(1,1) logical` | `false` |  |
+| `DefaultProbeFile` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [HTML, SUMMARY, MODEL] = PipelineDiagram.manifest(SRC) draws how the
+  outputs of one dataset were made, as a standalone HTML page. SRC is a
+  decoded manifest struct, an EphysDataset, a <Name>_manifest.json file or
+  the recording folder that holds one. It is the manifest viewer's Flow chart
+  tab (ManifestViewerApp), and works without it:
+
+    writelines(PipelineDiagram.manifest(ds), "flowchart.html");
+
+  Where PipelineDiagram.overview and .detail draw what a config would do, this
+  draws what the manifest says was done. The inputs (the behavior session,
+  the recording, the probe map) are on top, then a box per step with the
+  files it wrote hung under it. An arrow runs from each input or output to
+  every step that reads it, in the color of what it leaves. An arrow is
+  dashed when the reader's record says it did not read it, and a step that
+  has not run is faded, with the arrows into it.
+
+  The page's buttons switch between the levels of detail. All four are in
+  the page, so a saved file has them too:
+    steps       the major steps and whether each ran
+    outputs     and the files written, with what came of each step
+    settings    and the settings that decide the result, in words
+    parameters  and every value the manifest holds about each step
+  Others switch its direction, top to bottom or left to right, also both
+  in the page.
+
+  Each level is laid out on its own for the size its boxes come to, on the
+  same grid (gridPlace, as PipelineDiagram.overview): no box overlaps another
+  and no arrow runs through one, the rows follow the flow of the data, and
+  the arrows are ordered to cross as little as they can. A box's badge
+  checks its file on disk now.
+
+  Options:
+    Level             the level the page opens on, "outputs" by default
+    Direction         the direction it opens in, "vertical" (top to bottom,
+                      the default) or "horizontal" (left to right)
+    HideNotRun        leave out the steps not run and the arrows not read
+    DefaultProbeFile  the probe a dataset without its own is used with
+
+  SUMMARY is a one-line description. MODEL holds the geometry of each level
+  in each direction, for tests: levels(k).name, .direction, .width, .height,
+  .nodes (id, title, rect [x y w h], the box and the files hung under it) and
+  .edges (from, to, on, dim, points, a [n x 2] polyline ending on the side of
+  the target box its arrows enter).
+
+  Errors: PipelineDiagram:manifest:Unreadable (a file that is not a readable
+  manifest), ManifestViewerApp:NotFound (no such file or folder).
+
+  See also ManifestViewerApp, ManifestText, EphysDataset.writeManifest,
+  PipelineDiagram.overview, PipelineDiagram.zoomFrame.
 ```
 
 </details>
@@ -172,6 +270,7 @@ Source: [pipeline/@PipelineDiagram/overview.m](https://github.com/dstolz/ephys_a
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `HideUnused` | `(1,1) logical` | `false` |  |
+| `Direction` | `(1,1) string` | `"vertical"` | `mustBeMember(opts.Direction, ["vertical" "horizontal"])` |
 
 <details><summary>Help text</summary>
 
@@ -199,6 +298,8 @@ Source: [pipeline/@PipelineDiagram/overview.m](https://github.com/dstolz/ephys_a
   off stays while its manual periods are read), the files not written, the
   arrows not read, and the inputs nothing then reads. The rows close up and
   the arrows are routed afresh.
+  PipelineDiagram.overview(CFG, D, Direction="horizontal") draws it from left
+  to right, a column per stage of the flow, instead of from top to bottom.
 
   The parameters themselves are on the "Every parameter" view
   (PipelineDiagram.detail). Hovering a box lights its arrows and the boxes at
@@ -224,7 +325,7 @@ Source: [pipeline/@PipelineDiagram/overview.m](https://github.com/dstolz/ephys_a
            under it)
     edges  from, to (node ids), on (read under this config), dim (into a
            disabled step), points ([n x 2] polyline, ending on the top of
-           the target box)
+           the target box, or its left from left to right)
 
   See also PipelineDiagram.detail, PipelineDiagram.zoomFrame,
   EphysPipelineApp.flowOverviewHTML.
@@ -235,7 +336,7 @@ Source: [pipeline/@PipelineDiagram/overview.m](https://github.com/dstolz/ephys_a
 ##### PipelineDiagram.zoomFrame
 
 ```matlab
-z = zoomFrame(key, initial)
+z = zoomFrame(key, initial, anchor)
 ```
 
 The diagram pages' zoom and pan: a viewport, its buttons and script.
@@ -257,6 +358,9 @@ Source: [pipeline/@PipelineDiagram/zoomFrame.m](https://github.com/dstolz/ephys_
   "fit" (the whole drawing) or "actual" (100%, from the top, centerd
   across, as the detail view's tree is). Until it is zoomed or panned,
   the page keeps that view as the viewport resizes.
+  PipelineDiagram.zoomFrame(KEY, INITIAL, "left") shows 100% from the left
+  edge, centered up and down, for a drawing that runs left to right from its
+  root instead.
 
   The script defines flowZoom for the page's setup() (the app only):
     flowZoom.restore(v)   the view the page was last left in (from
@@ -264,6 +368,8 @@ Source: [pipeline/@PipelineDiagram/zoomFrame.m](https://github.com/dstolz/ephys_
     flowZoom.onChange(f)  f({key, auto, scale, x, y}) after each zoom or pan
                           (debounced); KEY names the page's view, AUTO is
                           "fit" / "actual" while the page follows one
+    flowZoom.setView(m)   go to "fit" or "actual", for a page that changes
+                          what the stage shows (PipelineDiagram.manifest)
   The app keeps them per view (FlowZoom, onFlowNavigate) and hands the
   last one back when it redraws the page (refreshFlowChart).
 

@@ -510,10 +510,25 @@ Source: [pipeline/@ChronuxDataset/eventOnsets.m](https://github.com/dstolz/ephys
 
   The events are the ones EphysDataset.readData / deriveSignals extracted
   (the contiguous on segments of each line, times on the recording's own
-  sample grid with t = row/origFs). Feed them straight to trials /
-  spikeTrials: trials' default OnsetRule "event" puts such a time on the
-  signal sample nearest the one that produced it (that very sample at the
-  recording rate).
+  sample grid with t = row/origFs). Both ends are rows the line was high
+  in (inclusive rows): t_on is the first high row, t_off the last, so a
+  pulse high for n rows has t_off - t_on = (n-1)/origFs. Its duration is
+  the n rows' worth, t_off - t_on + 1/origFs, and that is the duration the
+  filters and INFO.durations use: a 10 ms pulse measures 10 ms, and
+  MinDurationSec=0.01 keeps it (a one-sample pulse lasts 1/origFs, not 0).
+
+  Which call takes the onsets
+  ---------------------------
+  The onsets are times of the sample GRID that produced them, t = row/origFs,
+  one sample later than the continuous time (row-1)/origFs that signals and
+  spike times use.
+    cx.trials(onsets, twin)            the default OnsetRule "event" corrects
+                                       for it: nothing more to do
+    cx.spikeTrials(onsets, twin, ...   pass EventFs=info.eventFs (the
+        EventFs=info.eventFs)          recording rate), which moves each
+                                       onset to the continuous clock as
+                                       "event" does; without it the
+                                       onsets are taken as continuous times
 
   Options
   -------
@@ -521,14 +536,17 @@ Source: [pipeline/@ChronuxDataset/eventOnsets.m](https://github.com/dstolz/ephys
     MaxDurationSec  drop pulses longer than this (default Inf)
     TimeRange       [t0 t1] seconds; keep onsets inside it (default all)
 
-  INFO: name, onsets, offsets, durations, n, nTotal, keptEvents (indices into
-  the line's event list), droppedDuration, droppedTimeRange, lines (every
-  line name in this recording).
+  INFO: name, onsets, offsets, durations (t_off - t_on + 1/eventFs), eventFs
+  (the rate of the clock the events count rows of: the recording rate,
+  Info.origFs, or Fs for a source that has none), n, nTotal, keptEvents
+  (indices into the line's event list), droppedDuration, droppedTimeRange,
+  lines (every line name in this recording).
 
   Example
   -------
-    onsets = cx.eventOnsets("din0", MinDurationSec=0.01);
+    [onsets, info] = cx.eventOnsets("din0", MinDurationSec=0.01);
     [D, params, T] = cx.trials(onsets, [-0.2 0.5], Channels=1, TrialAve=1);
+    [sp, params, t] = cx.spikeTrials(onsets, [-0.2 0.5], Unit=3, EventFs=info.eventFs);
 
   See also ChronuxDataset.trials, ChronuxDataset.spikeTrials,
   EphysDataset.readData.
@@ -847,6 +865,7 @@ Source: [pipeline/@ChronuxDataset/spikeTrials.m](https://github.com/dstolz/ephys
 | `Groups` | `(1,:) string` | `string.empty(1,0)` |  |
 | `DetectOptions` | `struct` | `struct()` |  |
 | `SpikeFs` | `(1,1) double` | `NaN` |  |
+| `EventFs` | `(1,1) double` | `NaN` | NaN = the onsets are continuous-clock times |
 | `Tapers` | `(1,:) double` | `double.empty(1,0)` |  |
 | `Pad` | `double` | `[]` |  |
 | `Fpass` | `(1,:) double` | `double.empty(1,0)` |  |
@@ -865,7 +884,11 @@ Source: [pipeline/@ChronuxDataset/spikeTrials.m](https://github.com/dstolz/ephys
     [sp, params, t] = cx.spikeTrials(onsets, [-0.2 0.5], TrialAve=1);
     [S, f, R] = mtspectrumpt(sp, params, 0, t);      % Chronux
 
-    ONSETS  event times in seconds, recording-relative (see eventOnsets)
+    ONSETS  event times in seconds, recording-relative (see eventOnsets).
+            Times on the continuous clock (spike times, (row-1)/Fs) are
+            used as they are; digital-input onsets (eventOnsets, t =
+            row/rate) are one sample late on it, so pass EventFs=
+            info.eventFs from eventOnsets (option below).
     TWIN    [tPre tPost] seconds relative to the onset, tPre usually
             negative (default [-0.2 0.5]). Chronux's createdatamatpt takes
             the same window as [-tPre tPost], both positive.
@@ -901,10 +924,18 @@ Source: [pipeline/@ChronuxDataset/spikeTrials.m](https://github.com/dstolz/ephys
     Source, Times, ResultsDir, Units, Groups, DetectOptions   forwarded to
                 ChronuxDataset.spikes when Spikes is not given
     SpikeFs     grid rate for T and params.Fs (default: the SpikeFs property)
+    EventFs     the rate of the clock ONSETS count rows of, for digital-input
+                onsets (t = row/EventFs; eventOnsets' info.eventFs): each
+                onset moves to the continuous clock of the spike times,
+                t - 1/EventFs, as trials' OnsetRule "event" moves it
+                onto the signal. Default NaN: the onsets are taken as
+                continuous times, unchanged
     Tapers, Pad, Fpass, Err, TrialAve   per-call params overrides
 
   INFO: unitId, label, twin, timeBase, nTrials, keptTrials (indices into
-  ONSETS), onsets of the kept trials, droppedIncomplete, counts per trial,
+  ONSETS), onsets of the kept trials (as passed), onsetTimes (the same on the
+  continuous clock the windows are cut on: the onsets less 1/EventFs), eventFs
+  (EventFs, NaN when not given), droppedIncomplete, counts per trial,
   rate (mean count / window length), recordingRange, spikeFs, source.
 
   See also ChronuxDataset.spikes, ChronuxDataset.trials,

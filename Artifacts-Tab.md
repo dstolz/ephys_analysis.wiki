@@ -25,7 +25,7 @@ marked), and two tabs on the right: **Preview** (the preview's summary with
 its per-channel table) and **Selection** (a stretch measured with **Measure**,
 below).
 
-The first panel, *Bad channels, before every step (config: Artifacts)*, leaves
+The first panel, *Bad channels, before every step*, leaves
 the active dataset's bad channels out of every step that works on the signals:
 the common reference, artifact detection, spike detection, the sorter (dropped
 from its chanMap; they stay in the `.bin`) and the Signals step, so the exports
@@ -44,7 +44,7 @@ names, and its legend says whether they are left out (*Bad channel (left
 out)*) or only listed (*kept: Leave out unticked*); the Probe tab's exclusions
 are gray too, *(excluded)*. The preview's per-channel table grays their rows.
 
-The second panel, *Common reference, for every step (config: Reference)*, is
+The second panel, *Common reference, for every step*, is
 the config's `Reference` section, not part of `Artifacts`: every step that
 reads the recording takes the reference, whether or not detection is on, and
 a problem with it colors this tab even while detection is off. It sits here
@@ -69,7 +69,7 @@ referenced signal. The Signals tab picks which derived signals take it.
 | Detected artifacts: ◀ / number / ▶, Go to (s), Context (ms), Channels, Shank, Color by shank, Scale, **Shade artifacts**, **Reset view** | the artifact viewer (display only, below) |
 | **Measure**, the **Selection** tab | display only: a stretch dragged over the plot, scored by every detection method (*Measuring a stretch*, below) |
 | Ctrl+drag on the viewer, **Restore bounds** | the active dataset's `ArtifactAdjustments`: detected artifacts with their onset or offset moved by hand (written to its manifest; *Moving a detected artifact's bounds*, below) |
-| Manual periods table, **Mark artifacts**, **Clear** | the active dataset's `ManualArtifacts` (written to its manifest); **Mark artifacts** marks them on the viewer's plot (*Marking manual periods*, below), **Clear** removes them all |
+| Manual periods table, **Mark artifacts**, **Clear all** | the active dataset's `ManualArtifacts` (written to its manifest); **Mark artifacts** marks them on the viewer's plot (*Marking manual periods*, below), **Clear all** removes them all, after asking (it cannot be undone) |
 
 Changing **Method** replaces the threshold with the new method's default
 (*Running RMS* 9, *MAD* 8, *Absolute microvolts* / *Common-mode* 1500 µV) when the
@@ -87,12 +87,20 @@ previous method stays. `validate` warns about an *Absolute microvolts* or
 | *Common-mode (mean)* | \|mean over the channels\| > *Threshold*, on every channel at once. It is measured on the signal as recorded, since a common reference subtracts that very mean | µV |
 
 A sample is an artifact when at least **Min channels** channels flag it at
-once (common mode aside). Runs of artifact samples separated by at most
+once (common mode aside). With a common reference on, **Also test the unreferenced
+signal for common-mode artifacts** (`Artifacts.CommonModeUnreferenced`, on by
+default) runs the common-mode test on the signal as recorded too, so broad
+artifacts the reference cancels (movement, chewing) are still flagged for the
+unreferenced LFP. Runs of artifact samples separated by at most
 **Stitch gap** of clean signal are joined, and each run is widened by **Pad**
 on both sides. The channels excluded on the Probe tab take no part. The
-detector works chunk by chunk as it streams the recording: each chunk has its
-own median and MAD, and runs are not joined across chunk boundaries (the
-periods a run uses merge them again). See
+detector works chunk by chunk as it streams the recording, but the result does
+not depend on the chunks: the median and MAD are the recording's own, each
+chunk is read with context beside it, and the runs are joined and widened once
+over the whole list, so a run across a chunk boundary is one artifact. With a
+common reference the unreferenced recording is also tested for a common mode
+above 1500 µV, since the LFP is derived without the reference by default and
+the reference cancels a broad artifact. See
 [Artifact detection and blanking](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#artifact-detection-and-blanking).
 
 **The preview.** **Detect / Preview** fills the **Preview** tab on the right.
@@ -210,8 +218,7 @@ pipeline's cached detection (`EphysPipeline.artifactIntervalsFor`; no new
 detection is needed) and the Visualize overlay. When other detection settings
 no longer find the artifact, the adjustment is not applied. It stays in the
 manifest and applies again if those settings come back. `toBin`'s own
-chunk-by-chunk detection (a direct call without `ArtifactIntervals`) cannot
-apply them and warns (`EphysDataset:toBin:AdjustmentsIgnored`).
+detection (a direct call without `ArtifactIntervals`) applies them too.
 
 **Marking manual periods.** Manual periods are marked on the same plot. Turn
 on **Mark artifacts** (left column, under the periods table; amber while on,
@@ -252,8 +259,8 @@ The **Selection** tab on the right comes to the front. It shows:
   **Clear sort** returns to the method's order ([Sorted tables](App-Overview#sorted-tables)).
   The channels over its threshold are shaded.
 
-The baselines (median / MAD) are those of the whole window shown, as
-detection takes them over its chunk, so measure on a window with enough clean
+The baselines (median / MAD) are those of the whole window shown (detection
+takes them over the whole recording), so measure on a window with enough clean
 signal around the stretch (a wider **Context**, or **Go to (s)**). The method
 chosen on the left is held to its **Threshold** (marked *(set)*), and the
 others to their defaults. *Min channels*, the RMS window and the channels

@@ -101,7 +101,7 @@ reads these files.
 - **Notch** takes a list, such as `60, 120, 180`. Each notch must fit inside
   (0, `LFP_Fs`/2): `f − width/2 > 0` and `f + width/2 < LFP_Fs/2`. The width
   is between the design's −3 dB points (−6 dB after the zero-phase filter).
-- Every filter edge must lie below half the rate it is applied at. **Plan**
+- Every filter edge must lie below half the rate it is applied at. **Show plan**
   reports a setting that cannot apply to a dataset (`LFP_Fs` above its sample
   rate, say) as `error: ...`, and that blocks the run.
 - Zero-phase IIR filters leave edge transients at the start and end of the

@@ -235,7 +235,7 @@ Tested by [`test_EphysPipelineConfig.m`](https://github.com/dstolz/ephys_analysi
 | [`names = parseTokenColumns(txt)`](#ephyspipelineconfigparsetokencolumns) | Project.TokenColumns list text -&gt; string row of token names. |
 | [`s = signalOptions(cfg, opts)`](#ephyspipelineconfigsignaloptions) | Signals section -&gt; EphysDataset.deriveSignals / toMat options. |
 | [`txt = siParams(sorting, sorter)`](#ephyspipelineconfigsiparams) | A SpikeInterface sorter's parameters as JSON text. |
-| [`ch = spikeChannels(sp, ds)`](#ephyspipelineconfigspikechannels) | 1-based channels to detect on for dataset DS ([] = all). |
+| [`ch = spikeChannels(sp, ds)`](#ephyspipelineconfigspikechannels) | 1-based channels to detect on for dataset DS. |
 | [`tc = trialConfig(cfg)`](#ephyspipelineconfigtrialconfig) | EphysDataset.TrialConfig from the Behavior section |
 | [`validateSuffix(sfx)`](#ephyspipelineconfigvalidatesuffix) | Error (EphysPipelineConfig:SignalsBadSuffix) on file-name characters. |
 | [`w = wcarOptions(r)`](#ephyspipelineconfigwcaroptions) | The Reference section's WCAR_* fields as weightedCAR options. |
@@ -270,7 +270,9 @@ Source: [pipeline/@EphysPipelineConfig/EphysPipelineConfig.m](https://github.com
                Root, see EphysPipeline.writeScript)
     Acquisition  reader options: OpenEphys.Recordings ("concatenate" |
                "separate" | "single"), OpenEphys.RecordNode,
-               OpenEphys.Stream (see OpenEphysReader); TDT.Stream,
+               OpenEphys.Stream, OpenEphys.EventStream (the stream whose
+               TTL events to use when they are on another stream than
+               the continuous data; see OpenEphysReader); TDT.Stream,
                TDT.GainToMicrovolts (see TDTReader)
     Parallel   Enabled, MaxWorkers (NaN = automatic): run the chunks of
                the artifacts and spike-detection steps on a process pool
@@ -1069,6 +1071,10 @@ Source: [pipeline/@EphysPipelineConfig/signalOptions.m](https://github.com/dstol
   section, which the datasets' ArtifactConfig carries: CAR, CMR or, for
   Mode "wcar", the adaptive weighted CAR with the WCAR_* options).
 
+  LineNoise.Enabled sets deriveSignals' lineNoise option to the
+  Signals.LineNoise struct (mains interference removed from the amplifier
+  data before the reference; the artifact periods are left out of its fits).
+
   KeepChannels, BadList and the manifest exclusions are recording channels
   (1-based, in header order); ChannelRemap indexes the kept channels.
   deriveSignals takes bad channels as columns of the kept data, so the bad
@@ -1126,7 +1132,7 @@ A SpikeInterface sorter's parameters as JSON text.
 ch = spikeChannels(sp, ds)
 ```
 
-1-based channels to detect on for dataset DS ([] = all).
+1-based channels to detect on for dataset DS.
 
 <details><summary>Help text</summary>
 
@@ -1134,6 +1140,11 @@ ch = spikeChannels(sp, ds)
   The dataset's bad channels in force (EphysDataset.excludedChannels)
   are left out whatever Spikes.Channels says. DS may also be a
   struct with NumChannels and ExcludeChannels (no bad channels).
+  [] means every channel ("all" with no bad channel, or a
+  channel count still unknown); a selection that leaves no
+  channel (every listed channel bad, or everything excluded) is
+  an error, EphysPipelineConfig:NoSpikeChannels, not a
+  detection on every channel.
 ```
 
 </details>

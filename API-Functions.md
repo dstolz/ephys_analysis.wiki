@@ -20,6 +20,7 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
   - [deriveEvents](#deriveevents)
   - [tableFilterFcn](#tablefilterfcn)
   - [respCodeBits](#respcodebits)
+  - [containingTrial](#containingtrial)
   - [findCopySessions](#findcopysessions)
   - [stitchCopySessions](#stitchcopysessions)
   - [copySessions](#copysessions)
@@ -28,6 +29,7 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
   - [runLocalCleanup](#runlocalcleanup)
   - [sortingSlot](#sortingslot)
   - [waitForSortingSlot](#waitforsortingslot)
+  - [sortRunLive](#sortrunlive)
   - [unitQualityMetrics](#unitqualitymetrics)
   - [unitQualityCriteria](#unitqualitycriteria)
   - [unitQualityPass](#unitqualitypass)
@@ -191,6 +193,7 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | [`deriveEvents`](#deriveevents) | New digital-line events: a line's intervals in the trials that meet conditions. |
 | [`tableFilterFcn`](#tablefilterfcn) | Compile a trial-filter expression into @(T) logical rows. |
 | [`respCodeBits`](#respcodebits) | Epsych2 response-code bit of each response word. |
+| [`containingTrial`](#containingtrial) | The trial that holds each time (or interval) of X. |
 | **Copying sessions from the source** | |
 | [`findCopySessions`](#findcopysessions) | Pair ePsych behavior files with recordings on the source by name. |
 | [`stitchCopySessions`](#stitchcopysessions) | Merge source session rows into one recording whose ePsych files are stitched. |
@@ -202,6 +205,7 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | **Background Kilosort4 runs** | |
 | [`sortingSlot`](#sortingslot) | Whether another Kilosort4 run may start now, and on which device. |
 | [`waitForSortingSlot`](#waitforsortingslot) | Wait until fewer than MAXRUNNING Kilosort4 runs are going. |
+| [`sortRunLive`](#sortrunlive) | How each background sort run stands, a vanished process counted. |
 | **Unit quality and sort comparison** | |
 | [`unitQualityMetrics`](#unitqualitymetrics) | Quality metrics of sorted units, as SpikeInterface defines them. |
 | [`unitQualityCriteria`](#unitqualitycriteria) | Default good-unit criteria on the quality metrics (unitQualityPass). |
@@ -459,7 +463,12 @@ Source: [pipeline/matchEpsychSession.m](https://github.com/dstolz/ephys_analysis
               wins; several sessions with the same longest stem are
               ambiguous.
     "time"    the session whose StartTime is nearest to the recording's
-              AcqDate within MaxStartOffsetMin minutes.
+              AcqDate within MaxStartOffsetMin minutes. A session with a
+              Subject (T.Subject, when it is not empty) that is not
+              contained, ignoring case, in the recording's name or file
+              names is vetoed: a time match alone ignores whose session it
+              is. Two remaining sessions within a minute of each other are
+              ambiguous.
   Match="prefix-then-time" (default) tries prefix first.
 
   MATCH is a struct: file ("" when nothing matched), method ("prefix" |
@@ -494,6 +503,7 @@ Source: [pipeline/pairEpsychTrials.m](https://github.com/dstolz/ephys_analysis/b
 | `NumSamples` | `(1,1) double` | `NaN` |  |
 | `CutTrials` | `(1,2) double` | `[0 0]` | `mustBeNonnegative, mustBeInteger` |
 | `CutIntervals` | `(1,2) double` | `[0 0]` | `mustBeNonnegative, mustBeInteger` |
+| `DropIntervals` | `(1,:) double` | `zeros(1, 0)` | `mustBePositive, mustBeInteger` |
 | `SignalFs` | `(1,1) struct` | `struct()` |  |
 | `Warn` | `(1,1) logical` | `true` |  |
 
@@ -521,9 +531,26 @@ Source: [pipeline/pairEpsychTrials.m](https://github.com/dstolz/ephys_analysis/b
   means the recording did not cover the whole session (it was started
   late or stopped early) or the line carries intervals that are not
   trials. Resolve it with CutTrials / CutIntervals, which drop trials or
-  intervals from the start or the end before pairing; the app's Trials tab
-  does this interactively and EphysDataset.pairTrials keeps the reviewed
-  cuts in the manifest. Every result is meant to be reviewed.
+  intervals from the start or the end before pairing, and DropIntervals,
+  which drops single intervals from the middle of the list (a glitch pulse
+  on the line); the app's Trials tab does the end cuts interactively and
+  EphysDataset.pairTrials keeps the reviewed cuts and drops in the
+  manifest. Every result is meant to be reviewed.
+
+  Timing cross-check
+  ------------------
+  Pairing by order alone cannot tell a glitch pulse plus a missing last
+  pulse (the counts still agree, and every trial after the glitch is paired
+  with the wrong interval) from a good pairing. When TRIALS has the
+  Epsych2 computerTimestamp (datetime at trial end), the time between the
+  ends of consecutive paired trials by that clock is compared with the time
+  between the TrialOffsets of their intervals. The first pair that differs
+  by more than max(0.5 s, 5% of the median interval between trial ends) is
+  reported as timingMismatch (the row of the later trial; 0: none), with
+  a pairEpsychTrials:TimingMismatch warning (unless Warn=false) when the
+  counts agree: with a count mismatch the pairing is not trusted anyway and
+  the check runs again on whatever the cuts leave. A session without
+  computerTimestamp is not checked (timingChecked 0).
 
   Intervals at the recording edges
   --------------------------------
@@ -553,14 +580,18 @@ Source: [pipeline/pairEpsychTrials.m](https://github.com/dstolz/ephys_analysis/b
                     and to detect intervals that run to the recording end)
     CutTrials       [0 0]  trials to drop [from the start, from the end]
     CutIntervals    [0 0]  trial-line intervals to drop [start, end]
-    SignalFs        struct of derived-signal rates, e.g. struct('LFP', 1000)
+    DropIntervals   []  indices of single trial-line intervals to drop from
+                    the middle of the list, numbered as in P.intervals (before
+                    any cut); intervals the end cuts already drop are
+                    ignored
+    SignalFs       struct of derived-signal rates, e.g. struct('LFP', 1000)
     Warn            true: a count mismatch raises pairEpsychTrials:CountMismatch
 
   Output P
   --------
     trialLine, invertedLines (those applied), Fs, nSamples, nTrials,
-       nIntervals, cutTrials, cutIntervals
-    intervals       [nIntervals x 2] the trial line's intervals (s, polarity applied)
+       nIntervals, cutTrials, cutIntervals, dropIntervals ([1 x k] sorted)
+    intervals      [nIntervals x 2] the trial line's intervals (s, polarity applied)
     events          the events struct with the polarity applied
     interval        [nTrials x 1] index into intervals (NaN when cut or unpaired)
     onset, offset   [nTrials x 1] seconds (t = row/Fs), NaN when unpaired
@@ -575,10 +606,18 @@ Source: [pipeline/pairEpsychTrials.m](https://github.com/dstolz/ephys_analysis/b
     partialIntervals   intervals touching the recording start or end
     unpairedTrials, unpairedIntervals   kept, but left without a partner
     nPaired, countMismatch
-    warnings        string list: the count-mismatch message, or empty
+    timingMismatch  row of the first trial whose end disagrees with the
+                    Epsych2 clock (0: none), timingChecked (how many
+                    consecutive pairs were compared), timingTolerance (s)
+    warnings        string list: the count-mismatch message and/or the
+                    timing-mismatch message, or empty
     lines           struct: <line> -> {nTrials x 1} [n x 2] seconds of that
                     line's intervals overlapping the trial (every line but
-                    the trial line, polarity applied)
+                    the trial line, polarity applied). An interval belongs
+                    to every trial it overlaps: it begins at or before
+                    TrialOffset + 1/Fs (an event on the first low row after
+                    the trial still belongs to it) and ends at or after
+                    TrialOnset
     columns         table (nTrials rows) to append to TRIALS: TrialInterval,
                     TrialOnset, TrialOffset, TrialOnsetSample,
                     TrialOffsetSample, TrialOnsetSample_<SIG>,
@@ -714,6 +753,7 @@ Source: [pipeline/deriveEvents.m](https://github.com/dstolz/ephys_analysis/blob/
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `TrialLine` | `(1,1) string` | `""` |  |
+| `Fs` | `(1,1) double` | `NaN` |  |
 | `OnError` | `(1,1) string` | `"error"` | `mustBeMember(opts.OnError, ["error" "skip"])` |
 
 <details><summary>Help text</summary>
@@ -747,9 +787,12 @@ Source: [pipeline/deriveEvents.m](https://github.com/dstolz/ephys_analysis/blob/
   The definitions are taken in order, so one can build on an earlier one.
 
   An interval of Line belongs to the paired trial whose [TrialOnset,
-  TrialOffset] holds its onset (the first such trial); it is kept when
-  that trial meets the conditions. Intervals outside every paired trial
-  are dropped.
+  TrialOffset + 1/Fs] holds its onset (the first such trial: one on the
+  first low row after the trial is still its own); an interval that begins
+  between trials belongs to the first paired trial it overlaps, the rule
+  that lists it in that trial's TrialEvents (containingTrial, the overlap
+  rule of pairEpsychTrials). It is kept when that trial meets the
+  conditions. Intervals that touch no paired trial are dropped.
 
   D has one element per definition made (1 x 0 without any):
     index        the definition's place in DEFS
@@ -765,6 +808,11 @@ Source: [pipeline/deriveEvents.m](https://github.com/dstolz/ephys_analysis/blob/
 
   Options
     TrialLine   the line "Trial" stands for (the pairing's trial line)
+    Fs          the events' sample rate (the pairing's Fs): the one sample
+                after TrialOffset that still belongs to a trial. NaN (the
+                default) estimates it from the trials' TrialOffsetSample /
+                TrialOffset columns, else takes none (the closed
+                [TrialOnset, TrialOffset])
     OnError     "error" (default): a definition that cannot be made is an
                 error; "skip": it is left out of EVENTS and D, and FAILED
                 says why (a session without a parameter a condition uses,
@@ -810,6 +858,11 @@ Source: [pipeline/tableFilterFcn.m](https://github.com/dstolz/ephys_analysis/blo
   "&&" / "||" the row-wise "&" / "|",
   "!=" "~=" and a single "=" "=="; functions must be on the allow-list.
   The text is compiled with str2func, never eval, from these tokens only.
+  Two shapes MATLAB would read otherwise than written are refused: a
+  chained comparison ("0 < Depth < 5" is (0 < Depth) < 5: write
+  "0 < Depth & Depth < 5") and "&&" / "||" mixed with "&" / "|" (row by
+  row they bind differently). A trial whose response code is missing
+  (NaN) matches no response word.
   With COLUMNS = [] only the syntax is checked (any name counts as a
   column). The analysis trial filters (selectTrials) and the pipeline's
   derived events (deriveEvents) share it.
@@ -845,6 +898,63 @@ Source: [pipeline/respCodeBits.m](https://github.com/dstolz/ephys_analysis/blob/
   response list and the words in a filter expression use these.
 
   See also trialSelection, selectTrials, makeSyntheticRecording.
+```
+
+</details>
+
+### containingTrial
+
+```matlab
+[owner, pairs] = containingTrial(x, on, off, tol)
+```
+
+The trial that holds each time (or interval) of X.
+
+Source: [pipeline/containingTrial.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/containingTrial.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `x` | `double` | *(required)* |  |
+| `on` | `(:,1) double` | *(required)* |  |
+| `off` | `(:,1) double` | *(required)* |  |
+| `tol` | `(1,1) double` | `0` | `mustBeNonnegative, mustBeFinite` |
+
+<details><summary>Help text</summary>
+
+```text
+  OWNER = containingTrial(X, ON, OFF, TOL) takes X [n x 1] times in
+  seconds and the trials' [ON OFF] (pairEpsychTrials' TrialOnset /
+  TrialOffset, s; one entry per trial, NaN for a trial without a partner)
+  and returns OWNER [n x 1], the row of the trial that holds each time:
+      ON(k) <= x <= OFF(k) + TOL
+  NaN where no trial holds it. A time held by two touching trials belongs
+  to the earlier one.
+
+  TOL is the one-sample asymmetry of the digital-event convention: an
+  event is placed at t = row/Fs, TrialOnset is the first high row and
+  TrialOffset the LAST high row of the trial line, so an event on the first
+  low row (TrialOffset + 1/Fs) happened right after the trial and is still
+  its own. Callers pass TOL = 1/Fs (0: the closed interval [ON OFF]).
+
+  [OWNER, PAIRS] = containingTrial(IV, ON, OFF, TOL) with IV [n x 2]
+  intervals [t_on t_off] also lists every overlap. OWNER is then the trial
+  holding the interval's onset, else (the onset lies between trials) the
+  first trial the interval overlaps. PAIRS [m x 2] holds [interval trial]
+  rows for every trial an interval overlaps (IV(:,1) <= OFF + TOL and
+  IV(:,2) >= ON), sorted by trial, then interval, so
+  IV(PAIRS(PAIRS(:,2) == k, 1), :) are the intervals "in" trial k, which is
+  what pairEpsychTrials keeps as TrialEvents. The rule for the 1-column
+  form and the onset of the 2-column form is the same.
+
+  Vectorized: a binary search over the sorted trial onsets for every time
+  at once (discretize), then the offset test, so n times and k trials cost
+  O((n + k) log k) and not n * k. Trials with a NaN onset or offset are left
+  out. Assumptions: the trials do not overlap each other apart from
+  touching (they are the intervals of one line paired in order), so only
+  the trial starting last at or before a time, and the one before it, can
+  hold it; trials with equal onsets are one trial (the first row wins).
+
+  See also pairEpsychTrials, resolveEvents, deriveEvents.
 ```
 
 </details>
@@ -1592,6 +1702,10 @@ Source: [pipeline/sortingSlot.m](https://github.com/dstolz/ephys_analysis/blob/m
   [FREE, DEVICE, NRUNNING, NFINISHED] also returns how many of RUNS are
   running and how many have finished.
 
+  A run is going when sortRunLive says so: a run whose launcher was
+  killed (no exit marker, no status) no longer holds a slot once no
+  process of it is left.
+
   It never waits: waitForSortingSlot waits on it, and the app's monitor
   calls it every tick to start queued runs.
 
@@ -1651,6 +1765,43 @@ Source: [pipeline/waitForSortingSlot.m](https://github.com/dstolz/ephys_analysis
 
   See also sortingSlot, EphysDataset.launchSorting,
   EphysDataset.sortRunState, EphysPipeline.runSorting.
+```
+
+</details>
+
+### sortRunLive
+
+```matlab
+state = sortRunLive(statusFiles)
+```
+
+How each background sort run stands, a vanished process counted.
+
+Source: [pipeline/sortRunLive.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/sortRunLive.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `statusFiles` | `string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  STATE = sortRunLive(STATUSFILES) is EphysDataset.sortRunState of each
+  status file (a string array; STATE is a string array of the same size:
+  "running", "done", "error" or "canceled"), with one addition: a run
+  whose launcher was killed - the computer restarted, the window was
+  closed - leaves no exit marker, so sortRunState reads "running" for
+  ever. About every 30 seconds, for the runs still "running" 30 seconds
+  after they were first seen here, one EphysDataset.sortRunProcesses
+  search counts the processes of all of them. A run with none left gets
+  its exit marker written (EphysDataset.SortExitMarker) and reads "error"
+  (the process exited without writing its status), here and for every
+  other reader of that status file.
+
+  It is what sortingSlot (a slot a dead run holds is free), the output
+  transfer's wait for a sort and EphysPipeline.activeRun ask.
+
+  See also sortingSlot, EphysDataset.sortRunState, EphysDataset.sortRunProcesses.
 ```
 
 </details>
@@ -2874,6 +3025,7 @@ Source: [pipeline/weightedCAR.m](https://github.com/dstolz/ephys_analysis/blob/m
 | `Initial` | `(1,1) struct` | `struct()` |  |
 | `StateRows` | `(1,:) double` | `[]` |  |
 | `Output` | `(1,1) logical` | `true` |  |
+| `Threads` | `(1,1) logical` | `true` |  |
 
 <details><summary>Help text</summary>
 
@@ -2953,6 +3105,11 @@ Source: [pipeline/weightedCAR.m](https://github.com/dstolz/ephys_analysis/blob/m
                  rows whose prior state INFO.states holds.
     Output       true (default); false leaves Z as given (the state alone
                  is wanted), so Z is not copied.
+    Threads      true (default): with the Parallel Computing Toolbox, the
+                 columns run a few at a time on the background (thread)
+                 pool when Z has at least 4M samples (they are independent
+                 given the shared gain, so the numbers are those of one
+                 at a time); false runs them one at a time.
   INFO.final is the prior state of the row after Rows(2), and
   INFO.states the prior states at StateRows, so one piece continues
   where the last left off (Initial = INFO.final) or any piece starts at
@@ -2976,10 +3133,12 @@ Source: [pipeline/weightedCAR.m](https://github.com/dstolz/ephys_analysis/blob/m
   each of StateRows).
 
   Memory: the high-passed N and the gains ([Order x nSamples] double) are
-  held whole; each column is worked on in double, one at a time.
+  held whole; each column is worked on in double, one at a time (a few at a
+  time on threads, see Threads, each with its own double copies).
 
   Requires the Signal Processing Toolbox (BUTTER, ZP2SOS, FILTFILT) and
-  the Statistics and Machine Learning Toolbox (PRCTILE).
+  the Statistics and Machine Learning Toolbox (PRCTILE); the Parallel
+  Computing Toolbox speeds up a large run (Threads) and is not needed.
 
   See also EphysDataset.deriveSignals, EphysDataset.prepareWCAR,
   EphysDataset.referenceTrace, EphysDataset.applyReference.
@@ -3805,14 +3964,21 @@ Source: [pipeline/addToManifest.m](https://github.com/dstolz/ephys_analysis/blob
   "custom" block of the dataset's <Name>_manifest.json and changes nothing
   else but the file's "updated" time. A name already there gets the new
   value; the block's other fields stay.
-  addToManifest(TARGET, S) takes the fields from the scalar struct S.
-  C = addToManifest(...) returns the whole block as it now stands.
+  addToManifest(TARGET, S) takes the fields from the scalar struct S, and
+  addToManifest(TARGET, S, Name=Value, ...) adds the pairs to them; a pair
+  wins over a field of S with its name.
+  C = addToManifest(...) returns the whole block as it now stands; a cell
+  array of them, one per dataset, for an array of datasets.
 
   TARGET is one of
-    an EphysDataset  a manifest is written first when it has none yet
+    an EphysDataset  a manifest is written first when it has none yet; an
+                     array adds to each, and an empty one does nothing
     a folder         holding one dataset manifest (session_manifest.json,
                      the Copy tab's, does not count)
     a file           the manifest itself
+
+  A field of S replaces the field of its name whole: a nested struct is not
+  merged with the one already in the file.
 
   Each name must be a valid MATLAB field name. A value is anything
   jsonencode takes: numbers, text, logicals, structs, cells. It comes back
@@ -3820,10 +3986,14 @@ Source: [pipeline/addToManifest.m](https://github.com/dstolz/ephys_analysis/blob
   string array as a cell column, and NaN is written as null, which reads
   as [].
 
-  The block is the file's alone: writeManifest carries it over from the
-  file each time it rewrites it, so a Scan, a pipeline step or the app
-  keeps what a script added, also while the app has the dataset open. No
-  step reads it. To read it back:
+  Only the custom block and the "updated" time change: the block is
+  spliced into the file's text, so nothing else in the file is decoded and
+  encoded again (a null stays null, a list of one stays a list). A dataset
+  holds the block as its Custom property: applyManifest reads it and
+  writeManifest writes it, and writeManifest also reads back a block
+  added since the object last read or wrote the file, so a Scan, a
+  pipeline step or the app keeps what a script added, also while the app
+  has the dataset open. No step reads it. To read it back:
     m = EphysDataset.readManifest(file);  m.custom
 
   The manifest counts in outputsStamp, so a dataset's results in a
@@ -3832,13 +4002,14 @@ Source: [pipeline/addToManifest.m](https://github.com/dstolz/ephys_analysis/blob
   Errors (nothing is written): addToManifest:BadInput, :BadValue,
   :NotFound (no such file or folder), :NoManifest, :Ambiguous (a folder of
   several manifests: name the file), :Unreadable (not JSON, an unknown
-  schema, or a custom field that is not an object).
+  schema, or a custom field that is not an object). An array of datasets is
+  read through first, so one bad manifest stops them all.
 
   Example
-    addToManifest("D:\EPHYS\subjA\subjA_260101_120000", surgeon="DS", depth_um=1200);
-    for d = P.Datasets
-        addToManifest(d, batch="pilot");
-    end
+    info.surgeon = "DS";
+    info.depth_um = 1200;
+    addToManifest("D:\EPHYS\subjA\subjA_260101_120000", info);
+    addToManifest(P.Datasets, info, batch="pilot");
 
   See also EphysDataset.writeManifest, EphysDataset.readManifest,
   ManifestViewerApp, TagSet.
@@ -3905,6 +4076,7 @@ Source: [pipeline/writeJsonFile.m](https://github.com/dstolz/ephys_analysis/blob
 | --- | --- | --- | --- |
 | `NonFinite` | `(1,1) string` | `"null"` | `mustBeMember(opts.NonFinite, ["null","string"])` |
 | `Pretty` | `(1,1) logical` | `true` |  |
+| `Text` | `(1,1) logical` | `false` |  |
 
 <details><summary>Help text</summary>
 
@@ -3921,6 +4093,11 @@ Source: [pipeline/writeJsonFile.m](https://github.com/dstolz/ephys_analysis/blob
                they survive a round trip; the reader (e.g. a config class
                that knows each field's type) turns them back into numbers.
     Pretty     logical (default true)
+    Text       logical (default false). true: S is JSON text already
+               (a string or char row), written as it is, with the same
+               atomic rename. addToManifest changes one block of a
+               manifest this way, so the rest of the file is never
+               decoded and encoded again.
 
   Errors with identifier writeJsonFile:CannotWrite when the file cannot be
   written. See also readJsonFile, jsonencode.
@@ -3942,10 +4119,12 @@ Source: [pipeline/stringifyNonFinite.m](https://github.com/dstolz/ephys_analysis
 
 ```text
   V = stringifyNonFinite(V) recurses into structs (struct arrays too) and
-  cells. A numeric array holding at least one non-finite value becomes a
+  cells. A numeric vector holding at least one non-finite value becomes a
   cell array (each element a number or a string), which jsonencode writes
-  as a JSON array of mixed numbers and strings. jsonencode would write
-  them as null, which does not survive a round trip; a reader that knows
+  as a JSON array of mixed numbers and strings; a matrix becomes a cell
+  column of its rows, each a numeric row or a cell row, so it is written
+  as a list of lists ([[1,"NaN"],[3,4]]) as the matrix itself is.
+  jsonencode would write them as null, which does not survive a round trip; a reader that knows
   each field's type (EphysPipelineConfig.normalizeSection) turns the
   strings back into numbers.
 
@@ -4579,10 +4758,12 @@ Source: [pipeline/findTestSuites.m](https://github.com/dstolz/ephys_analysis/blo
 | Helper | Folder | Description |
 | --- | --- | --- |
 | `p = absPath(p)` | `pipeline/@EphysDataset/private` | P as an absolute, canonical path (char). |
+| `base = artifactBaseline(obj, plan, chanOrder, filt, det, Fs, ctx)` | `pipeline/@EphysDataset/private` | The recording's own baselines for the artifact detection scores. |
 | `r = artifactChunk(obj, chunk, chanOrder, filt, det, Fs)` | `pipeline/@EphysDataset/private` | Detect artifacts in one streaming chunk (worker body). |
-| `[score, rmsWindowMs] = artifactScore(X, method, Fs, rmsWindowMs)` | `pipeline/@EphysDataset/private` | The per-sample statistic an artifact detection method thresholds. |
+| `out = artifactRun(obj, plan, chanOrder, filt, det, Fs, run)` | `pipeline/@EphysDataset/private` | The automatic artifact detection over a streamPlan, as one list. |
+| `[score, rmsWindowMs] = artifactScore(X, method, Fs, rmsWindowMs, base)` | `pipeline/@EphysDataset/private` | The per-sample statistic an artifact detection method thresholds. |
 | `bg = backgroundCommand(command, logFile, exitFile, launcher, title)` | `pipeline/@EphysDataset/private` | Wrap COMMAND to run detached with output redirected to LOG. |
-| `X = bridgeRuns(X, on, off, N, center, ctx, w)` | `pipeline/@EphysDataset/private` | Fill each run of rows with a line between its edges (plus noise). |
+| `X = bridgeRuns(X, on, off, N, center, ctx, w, skip)` | `pipeline/@EphysDataset/private` | Fill each run of rows with a line between its edges (plus noise). |
 | `checkProbeChannels(probeFile, nChanBin, who)` | `pipeline/@EphysDataset/private` | Warn when the probe's channel count differs from n_chan_bin. |
 | `[primary, eventId, nCopies, neighbors] = coincidentEvents(idx, amp, pos, radiusUm, jitterSamples)` | `pipeline/@EphysDataset/private` | The copies of one spike that neighboring sites detected. |
 | `[trials, info, meta] = epocBehavior(obj, store)` | `pipeline/@EphysDataset/private` | Trials of a TDT block from its epocs, shaped like readEpsychSession's. |

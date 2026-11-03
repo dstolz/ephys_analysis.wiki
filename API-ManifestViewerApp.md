@@ -32,6 +32,7 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
   - [ManifestViewerApp.reload](#manifestviewerappreload)
   - [ManifestViewerApp.resolveFile](#manifestviewerappresolvefile)
   - [ManifestViewerApp.rewrite](#manifestviewerapprewrite)
+  - [ManifestViewerApp.saveFlowChart](#manifestviewerappsaveflowchart)
   - [ManifestViewerApp.summaryRows](#manifestviewerappsummaryrows)
 
 <!-- /toc -->
@@ -45,6 +46,8 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
 | `Dataset` | = `EphysDataset.empty` | SetAccess=private | source dataset, when opened from one |
 | `DefaultProbeFile` | `string` = `""` | SetAccess=private | probe used by a dataset without its own ("" = none) |
 | `Rows` | `table` = `table()` | SetAccess=private | the Summary table (summaryRows) |
+| `FlowLevel` | `string` = `"outputs"` | SetAccess=private | the Flow chart's level of detail, as last picked |
+| `FlowDirection` | `string` = `"vertical"` | SetAccess=private | and its direction ("vertical" or "horizontal") |
 | `Fig` |  | Hidden |  |
 | `PathField` |  | Hidden |  |
 | `OpenButton` |  | Hidden |  |
@@ -53,6 +56,13 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
 | `RewriteButton` |  | Hidden |  |
 | `Tabs` |  | Hidden |  |
 | `SummaryTable` |  | Hidden |  |
+| `FlowTab` |  | Hidden |  |
+| `FlowHTML` |  | Hidden |  |
+| `FlowSaveButton` |  | Hidden |  |
+| `FlowOpenButton` |  | Hidden |  |
+| `FlowHideCheckBox` |  | Hidden |  |
+| `FlowSummaryLabel` |  | Hidden |  |
+| `FlowStale` | `logical` = `true` | Hidden | the chart does not show obj.Manifest yet |
 | `TimeAxes` |  | Hidden |  |
 | `ProbeAxes` |  | Hidden |  |
 | `Tree` |  | Hidden |  |
@@ -73,6 +83,7 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
 | [`load(obj, src)`](#manifestviewerappload) | Show the manifest of an EphysDataset, a .json file or a folder. |
 | [`reload(obj)`](#manifestviewerappreload) | Re-read the manifest from disk. |
 | [`tf = rewrite(obj)`](#manifestviewerapprewrite) | Write the manifest again from obj.Dataset (writeManifest) and reload. |
+| [`saveFlowChart(obj, file)`](#manifestviewerappsaveflowchart) | Write the Flow chart as a standalone .html file, its levels included. |
 
 #### Static methods
 
@@ -86,14 +97,21 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
 | Method | Access | Description |
 | --- | --- | --- |
 | `build(obj)` | private |  |
+| `[html, summary] = flowHTML(obj)` | private | The Flow chart's page, opening on the level and direction last picked. |
+| `onFlowEvent(obj, evt)` | private | The page tells what was picked, to open on it when redrawn. |
+| `onFlowHideChanged(obj)` | private |  |
 | `onOpen(obj)` | private |  |
+| `onOpenFlowChart(obj)` | private |  |
 | `onOpenFolder(obj)` | private |  |
 | `onRewrite(obj)` | private | The file is replaced by the dataset's in-memory state, which a |
 | `onRewriteAnswer(obj, e)` | private |  |
+| `onSaveFlowChart(obj)` | private |  |
+| `refreshFlowChart(obj)` | private | Draw the chart if it is out of date and its tab is shown. |
 | `renderProbe(obj, m)` | private | The dataset's own probe, else the default it is used with |
 | `renderSummary(obj)` | private |  |
 | `renderTimeline(obj, m)` | private |  |
 | `renderTree(obj, m)` | private |  |
+| `setStatus(obj, msg)` | private |  |
 | `show(obj, note)` | private | Read obj.File and fill every tab. |
 
 #### Method details
@@ -141,6 +159,13 @@ Source: [pipeline/ManifestViewerApp.m](https://github.com/dstolz/ephys_analysis/
                       made (Processing: per record its file, run, the
                       common reference applied, a sort referenced twice,
                       and every option it was made with)
+    Flow chart        how the outputs were made, as a flow chart with four
+                      levels of detail, from the major steps to each
+                      parameter's value, from top to bottom or from left
+                      to right (PipelineDiagram.manifest). Drawn when the
+                      tab is first shown. Save as HTML... and
+                      Open in Browser write it out, its levels included;
+                      V.saveFlowChart(FILE) does so without a dialog.
     Timeline & probe  the recording span with its manual artifact periods
                       (and the behavior start), and the probe geometry
                       with the excluded and reference-excluded channels
@@ -160,7 +185,7 @@ Source: [pipeline/ManifestViewerApp.m](https://github.com/dstolz/ephys_analysis/
   DefaultProbeFile= too.
 
   See also EphysDataset.writeManifest, EphysDataset.applyManifest,
-  EphysPipelineApp.onViewManifest.
+  EphysPipelineApp.onViewManifest, PipelineDiagram.manifest.
 ```
 
 </details>
@@ -213,6 +238,14 @@ Write the manifest again from obj.Dataset (writeManifest) and reload.
 ```
 
 </details>
+
+##### ManifestViewerApp.saveFlowChart
+
+```matlab
+saveFlowChart(obj, file)
+```
+
+Write the Flow chart as a standalone .html file, its levels included.
 
 ##### ManifestViewerApp.summaryRows
 

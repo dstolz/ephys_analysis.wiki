@@ -17,7 +17,7 @@ shared builders that arrange the browser's data along the probe:
 | Builder | Input | Gives |
 | --- | --- | --- |
 | [`epochMatrixCSD`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/epochMatrixCSD.m) | `B.Result` of a signal with *Keep single trials* | the evoked potential of each group per shank profile, plus every epoch |
-| [`sessionDataCSD`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/sessionDataCSD.m) | `B.Sessions` of a signal (*Load whole sessions*) | the whole signal per shank profile and, with `Window=`, the kept trials cut and averaged per group |
+| [`sessionDataCSD`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/sessionDataCSD.m) | `B.Sessions` of a signal (*Load whole recordings*) | the whole signal per shank profile and, with `Window=`, the kept trials cut and averaged per group |
 
 Underneath, [`laminarColumns`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/laminarColumns.m) turns a channel
 table (`R.rows`, `D.channels`, `selectChannels`' META) into the profiles.
@@ -85,14 +85,22 @@ and step), `B0`, `B1` (the 3-point filter of delta and standard) and `Vaknin`.
 default); it matters only with two layers (`CondTop` ≠ `Cond`), and `z` stays
 relative to the top channel.
 
-Delta and step need equally spaced channels (`icsdEstimate:NotUniform`
+Delta, step and standard need equally spaced channels (`icsdEstimate:NotUniform`
 otherwise: the toolbox's delta forward matrix is built from the first spacing
-alone); spline takes any spacing and standard uses the mean. The spline's
+alone, and the second difference assumes one spacing); spline takes any spacing. The spline's
 imaginary top node sits at the surface, so `Surface` must be positive for it
 (`icsdEstimate:Surface`). One toolbox property to know: its Gaussian smoothing
 (spline and step) reports the smoothed profile one grid step shallower than
 the unsmoothed one, as CSDplotter 1.0.0 does; with spline's 50 points over a
 16-channel, 0.1 mm shank that is about 0.035 mm. `GaussSigma=0` avoids it.
+
+The methods agree in amplitude, which the units pin down (positions go to the
+toolbox in mm, `Diam` and `GaussSigma` in m, the CSD comes back in A/m³): on a
+Gaussian bump of potential (1 mV, width 0.2 mm, channels 0.1 mm apart) spline,
+delta and step give the same peak, 13.4 µA/mm³, within 1%, and the standard
+method without smoothing (`B1=0`) 11.1 µA/mm³, because it assumes sheets of
+infinite extent while the others model a column of `Diam` 0.5 mm. Widen the
+column (`Diam=5e-3`) and delta meets the standard method within 0.2%.
 
 ## kcsdEstimate
 
@@ -112,7 +120,16 @@ grid bounds, `Lambda` and `SrcType`. `Lambdas` and `Rs` cross-validate (kCSD's
 `CrossValidate=true` does so with kCSD's defaults; `LCurve=true` picks by its
 L-curve instead. `info` holds `lambd` and `R` as used, `nSources`, `potEst`
 (the potentials the estimate reproduces at the channels, V, a fit check), the
-cross-validation table (`cv.errors` `[nRs x nLambdas]`) and the Python used.
+cross-validation table (`cv.errors` `[nRs x nLambdas]`), the Python used and
+`seconds`, the profile's own time in kCSD.
+
+Several profiles (a shank each) go through **one Python run**: give `pos` and
+`pots` as cell arrays of the same size and `csd`, `G` and `info` come back as
+cell arrays, so Python starts and imports kcsd once, not once per profile. The
+options apply to all of them; `PerProfile`, a struct array with an element per
+profile whose fields are option names (`Rs`, `RInit`, ...), sets them for one
+profile (a basis width per channel spacing, say). The browser script does this
+for all the profiles of the epochs and the sessions together.
 
 The arrays go to Python and back as `.npz` files (`writeNPZ`, `readNPZ`) in a
 temporary folder; `kcsd_estimate.py` beside `kcsdEstimate.m` runs the
@@ -136,15 +153,15 @@ of the dataset browser. Either works from `B.Result` (a signal computed with
 *Keep single trials*: `csdEpochs`) and from `B.Sessions` (whole sessions of a
 signal, the kept trials cut in the browser's window around `TrialOnset`:
 `csdSessions`), one element per shank profile, and runs when its data is
-there. The iCSD script estimates every method in `methods` (`csd.<method>`,
+there. The iCSD script estimates every method in `opts.methods` (`csd.<method>`,
 `z.<method>`) and draws the first profile by every method beside its LFP,
 then the first method for every group of every profile of the first dataset
 with the potentials overlaid. The kCSD script cross-validates `R` over
-`rsPerSpacing` channel spacings and `lambda` over `lambdas`, estimates every
+`opts.rsPerSpacing` channel spacings and `lambda` over `opts.lambdas`, estimates every
 group at once (`csd`, `grid`, `info`) and draws the LFP, the kCSD, the fit at
 the channels, the cross-validation error per `R` and, for a 2-D layout, a map
 of the shank at the largest |CSD|, then every group of every profile. Both
-save one file per dataset when `outDir` is set, the whole-session signal left
+save one file per dataset when `opts.outDir` is set, the whole-session signal left
 out.
 
 Positive CSD (red in the plots) is a source and negative (blue) a sink; the

@@ -8,6 +8,7 @@
   - [Without a window](#without-a-window)
   - [Export a script](#export-a-script)
   - [A script's own progress](#a-scripts-own-progress)
+  - [Noting a script's work in the manifests](#noting-a-scripts-work-in-the-manifests)
 - [The result](#the-result)
   - [Each epoch (`R.epochs`)](#each-epoch-repochs)
   - [Trial rasters](#trial-rasters)
@@ -30,7 +31,7 @@ B.wait();          % tick, adjust, Compute
 R = B.Result;
 ```
 
-`wait` blocks until a **Compute** or **Load whole sessions** from the window finishes (and the
+`wait` blocks until a **Compute** or **Load whole recordings** from the window finishes (and the
 post-processing script, when ticked, has run), `B.done()` is called, or the
 window is closed (it returns at once when the window is hidden or closed;
 `Timeout=` limits the wait). The window stays open after Compute.
@@ -80,10 +81,11 @@ R = B.compute();
 | `formEdit(B, CONTROL, VALUE)` | edit a control of `B.Ctl` (or of `B.Ctl.Align`, the Event and Trials tabs: `Line`, `Filter`, `Group1`, ...) as a click would |
 | `showEpochs(B)` | the **Epoch Diagram** window of the lists' dataset |
 | `showGroupCounts(B)` | the **Epochs per group** window of the lists' dataset ([Epochs per group](Dataset-Browser#epochs-per-group)) |
+| `runDetails(B)`, `notComputedText(B)`, `showDetails(B)` | what the last compute, `forEach` or load did for each dataset (Dataset, Data, Status, Reason, Seconds), the status-line text that names the datasets that gave nothing, and the **Details...** window ([When a dataset gives nothing](Dataset-Browser#when-a-dataset-gives-nothing)) |
 | `showProbe(B)`, `pickProbe(B, KIND, VALUE)` | the **Channels** tab with the lists' dataset's probe; a click on it: `KIND` `"site"` (a recording channel) or `"shank"`, toggled and applied ([Shanks and channels](Dataset-Browser#shanks-and-channels)) |
 | `showRasters(B, ROW)`, `X = raster(B, ROW, Order=)` | the **Trial rasters** window on row `ROW` of the result; that row trial by trial ([Trial rasters](#trial-rasters)) |
 | `[R, Rs] = compute(B, Recompute=false)` | `epochMatrix` over the ticked datasets with `B.Settings`, once per kind of data: `R` is `B.Result`, `Rs` is `B.Results` ([Several kinds of data](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetBrowser.md#several-kinds-of-data)) |
-| `[D, T] = loadSessions(B, TrialsOnly=false)` | the ticked datasets whole, in `B.Sessions` ([Load whole sessions](Dataset-Browser#load-whole-sessions)) |
+| `[D, T] = loadSessions(B, TrialsOnly=false)` | the ticked datasets whole, in `B.Sessions` ([Load whole recordings](Dataset-Browser#load-whole-recordings)) |
 | `[VALUES, T] = forEach(B, FN, ...)` | [your own per-dataset code, cached](#foreach) |
 | `forget(B, NAME, KEYS)`, `forgetTicked(B)` | drop kept parts |
 | `loadSettings(B, FILE)` | read a [settings file](#settings) (no `FILE`: a file dialog) |
@@ -183,6 +185,33 @@ If the script stopped on an error and left its run open, a second press of
 `progressFinish(message)` ends the run. A `compute` inside the loop takes the
 strip over for its time.
 
+## Noting a script's work in the manifests
+
+`B.noteInManifest(keys, tool, details)` records in the manifest of each
+dataset in `keys` that a script processed it: it adds the field
+`browser_<tool>` (`tool` lower-cased) to the manifest's `custom` block with
+[`addToManifest`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#dataset-manifest). The field holds
+`processed` (the time) and the fields of the scalar struct `details`, e.g.
+the settings used. `Name=Value` pairs after it add to those fields, e.g. the
+file written, and win over a field of `details` with their name. A second
+call replaces the field; a dataset whose manifest cannot be written warns
+(`DatasetBrowser:noteInManifest`) and the others go on.
+
+Keep a script's settings in one struct, so that noting them takes one word.
+The bundled scripts call it `opts`. Start it with `opts = struct();`, because
+a script runs in the base workspace, where an earlier script's `opts` would
+otherwise still hold its fields.
+
+```matlab
+opts = struct();
+opts.binMs = 5;
+opts.window = [-0.5 1];
+% ... the fit, using opts.binMs and opts.window ...
+B.noteInManifest(D.key, "myfit", opts, file=savedTo);
+m = EphysDataset.readManifest(B.Runner.Outputs(B.Runner.index(D.key)).ManifestFile);
+m.custom.browser_myfit
+```
+
 # The result
 
 `B.compute()` returns, and `B.Result` holds, the result `R`. With several
@@ -246,7 +275,7 @@ Notes on the fields:
 ## Each epoch (`R.epochs`)
 
 `R.data` holds averages. To work with single trials (decoding, trial-by-trial
-variability, your own statistics), tick **Keep single trials, not just averages (R.epochs)** above
+variability, your own statistics), tick **Keep single trials, not just averages** above
 **Compute**, or set `keepEpochs=true`, and compute. `R.epochs(k)` is
 dataset `R.keys(k)`'s:
 
@@ -356,7 +385,9 @@ group its own).
 - The SD is over the baseline's bins (spikes) or samples (signals) of the
   group's mean trace, not over the epochs: it shrinks with more epochs and
   grows with narrower bins. `spikePSTH`'s `BaselineMode` `"zscore"`, which
-  the analysis app's PSTH panels use, takes the SD over the epochs instead.
+  the analysis app's PSTH panels use, takes the same mean and SD (over the
+  baseline's whole bins of the group's trial-averaged PSTH), so with scope
+  `"group"` the two give the same z.
 - Where `b` is 0 (ratio, percent), the SD is 0 (zscore), the trace is flat
   (minmax) or no baseline value is finite, the row is NaN in that group (with
   scope `"row"`, in every group) and `R.normalization.undefined` marks it.

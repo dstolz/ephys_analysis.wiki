@@ -142,6 +142,7 @@ disp(X.table())
 | `startJob(obj)` | private | List the queued batches' files and hand them to the engine as one job. |
 | `S = statAt(destDir, rel)` | private, Static | Size and time of DESTDIR/REL (NaN where there is no file), one listing per folder. |
 | `st = states(obj)` | private |  |
+| `sub = subfolders(folder)` | private, Static | Every subfolder of FOLDER, one listing each; a hidden one (phy's caches) is listed |
 | `sweep(obj)` | private | Once closed, each batch copied before is looked at once |
 | `tf = taken(p)` | private, Static | P is a file, or a folder that holds anything. |
 | `b = usableBytes(p)` | private, Static | Free space at P, or its nearest existing parent (Inf when unknown). |

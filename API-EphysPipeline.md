@@ -190,6 +190,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | `PriorRuns` | `struct` = `EphysPipeline.emptyRuns()` |  |  |
 | `TransferFcn` | = `[]` |  | TransferFcn(X): the run's OutputTransfer, as it is made |
 | `TransferWait` | `(1,1) logical` = `true` |  | run() waits at the end for its output transfer |
+| `TransferTimeout` | `(1,1) double` = `86400` |  | seconds run() / transferOutputs wait for it at most (Inf: no limit) |
 | `CancelRequested` | `(1,1) logical` = `false` | SetAccess=protected |  |
 | `Results` | `table` = `EphysPipeline.emptyResults()` | SetAccess=protected |  |
 | `LaunchedRuns` | `struct` = `EphysPipeline.emptyRuns()` | SetAccess=protected |  |
@@ -198,6 +199,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | `RunRecordFile` | `(1,1) string` = `""` | SetAccess=protected | The run record the last run() wrote ("" for a dry run, or when it could not be written): &lt;OutputRoot or Root&gt;/pipeline_runs/&lt;runId&gt;_&lt;name&gt;.json. |
 | `ScriptFile` | `(1,1) string` = `""` | SetAccess=protected | The script the last run() saved ("" when Project.SaveScript is off, for a dry run, or when it was not saved): &lt;Root&gt;/pipeline_&lt;name&gt;.m. |
 | `Transfer` | = `[]` | SetAccess=protected | The OutputTransfer copying the outputs of the last run() elsewhere (Transfer section; [] when it is off, for a dry run, and until the run has an output to copy). |
+| `LockedDatasets` | `EphysDataset` = `EphysDataset.empty(1, 0)` | SetAccess=protected, Transient | The datasets of the running run() whose run lock (RunLock) this pipeline holds; the others were in use by another session and are skipped by the steps that write. |
 | `ScriptMarker` | = `"Saved by EphysPipeline"` | Constant | How the header line of a script writeScript saved starts ("% " before it): only such a file is replaced by the next run. |
 | `ArtifactsSchema` | = `"ephys-artifacts/3"` | Constant | The schema of the artifact cache &lt;Name&gt;_artifacts.json (artifactIntervalsFor), part of its fingerprint. |
 | `Detections` | = `[]` | Access=private | Automatic artifact detections of this run (artifactIntervalsFor), by dataset folder and fingerprint, so the steps that need them detect once even with Artifacts.CacheIntervals off. reset() empties it. |
@@ -225,11 +227,15 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`checkBehavior(obj, opts)`](#ephyspipelinecheckbehavior) | Associate Epsych2 session files (see matchEpsychSession). |
 | [`checkProbes(obj, opts)`](#ephyspipelinecheckprobes) | Check each dataset's probe against its channel count. |
 | [`T = checkRun(obj, opts)`](#ephyspipelinecheckrun) | The checks run() makes before any step: validate, then plan. |
+| [`[write, status, message] = existingOutput(obj, step, d, overwrite, overwriteStale)`](#ephyspipelineexistingoutput) | What to do with an output that is already there. |
 | [`f = exportExtractFiles(obj, d)`](#ephyspipelineexportextractfiles) | The extract files the Export step reads for dataset D. |
+| [`busy = inUse(obj, d)`](#ephyspipelineinuse) | Why dataset D cannot be written now: another session works on it, else "". |
+| [`lockDatasets(obj, runId)`](#ephyspipelinelockdatasets) | Take the run lock of every selected dataset not in use elsewhere. |
 | [`log(obj, fmt, varargin)`](#ephyspipelinelog) | Send one line to LogFcn. |
 | [`logParallel(obj, step)`](#ephyspipelinelogparallel) | One log line per step when the Parallel section is on. |
 | [`f = outputPathFor(obj, step, d)`](#ephyspipelineoutputpathfor) | Where a step writes for dataset D. |
 | [`o = outputsFor(obj, d, varargin)`](#ephyspipelineoutputsfor) | DatasetOutputs for dataset D, including the step folders. |
+| [`state = outputState(obj, step, d)`](#ephyspipelineoutputstate) | Whether dataset D's output of STEP was made with the config as it is. |
 | [`P = pairTrialsFor(obj, d, k, n)`](#ephyspipelinepairtrialsfor) | Pair D's trials, record the result, report it. |
 | [`T = plan(obj, opts)`](#ephyspipelineplan) | What a run would do, per step and dataset, without writing anything. |
 | [`pollTransfer(obj)`](#ephyspipelinepolltransfer) | Advance the run's output transfer (twice a second at most). |
@@ -237,6 +243,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`[f, source] = probeFor(obj, d)`](#ephyspipelineprobefor) | The probe file dataset D is sorted with. |
 | [`progress(obj, step, dataset, index, count, done, total, message)`](#ephyspipelineprogress) | Notify ProgressFcn; throws EphysPipeline:Canceled after cancel(). |
 | [`p = provenance(obj)`](#ephyspipelineprovenance) | What the outputs of this pipeline record (ephysProvenance). |
+| [`p = provenanceFor(obj, step, d)`](#ephyspipelineprovenancefor) | provenance() with the hash of the options STEP runs with on dataset D. |
 | [`reset(obj)`](#ephyspipelinereset) | Clear Results, LaunchedRuns, this run's artifact detections and the cancel flag. |
 | [`R = run(obj, opts)`](#ephyspipelinerun) | Validate, plan, then execute the enabled steps in order. |
 | [`runAnalysis(obj, opts)`](#ephyspipelinerunanalysis) | Run the analysis config's figures on the selected datasets: figure files and report. |
@@ -247,7 +254,9 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`runSpikeDetection(obj, opts)`](#ephyspipelinerunspikedetection) | Threshold-detected spikes .mat per dataset (spikesToMat). |
 | [`selectDatasets(obj)`](#ephyspipelineselectdatasets) | DatasetIdx from Project.Selection / Project.Datasets. |
 | [`ds = selected(obj, idx)`](#ephyspipelineselected) | The selected datasets (or the given indices). |
+| [`h = stepHash(obj, step, d)`](#ephyspipelinestephash) | A hash of the config options the output of STEP is made with, for dataset D. |
 | [`X = transferOutputs(obj, opts)`](#ephyspipelinetransferoutputs) | Copy or move the outputs of the Results rows to Transfer.Destination. |
+| [`unlockDatasets(obj)`](#ephyspipelineunlockdatasets) | Give up the run locks lockDatasets took. |
 | [`updateResult(obj, step, dataset, output, status, message, addSeconds)`](#ephyspipelineupdateresult) | Restate the Results row of STEP x DATASET x OUTPUT. |
 | [`file = writeRunRecord(obj, steps, started, outcome, failure)`](#ephyspipelinewriterunrecord) | Write the run record of a run() (see run, file-formats.md). |
 | [`file = writeScript(obj, steps)`](#ephyspipelinewritescript) | Save the config's standalone script in the project root. |
@@ -261,10 +270,12 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`f = artifactsFile(d)`](#ephyspipelineartifactsfile) | The artifact cache of dataset D: &lt;outputFolder&gt;/&lt;Name&gt;_artifacts.json. |
 | [`T = assignProbeRules(datasets, subjects, probes, opts)`](#ephyspipelineassignproberules) | Assign each dataset without a probe the probe of its matching rule. |
 | [`[ok, match, iv] = cachedDetection(cfg, d)`](#ephyspipelinecacheddetection) | Whether dataset D's artifact cache holds what CFG detects, without detecting. |
+| [`h = configHash(c, step, d)`](#ephyspipelineconfighash) | A hash of the config options the output of STEP is made with, for dataset D. |
 | [`acfg = detectionConfig(cfg)`](#ephyspipelinedetectionconfig) | The dataset ArtifactConfig CFG detects artifacts with. |
 | [`T = emptyResults()`](#ephyspipelineemptyresults) |  |
 | [`s = emptyRuns()`](#ephyspipelineemptyruns) | 0x0 struct array in the shape of LaunchedRuns. |
 | [`tf = isSavedScript(file)`](#ephyspipelineissavedscript) | Whether FILE is a script writeScript saved. |
+| [`[write, status, message, state] = outputDecision(c, step, d, overwrite, overwriteStale)`](#ephyspipelineoutputdecision) | What to do with an output that is already there. |
 | [`[probe, rule] = probeRule(d, subjects, probes)`](#ephyspipelineproberule) | The probe of the first rule whose subject pattern matches dataset D. |
 | [`[st, note] = probeStatus(probe, d)`](#ephyspipelineprobestatus) | How the probe file PROBE fits dataset D, and a note. |
 | [`note = repointMovedSort(d, folder, newFolder)`](#ephyspipelinerepointmovedsort) | A moved sort folder stays dataset D's sorted output. |
@@ -375,7 +386,9 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
     dataset has a "transfer" result row. Transfer is that run's
     OutputTransfer; TransferFcn(X) is called with it as it is made,
     so a caller can follow it. With TransferWait (the default) run()
-    waits for it at the end; without, it returns and the copy goes
+    waits for it at the end (at most TransferTimeout seconds, then it
+    logs the timeout and returns; the copy goes on as long as
+    something polls it); without, it returns and the copy goes
     on as long as something polls it (X.poll, X.wait).
     transferOutputs() copies the outputs of the Results rows on its
     own, for a script that calls the step methods one by one.
@@ -409,7 +422,8 @@ A sort run for dataset D that is queued or still going, [] when none.
   one of D's sort run folders (resultsDir: kilosort4 or
   si_<sorter>, in D's output folder, beside the .bin every
   sorter reads) that is not done: queued, or running by its
-  status file (EphysDataset.sortRunState). runSorting skips such
+  status file (EphysDataset.sortRunState; sortRunLive also counts a
+  run whose process is gone as ended). runSorting skips such
   a dataset, whichever sorter the config has now.
 ```
 
@@ -554,7 +568,8 @@ What decides dataset D's automatic artifact detection, as JSON text.
 ```text
   [FP, REFERENCED] = EphysPipeline.artifactFingerprint(ACFG, D),
   ACFG a dataset ArtifactConfig (detectionConfig): the cache
-  schema, the detector settings (not the fill fields: they say
+  schema, the detector settings (CommonModeUnreferenced and
+  CommonModeThreshold too; not the fill fields: they say
   how the periods are erased, not which they are), the channels
   the common reference is taken over (detection runs on the
   referenced signal), the channels left out (excludedChannels), the recording files and
@@ -823,6 +838,52 @@ The checks run() makes before any step: validate, then plan.
 
 </details>
 
+##### EphysPipeline.configHash
+
+```matlab
+h = configHash(c, step, d)
+```
+
+A hash of the config options the output of STEP is made with, for dataset D.
+
+Source: [pipeline/@EphysPipeline/configHash.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/configHash.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `c` | `(1,1)` | *(required)* |  |
+| `step` | `(1,1) string` | *(required)* |  |
+| `d` | `(1,1) EphysDataset` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  H = EphysPipeline.configHash(C, STEP, D), C the config or a struct with
+  the sections STEP reads (a standalone script's stepOptions; a pipeline's is
+  pipe.stepHash), STEP "sorting", "signals", "spikes" or
+  "export:<format>": "cfg-" and 16 hexadecimal digits
+  (EphysDataset.optionsHash) of the step's section of the config - but
+  for what only says where or whether the file is written (Enabled,
+  Overwrite, OverwriteStale, OutputDir, Suffix, MatVersion, how a sort is
+  run: Execution, MaxConcurrent, Devices, DryRun, SkipExisting, PythonExe,
+  CondaEnv, BinDir) - with what else decides the result for D: the common
+  reference, the channels left out, the artifact periods (the Artifacts
+  section and D's manual periods and moved bounds) when the step erases
+  them, the probe when the step reads its geometry and, for an export,
+  the sorted units folder and the signals it reads (their own hash).
+
+  The writers record it as options_hash of the step's Processing record
+  (they get it in the Provenance they are called with, see
+  EphysDataset.processingRecord); outputState compares the recorded
+  hash with this one, so a step whose config changed since is "stale".
+  The "cfg-" prefix tells it from the hash a writer makes of its own
+  options when it is called without the pipeline.
+
+  See also EphysPipeline.stepHash, EphysPipeline.outputDecision, EphysPipeline.plan,
+  EphysDataset.optionsHash.
+```
+
+</details>
+
 ##### EphysPipeline.detectionConfig
 
 ```matlab
@@ -869,6 +930,34 @@ s = emptyRuns()
 
 </details>
 
+##### EphysPipeline.existingOutput
+
+```matlab
+[write, status, message] = existingOutput(obj, step, d, overwrite, overwriteStale)
+```
+
+What to do with an output that is already there.
+
+Source: [pipeline/@EphysPipeline/existingOutput.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/existingOutput.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `step` | `(1,1) string` | *(required)* |  |
+| `d` | `(1,1) EphysDataset` | *(required)* |  |
+| `overwrite` | `(1,1) logical` | *(required)* |  |
+| `overwriteStale` | `(1,1) logical` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [WRITE, STATUS, MESSAGE] = pipe.existingOutput(STEP, D, OVERWRITE,
+  OVERWRITESTALE) is EphysPipeline.outputDecision on this pipeline's config.
+
+  See also EphysPipeline.outputDecision, EphysPipeline.outputState, EphysPipeline.plan.
+```
+
+</details>
+
 ##### EphysPipeline.exportExtractFiles
 
 ```matlab
@@ -884,6 +973,35 @@ The extract files the Export step reads for dataset D.
   Signals.SeparateFiles and a non-empty Export.Signals - only the
   <Name><Suffix>_<TYPE>.mat files of those signal types. An _AUX
   file that was never written is left out (recordedSignalFiles).
+```
+
+</details>
+
+##### EphysPipeline.inUse
+
+```matlab
+busy = inUse(obj, d)
+```
+
+Why dataset D cannot be written now: another session works on it, else "".
+
+Source: [pipeline/@EphysPipeline/inUse.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/inUse.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `d` | `(1,1) EphysDataset` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  BUSY = pipe.inUse(D) is "in use by another session (HOST, since T): ..."
+  when a live run or sort lock of another process holds D (RunLock), ""
+  when none does. The locks of this process - the run's own, a sort it
+  started - never count. The steps that write (sorting, signals, spikes,
+  export) skip such a dataset, and plan() lists it as "skip: in use by
+  another session".
+
+  See also RunLock, EphysPipeline.run.
 ```
 
 </details>
@@ -909,6 +1027,35 @@ Whether FILE is a script writeScript saved.
 
 </details>
 
+##### EphysPipeline.lockDatasets
+
+```matlab
+lockDatasets(obj, runId)
+```
+
+Take the run lock of every selected dataset not in use elsewhere.
+
+Source: [pipeline/@EphysPipeline/lockDatasets.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/lockDatasets.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `runId` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  pipe.lockDatasets(RUNID) takes RunLock "run" for each selected dataset
+  for the run RUNID; run() calls it before the first step and
+  unlockDatasets after the last. A dataset another session holds is
+  logged and not locked (the steps skip it, see inUse); LockedDatasets
+  lists those that were. A lock that cannot be written (a read-only
+  share) is logged, and the run goes on without it.
+
+  See also RunLock, EphysPipeline.unlockDatasets, EphysPipeline.run.
+```
+
+</details>
+
 ##### EphysPipeline.log
 
 ```matlab
@@ -924,6 +1071,58 @@ logParallel(obj, step)
 ```
 
 One log line per step when the Parallel section is on.
+
+##### EphysPipeline.outputDecision
+
+```matlab
+[write, status, message, state] = outputDecision(c, step, d, overwrite, overwriteStale)
+```
+
+What to do with an output that is already there.
+
+Source: [pipeline/@EphysPipeline/outputDecision.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/outputDecision.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `c` | `(1,1)` | *(required)* |  |
+| `step` | `(1,1) string` | *(required)* |  |
+| `d` | `(1,1) EphysDataset` | *(required)* |  |
+| `overwrite` | `(1,1) logical` | *(required)* |  |
+| `overwriteStale` | `(1,1) logical` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [WRITE, STATUS, MESSAGE, STATE] = EphysPipeline.outputDecision(C, STEP, D,
+  OVERWRITE, OVERWRITESTALE) for dataset D's existing output of STEP
+  ("signals", "spikes", "export:<format>"; the step's Overwrite and
+  OverwriteStale settings), C the config or a struct with the sections STEP
+  reads (a standalone script's stepOptions; a pipeline's is
+  pipe.existingOutput). WRITE is true when the step writes it again:
+  Overwrite is on, or OverwriteStale is on and the output is stale. STATUS
+  is the plan row's:
+    exists: overwrite              Overwrite is on
+    exists: overwrite (stale)      OverwriteStale is on and it is stale
+    exists: up to date             it was made with these options; kept
+    exists: stale (options changed)  made with other options; kept
+    exists: skip                   no record of its options; kept
+  MESSAGE is the result row's text for a kept output. STATE says whether it
+  was made with the config as it is:
+    "current"  the step's Processing record carries the hash of the options
+               it ran with (a pipeline run's or a standalone script's,
+               "cfg-...") and it is the hash of C as it stands (configHash)
+    "stale"    the record has such a hash and it differs: the config, or
+               what the step reads of the dataset, changed since
+    "unknown"  no record, or one made without a config (a script called
+               the writer; its hash is of the writer's own options and
+               cannot be compared)
+  Nothing is read from disk but the record in D's Processing.
+
+  See also EphysPipeline.existingOutput, EphysPipeline.outputState,
+  EphysPipeline.configHash, EphysPipeline.plan.
+```
+
+</details>
 
 ##### EphysPipeline.outputPathFor
 
@@ -963,6 +1162,36 @@ DatasetOutputs for dataset D, including the step folders.
   Name=Value options go to DatasetOutputs.
 
   See also DatasetOutputs, EphysDataset.outputs.
+```
+
+</details>
+
+##### EphysPipeline.outputState
+
+```matlab
+state = outputState(obj, step, d)
+```
+
+Whether dataset D's output of STEP was made with the config as it is.
+
+Source: [pipeline/@EphysPipeline/outputState.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/outputState.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `step` | `(1,1) string` | *(required)* |  |
+| `d` | `(1,1) EphysDataset` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  STATE = pipe.outputState(STEP, D), STEP "sorting", "signals", "spikes"
+  or "export:<format>": "current", "stale" or "unknown" (EphysPipeline.
+  outputDecision says what each means). Call it only for an output that
+  exists. plan() shows the state in a row's Status ("exists: up to date" /
+  "exists: stale (options changed)"); Overwrite and OverwriteStale decide
+  what a step does with it (existingOutput).
+
+  See also EphysPipeline.outputDecision, EphysPipeline.stepHash, EphysPipeline.plan.
 ```
 
 </details>
@@ -1012,11 +1241,27 @@ Source: [pipeline/@EphysPipeline/plan.m](https://github.com/dstolz/ephys_analysi
     behavior file missing        the associated session file is not there
                                  (kept; nothing is paired or written)
     no session                   none associated and Behavior.Search is off
-    exists: skip / overwrite     the output file exists (Overwrite decides)
+    exists: up to date           the output file exists and was made with these
+                                 options (the hash its Processing record holds,
+                                 stepHash); kept unless Overwrite is on
+    exists: stale (options changed)
+                                 it exists but was made with other options
+                                 (the config, or what the step reads of the
+                                 dataset, changed since); kept unless Overwrite
+                                 is on or OverwriteStale rewrites stale outputs
+    exists: overwrite (stale)    OverwriteStale is on and the output is stale
+    exists: skip / overwrite     the output file exists (Overwrite decides); skip
+                                 also when no record says what it was made with
     exists: skip (SkipExisting)  sorted output exists and Sorting.SkipExisting
+                                 (the Note says "up to date" or "stale")
     skip: Kilosort4 running / queued
                                  a run for this dataset is going or waits
                                  in a queue (PriorRuns, LaunchedRuns)
+    skip: in use by another session
+                                 another MATLAB or machine holds the dataset's
+                                 run or sort lock (RunLock); the Note says
+                                 where and since when. The steps that write
+                                 (sorting, signals, spikes, export) skip it
     no recording files           the folder holds no readable recording
     no sorting output            a step needs sorted units this dataset lacks
     no extract file              export needs the Signals output (the files
@@ -1033,6 +1278,10 @@ Source: [pipeline/@EphysPipeline/plan.m](https://github.com/dstolz/ephys_analysi
                                  Sorting.BinDir is set and another dataset of
                                  the project has the same name, so both would
                                  write <BinDir>/<Name>.bin (sorting rows only)
+    error: probe-channel mismatch
+                                 the probe has more sites than the recording has
+                                 channels (sorting rows; the .bin would be
+                                 written and Kilosort4 fail on it)
     error: sorting folder missing
                                  a step reads sorted units but the dataset's
                                  hand-picked sorted-output folder (SortingDir)
@@ -1205,6 +1454,25 @@ What the outputs of this pipeline record (ephysProvenance).
 
 </details>
 
+##### EphysPipeline.provenanceFor
+
+```matlab
+p = provenanceFor(obj, step, d)
+```
+
+provenance() with the hash of the options STEP runs with on dataset D.
+
+<details><summary>Help text</summary>
+
+```text
+  P = pipe.provenanceFor(STEP, D) is what a step passes its
+  writer as Provenance=: the writer records P.optionsHash
+  (stepHash) as options_hash in the output's Processing
+  record, which plan() compares with the config as it stands.
+```
+
+</details>
+
 ##### EphysPipeline.repointMovedSort
 
 ```matlab
@@ -1333,6 +1601,17 @@ Source: [pipeline/@EphysPipeline/run.m](https://github.com/dstolz/ephys_analysis
   move removes what it copied) and, with TransferWait (the default),
   waited for before the run record is written; otherwise run() returns
   while it goes on, and whoever follows it polls it (TransferFcn).
+
+  Locks: a run (not a dry run, and not one of the probe and behavior
+  steps alone) takes a run lock (RunLock, a file
+  <Name>_run.lock.json in each selected dataset's output folder, its
+  heartbeat refreshed as the run reports progress) for the whole run, so
+  a second session - another MATLAB, another machine on the share - does
+  not write the same files. A dataset another session holds is logged
+  and its writing steps (sorting, signals, spikes, export) record it as
+  "skipped" ("in use by another session (HOST, since T)"); plan() shows
+  such a row as "skip: in use by another session". A background sort
+  keeps its own sort lock until it ends.
 
   See also EphysPipeline.checkRun, EphysPipeline.plan, EphysPipelineConfig.validate.
 ```
@@ -1482,8 +1761,10 @@ Source: [pipeline/@EphysPipeline/runSignals.m](https://github.com/dstolz/ephys_a
   signal is derived and recorded in every file (info.artifacts). Output:
   <Signals.OutputDir or output folder>/
   <Name><Suffix>.mat, or <Name><Suffix>_<TYPE>.mat per signal type when
-  Signals.SeparateFiles, skipped when any exists unless Signals.Overwrite.
-  One result row per output file.
+  Signals.SeparateFiles, skipped when any exists unless Signals.Overwrite,
+  or Signals.OverwriteStale and the files were made with other options
+  than the config's now (existingOutput). A dataset another session works
+  on (RunLock) is skipped. One result row per output file.
 
   Options: Datasets (indices), DryRun (log only).
 ```
@@ -1545,9 +1826,12 @@ Source: [pipeline/@EphysPipeline/runSorting.m](https://github.com/dstolz/ephys_a
   Skipped ("skipped" rows): a dataset without recording files, one with a
   sort run (of any sorter) queued or still going (activeRun: PriorRuns or
   LaunchedRuns), so its .bin is never rewritten under a running sort,
-  one without a probe or whose probe file is not there, and with
-  Sorting.SkipExisting one already sorted (also when its hand-picked
-  sorted-output folder is not there now). A cancel stops the datasets not
+  one another session works on (inUse: its run or sort lock, RunLock),
+  one without a probe or whose probe file is not there, one whose probe
+  has more sites than the recording has channels (the .bin would be
+  written and Kilosort4 fail on it), and with
+  Sorting.SkipExisting (on by default) one already sorted (also when its
+  hand-picked sorted-output folder is not there now). A cancel stops the datasets not
   started yet; a run already launched, queued or finished carries on and
   keeps its row.
 
@@ -1579,10 +1863,14 @@ Source: [pipeline/@EphysPipeline/runSpikeDetection.m](https://github.com/dstolz/
   channels from Spikes.Channels (all / manifest exclusions removed / list),
   the sites Spikes.Coincidence compares from the dataset's probe
   (probeFor; without one every copy is kept and the result says so),
-  the artifact periods (Spikes.ArtifactMode "reject": the events inside
-  them dropped; "erase": erased before detection) from the manual periods
+  the artifact periods (Spikes.ArtifactMode "erase", the default: erased
+  before detection; "reject": the events inside them dropped before the
+  coincidence pass) from the manual periods
   plus the cached automatic detection when Artifacts.ApplyToSpikes.
-  Output: <Spikes.OutputDir or output folder>/<Name><Suffix>.mat.
+  Output: <Spikes.OutputDir or output folder>/<Name><Suffix>.mat, kept
+  when it exists unless Spikes.Overwrite, or Spikes.OverwriteStale and it
+  was made with other options than the config's now (existingOutput); a
+  dataset another session works on (RunLock) is skipped.
 
   Options: Datasets (indices), DryRun (log only).
 ```
@@ -1653,6 +1941,33 @@ The LaunchedRuns element for a run launchSorting started.
   RUN = EphysPipeline.sortRun(NAME, RES, Queued=true) describes a
   run prepared (runKilosort with Launch=false, RES its result) and
   waiting in a queue, for PriorRuns: queued, started NaT.
+```
+
+</details>
+
+##### EphysPipeline.stepHash
+
+```matlab
+h = stepHash(obj, step, d)
+```
+
+A hash of the config options the output of STEP is made with, for dataset D.
+
+Source: [pipeline/@EphysPipeline/stepHash.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/stepHash.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `step` | `(1,1) string` | *(required)* |  |
+| `d` | `(1,1) EphysDataset` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  H = pipe.stepHash(STEP, D) is EphysPipeline.configHash of this pipeline's
+  config. The writers record it as options_hash of the step's Processing
+  record (provenanceFor), and outputState compares it with what is recorded.
+
+  See also EphysPipeline.configHash, EphysPipeline.outputState, EphysPipeline.plan.
 ```
 
 </details>
@@ -1729,9 +2044,33 @@ Source: [pipeline/@EphysPipeline/transferOutputs.m](https://github.com/dstolz/ep
     Close   true (default): add the manifests and close the transfer
             (no more batches; a move removes what it copied)
     Wait    true (default): wait until the transfer is done, logging
-            where it is every 30 s
+            where it is every 30 s; after TransferTimeout seconds it
+            logs the timeout and returns instead (the transfer goes on
+            whenever something polls it)
 
   See also OutputTransfer, EphysPipeline.run, EphysPipelineConfig.defaults.
+```
+
+</details>
+
+##### EphysPipeline.unlockDatasets
+
+```matlab
+unlockDatasets(obj)
+```
+
+Give up the run locks lockDatasets took.
+
+Source: [pipeline/@EphysPipeline/unlockDatasets.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/unlockDatasets.m)
+
+<details><summary>Help text</summary>
+
+```text
+  pipe.unlockDatasets() deletes the run lock of each dataset in
+  LockedDatasets (a lock of another process is never touched) and empties
+  the list. A sort lock of a background run stays with the run.
+
+  See also EphysPipeline.lockDatasets, RunLock.
 ```
 
 </details>

@@ -45,6 +45,8 @@ R = B.compute();
   - [DatasetBrowser.formEdit](#datasetbrowserformedit)
   - [DatasetBrowser.loadSessions](#datasetbrowserloadsessions)
   - [DatasetBrowser.loadSettings](#datasetbrowserloadsettings)
+  - [DatasetBrowser.notComputedText](#datasetbrowsernotcomputedtext)
+  - [DatasetBrowser.noteInManifest](#datasetbrowsernoteinmanifest)
   - [DatasetBrowser.open](#datasetbrowseropen)
   - [DatasetBrowser.pickProbe](#datasetbrowserpickprobe)
   - [DatasetBrowser.progress](#datasetbrowserprogress)
@@ -52,10 +54,12 @@ R = B.compute();
   - [DatasetBrowser.progressStart](#datasetbrowserprogressstart)
   - [DatasetBrowser.progressStep](#datasetbrowserprogressstep)
   - [DatasetBrowser.raster](#datasetbrowserraster)
+  - [DatasetBrowser.reasonText](#datasetbrowserreasontext)
   - [DatasetBrowser.removeDefinition](#datasetbrowserremovedefinition)
   - [DatasetBrowser.removeRecent](#datasetbrowserremoverecent)
   - [DatasetBrowser.removeScript](#datasetbrowserremovescript)
   - [DatasetBrowser.restore](#datasetbrowserrestore)
+  - [DatasetBrowser.runDetails](#datasetbrowserrundetails)
   - [DatasetBrowser.runScript](#datasetbrowserrunscript)
   - [DatasetBrowser.save](#datasetbrowsersave)
   - [DatasetBrowser.saveSettings](#datasetbrowsersavesettings)
@@ -63,10 +67,12 @@ R = B.compute();
   - [DatasetBrowser.scan](#datasetbrowserscan)
   - [DatasetBrowser.setFilter](#datasetbrowsersetfilter)
   - [DatasetBrowser.setListSource](#datasetbrowsersetlistsource)
+  - [DatasetBrowser.showDetails](#datasetbrowsershowdetails)
   - [DatasetBrowser.showEpochs](#datasetbrowsershowepochs)
   - [DatasetBrowser.showGroupCounts](#datasetbrowsershowgroupcounts)
   - [DatasetBrowser.showProbe](#datasetbrowsershowprobe)
   - [DatasetBrowser.showRasters](#datasetbrowsershowrasters)
+  - [DatasetBrowser.showShortcuts](#datasetbrowsershowshortcuts)
   - [DatasetBrowser.sortBy](#datasetbrowsersortby)
   - [DatasetBrowser.source](#datasetbrowsersource)
   - [DatasetBrowser.tick](#datasetbrowsertick)
@@ -105,6 +111,8 @@ R = B.compute();
 | `EpochWindow` | = `[]` | Hidden, SetAccess=private | the Epoch Diagram window (showEpochs), when open |
 | `CountsWindow` | = `[]` | Hidden, SetAccess=private | the Epochs per group window (showGroupCounts), when open |
 | `RasterWindow` | = `[]` | Hidden, SetAccess=private | the Trial rasters window (showRasters), when open |
+| `DetailsWindow` | = `[]` | Hidden, SetAccess=private | the Details window (showDetails), when open |
+| `LastRun` | `table` = `table()` | Hidden, SetAccess=private | what the last compute, forEach or load did, a row per dataset and kind: kind, key, name, status, message, seconds (runDetails) |
 | `Settings` |  | Dependent | epochMatrixSettings' struct (set: the whole struct, checked by epochMatrixSettings) |
 | `Filter` |  | Dependent | struct: Subjects, ExcludeSubjects, Tags, TagMode, ExcludeTags, Search |
 | `Selected` |  | Dependent | the ticked dataset keys (string column, in the datasets' order) |
@@ -131,6 +139,7 @@ R = B.compute();
 | `DefaultFile` | `(1,1) logical` = `true` | Access=private | ResultFile follows Root |
 | `SavedSig` | `(1,1) string` = `""` | Access=private | the state last written to (or read from) the result file |
 | `NotSavedWarned` | `(1,1) logical` = `false` | Access=private |  |
+| `Failed` | = `struct('kind', {}, 'key', {}, 'stamp', {}, 'idText', {})` | Access=private | datasets whose last compute failed (an error keeps no part): kind of data, key, outputs stamp and settings id then; the Cached column says "error" while both hold |
 | `Clock` | = `[]` | Access=private | ProgressClock of the strip's run |
 | `RunStart` | = `[]` | Access=private | tic of the strip's run |
 | `RunTitle` | `(1,1) string` = `""` | Access=private |  |
@@ -191,6 +200,8 @@ R = B.compute();
 | [`formEdit(B, control, value)`](#datasetbrowserformedit) | Put VALUE in the form control CONTROL (a field of Ctl or of Ctl.Align) and apply it, as an edit there. |
 | [`[D, T] = loadSessions(B, opts)`](#datasetbrowserloadsessions) | The ticked datasets on their own clock, not cut into epochs (sessionData), in B.Sessions. |
 | [`loadSettings(B, file)`](#datasetbrowserloadsettings) | Settings from a .json settings file (epochMatrixSettings(FILE)); no FILE: a file dialog. |
+| [`s = notComputedText(B)`](#datasetbrowsernotcomputedtext) | "2 not computed: recA (no sorted units), recB (error: ...)" for the last run; "" when every dataset gave something. |
+| [`noteInManifest(B, keys, tool, details, varargin)`](#datasetbrowsernoteinmanifest) | Record in the manifest of each dataset in KEYS that a script processed it (addToManifest). |
 | [`pickProbe(B, kind, value)`](#datasetbrowserpickprobe) | A click on the probe: KIND "site" toggles recording channel VALUE, "shank" shank VALUE; applied. |
 | [`progress(B, fraction, message)`](#datasetbrowserprogress) | Show FRACTION (0..1) done and MESSAGE; Cancel clicks are taken here (drawnow limitrate). |
 | [`progressFinish(B, message)`](#datasetbrowserprogressfinish) | End the run: the bar full, "done in ...", Cancel off, Busy false. |
@@ -201,6 +212,7 @@ R = B.compute();
 | [`removeRecent(B, file)`](#datasetbrowserremoverecent) | Drop FILE (one or several) from RecentSettings (case ignored); the files stay. |
 | [`removeScript(B, file)`](#datasetbrowserremovescript) | Take a script (default Script) off the list; the file stays. The next one listed is picked. |
 | [`restore(B, file)`](#datasetbrowserrestore) | Take the ticks, filter, settings, results and Runs from a result file (default ResultFile). |
+| [`T = runDetails(B)`](#datasetbrowserrundetails) | What the last compute, forEach or load did, a row per dataset and kind of data: Dataset, Data, Status, Reason, Seconds. |
 | [`runScript(B, file)`](#datasetbrowserrunscript) | Run a post-processing script (default Script) in the base workspace, with this browser there as B. |
 | [`tf = save(B, file)`](#datasetbrowsersave) | Write the result file (default ResultFile): the state, Results and Runs. TF: written. |
 | [`saveSettings(B, file)`](#datasetbrowsersavesettings) | Write Settings and Definitions to a .json settings file; no FILE: SettingsFile, else a file dialog. |
@@ -208,10 +220,12 @@ R = B.compute();
 | [`scan(B, opts)`](#datasetbrowserscan) | Find the root's datasets: which outputs each has and its tags (no source is loaded). |
 | [`setFilter(B, opts)`](#datasetbrowsersetfilter) | Set some of the filter's terms (datasetFilter's options); the others stay. |
 | [`setListSource(B, key)`](#datasetbrowsersetlistsource) | The dataset whose lines and parameters the form's lists offer (a clicked row). |
+| [`w = showDetails(B)`](#datasetbrowsershowdetails) | The Details window: runDetails in a table, errors and skips in red (Details..., the table's right-click menu). |
 | [`showEpochs(B)`](#datasetbrowsershowepochs) | The Epoch Diagram window (EpochDiagram): how the settings cut one dataset into epochs. |
 | [`showGroupCounts(B)`](#datasetbrowsershowgroupcounts) | The Epochs per group window (EpochGroupCounts): one dataset's epochs counted by group. |
 | [`showProbe(B)`](#datasetbrowsershowprobe) | The Channels tab shown, the probe of one dataset drawn (the clicked row's, else the first ticked). |
 | [`showRasters(B, row)`](#datasetbrowsershowrasters) | The Trial rasters window (TrialRaster): row ROW of Result trial by trial. |
+| [`w = showShortcuts(B)`](#datasetbrowsershowshortcuts) | A small window that lists the keys and the right-click menus (Help &gt; Keyboard shortcuts and right-click menus). |
 | [`sortBy(B, column, direction)`](#datasetbrowsersortby) | Sort the table by COLUMN (a column name), "ascend" (default) or "descend", as a header click. |
 | [`src = source(B, key)`](#datasetbrowsersource) | The analysis source of dataset KEY (a key, name or index), loaded once by the runner. |
 | [`tick(B, keys, tf)`](#datasetbrowsertick) | Tick (TF true, the default) or untick the datasets KEYS (keys or names). |
@@ -225,6 +239,7 @@ R = B.compute();
 | Method | Description |
 | --- | --- |
 | [`B = open(root, varargin)`](#datasetbrowseropen) | The browser whose window is open on ROOT, else DatasetBrowser(ROOT, ...). |
+| [`r = reasonText(status, message, name)`](#datasetbrowserreasontext) | A short reason for a dataset that gave nothing: "no sorted units" (skipped), "error: ..." (failed), "no rows". |
 
 #### Non-public methods
 
@@ -242,13 +257,14 @@ R = B.compute();
 | `f = checkFilter(in, f)` | private, Static | F with the terms of IN (a struct of setFilter's options) put in, as text. |
 | `closeSequenceDialog(B)` | private |  |
 | `closeWindows(B)` | private | The Event sequence, Epoch Diagram, Epochs per group and Trial rasters windows go. |
-| `colorRows(tbl, cached)` | private, Static | Tint each row by its Cached text: green cached, yellow old, red skipped; others plain. |
+| `colorRows(tbl, cached)` | private, Static | Tint each row by its Cached text: green cached, yellow old, red skipped or error; others plain. |
 | `file = defaultFile(root)` | private, Static |  |
 | `k = definitionIndex(B, name)` | private |  |
 | `editSequence(B, holder, lineCtl, edgeCtl, done)` | private | The Event sequence window on HOLDER's steps, its lines from one dataset (fillLists). |
 | `D = emptyDatasets()` | private, Static |  |
 | `endOwnRun(B, prev)` | private |  |
 | `endRun(B, message)` | private | A run that ends early (an error, a cancel): its bar stays, Busy off. |
+| `keys = failedKeys(B)` | private | The keys of the datasets whose last compute failed with the current settings and outputs. |
 | `keep = filterKeep(B, D)` | private |  |
 | `finishRun(B, message, full)` | private | End the strip's run: FULL fills the bar; the time taken; Busy off. |
 | `tf = headless(B)` | private |  |
@@ -261,6 +277,7 @@ R = B.compute();
 | `s = nameOf(B, R)` | private | Result R's default name (R.name, ResultName): tags, event, trials and measure, as one identifier. |
 | `needRunner(B)` | private |  |
 | `f = noFilter()` | private, Static |  |
+| `noteRun(B, kind, T)` | private | Add what a run did to LastRun: one row per dataset of T (key, name, status, message, seconds; a result's datasets table also has nRows). |
 | `onAlignEdit(B)` | private | The event, window and selection the controls show into the settings, checked; undone when they do not fit. |
 | `onBrowse(B)` | private |  |
 | `onCompute(B)` | private | The Compute button: compute (and run the script), then let wait return; the window stays. |
@@ -268,7 +285,7 @@ R = B.compute();
 | `onDefinitionPick(B, evt)` | private | A name picked from the drop-down is applied; a typed one waits for + (it may be new). |
 | `onFilterControls(B)` | private |  |
 | `onFormEdit(B, name)` | private | Merge one control's value into the settings and check them; undo it when they do not fit. |
-| `onLoadSessions(B, trialsOnly)` | private | The Load whole sessions (Load trials only) button: load (and run the script), then let wait return; the window stays. |
+| `onLoadSessions(B, trialsOnly)` | private | The Load whole recordings (Load trials only) button: load (and run the script), then let wait return; the window stays. |
 | `onProbePick(B, channels, shanks)` | private | The probe's picks (or All: both blank) into the settings of the data computed; undone when they do not fit. |
 | `onSearchTyping(B, text)` | private | The search as typed (the field itself is left alone while it is being edited). |
 | `onTableEdit(B, evt)` | private | A Use tick: the row's dataset (through Idx), whatever the sort. |
@@ -284,6 +301,7 @@ R = B.compute();
 | `D = readDatasets(B, r)` | private | One row per dataset of the runner: which outputs it has, its subject, day, tags and outputs' stamp. |
 | `p = readPrefs()` | private, Static |  |
 | `readScriptPrefs(B, prefs)` | private | Scripts, Script, ScriptAfterCompute and the folder from the preferences. |
+| `recordFailures(B, kind, keys, T)` | private | Remember which of KEYS failed in compute's run T for data KIND (the Cached column's "error"). |
 | `refreshAll(B)` | private |  |
 | `refreshDataNote(B)` | private | For each kind of Data: how many ticked datasets lack it (they are skipped for it). |
 | `refreshDefinitions(B)` | private | The definitions drop-down from Definitions: the one the settings match shown, else "changed". |
@@ -298,6 +316,7 @@ R = B.compute();
 | `refreshSummary(B)` | private |  |
 | `refreshTable(B)` | private |  |
 | `tf = renormalize(B)` | private | Results of these settings but for normalize: each normalized again in place (nothing computed). |
+| `reportNotComputed(B)` | private | Name the datasets the last run did not compute in the status line (red when one failed). |
 | `R = restoreEpochs(B, R, file)` | private | R.epochs again from the kept parts (save leaves them out of the result, as the parts hold them). |
 | `restoreFile(B, file, takeRoot)` | private | Read a result file; TAKEROOT: also its root when B has none. |
 | `[tf, why] = resultState(B)` | private | Whether Results match the settings (every kind of Data) and the ticks, and what differs. |
@@ -317,8 +336,10 @@ R = B.compute();
 | `setTicks(B, keys)` | private |  |
 | `L = settingsCode(S)` | private, Static | Lines "S = epochMatrixSettings([], ...);" with only what S changes from the defaults. |
 | `showFilterHelp(B)` | private | What a trial filter can use, with the trial columns of the lists' dataset. |
+| `tf = skipAsked(splash)` | private, Static | The startup window's "Skip scan" button was pressed (AppSplash.skipRequested, when it has one). |
 | `s = stampOf(B, key)` | private | The stamp of dataset KEY's outputs at the last scan ("" for a key not listed). |
 | `sig = stateSig(B)` | private | The text of what the result file holds, to tell whether it changed. |
+| `styleDetails(tbl, T)` | private, Static | The Details table: errors in red, skipped and no-rows datasets in dark amber. |
 | `s = summaryText(B)` | private | "812 units × 200 bins × 5 groups from 32 of 34 datasets; 1 computed, 33 reused", or why it is out of date. |
 | `switchRoot(B, root)` | private | Take another root: its own result file when ResultFile follows the root. |
 | `takeSettings(B, S)` | private | S (checked) as Settings, with each kind's cache identity and parts' name (epochMatrixSettings with Kind=). |
@@ -484,7 +505,7 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
                  ScriptAfterCompute)
     [D, T] = loadSessions(B, RunScript=false, TrialsOnly=false)   the ticked datasets on their own
                  clock, not cut into epochs, in B.Sessions (sessionData; one per dataset and kind
-                 of data; the Load whole sessions button); TrialsOnly: trials and digital lines,
+                 of data; the Load whole recordings button); TrialsOnly: trials and digital lines,
                  no spikes or signal (Load trials only)
     [VALUES, T] = forEach(B, FN, Name=, Id=, Datasets=, Recompute=, SkipIds=)
                  FN(SRC) or FN(SRC, INFO) per dataset, kept in Runs
@@ -516,7 +537,7 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
   Post-processing scripts: the "Post-processing script" box under
   Compute lists scripts (Scripts; + adds one, − takes the one shown
   off the list, Edit opens it). With "Run it after each Compute or
-  Load" (ScriptAfterCompute) ticked, Compute and Load whole sessions
+  Load" (ScriptAfterCompute) ticked, Compute and Load whole recordings
   run the picked one (Script) in the base workspace once the data are
   in, with this browser put there as B (the script reads R = B.Result
   or S = B.Sessions); "Run now" runs it on them as they are. Its
@@ -551,9 +572,9 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
   channels are one pick for every probe kind (units.* and signal.*
   set together), and AUX, which has no probe, keeps all its columns
   (and Magnitude is AUX's) when other kinds are ticked. Load whole
-  sessions gives an entry per dataset and kind.
+  recordings gives an entry per dataset and kind.
 
-  Whole sessions: Load whole sessions (loadSessions) is the browser
+  Whole recordings: Load whole recordings (loadSessions) is the browser
   as a way in to the data, not a compute. Each ticked dataset's
   spike trains (Data units or detected: the units Compute uses) or
   its whole signal (LFP, MUA, SPIKE, AUX: the channels the Channels
@@ -569,7 +590,7 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
   the same without the spikes or signal: only the trials and the
   digital lines (D.data "trials"), one per dataset.
 
-  Trial rasters: with "Keep single trials, not just averages (R.epochs)"
+  Trial rasters: with "Keep single trials, not just averages"
   (Measure tab) ticked, Compute keeps every epoch, and showRasters(B)
   opens a window on one row of Result (the first kind's; for another,
   epochMatrixRaster(B.Results.LFP, ROW)) at a time: a unit's raster
@@ -957,6 +978,63 @@ loadSettings(B, file)
 
 Settings from a .json settings file (epochMatrixSettings(FILE)); no FILE: a file dialog.
 
+##### DatasetBrowser.notComputedText
+
+```matlab
+s = notComputedText(B)
+```
+
+"2 not computed: recA (no sorted units), recB (error: ...)" for the last run; "" when every dataset gave something.
+
+<details><summary>Help text</summary>
+
+```text
+  A dataset counts when it was skipped (the reason), failed (the
+  error's first line) or gave no rows. With several kinds of
+  data each is named by its kind first ("LFP: recA (no LFP
+  extract)"). Details... lists them all with the whole messages.
+```
+
+</details>
+
+##### DatasetBrowser.noteInManifest
+
+```matlab
+noteInManifest(B, keys, tool, details, varargin)
+```
+
+Record in the manifest of each dataset in KEYS that a script processed it (addToManifest).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `B` |  | *(required)* |  |
+| `keys` | `(1,:) string` | *(required)* |  |
+| `tool` | `(1,1) string` | *(required)* |  |
+| `details` | `(1,1) struct` | `struct()` |  |
+
+| Repeating argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `varargin` |  | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  B.noteInManifest(KEYS, TOOL, DETAILS) adds the field
+  browser_<tool> (TOOL lower-cased: "neuroglm" gives
+  browser_neuroglm) to the "custom" block of each dataset's
+  <Name>_manifest.json: the time ("processed"), then the
+  fields of the scalar struct DETAILS (the settings used).
+  B.noteInManifest(KEYS, TOOL, DETAILS, Name=Value, ...) adds
+  the pairs to them (the file written); a pair wins over a
+  field of DETAILS with its name. A second run replaces the
+  field. A dataset whose manifest cannot be written warns
+  (DatasetBrowser:noteInManifest) and the rest go on.
+  The manifest counts in a dataset's cache stamp, so Compute
+  works the noted datasets out again.
+```
+
+</details>
+
 ##### DatasetBrowser.open
 
 ```matlab
@@ -1056,6 +1134,25 @@ Row ROW of Result trial by trial (epochMatrixRaster): its epochs, spikes or trac
 
 </details>
 
+##### DatasetBrowser.reasonText
+
+```matlab
+r = reasonText(status, message, name)
+```
+
+A short reason for a dataset that gave nothing: "no sorted units" (skipped), "error: ..." (failed), "no rows".
+
+<details><summary>Help text</summary>
+
+```text
+  The message is cut to what a table cell holds: the leading
+  dataset name and "has" go ("recA has no sorted units (no
+  sorting folder)." gives "no sorted units"), the first line
+  only, at most 60 characters.
+```
+
+</details>
+
 ##### DatasetBrowser.removeDefinition
 
 ```matlab
@@ -1094,6 +1191,27 @@ Take the ticks, filter, settings, results and Runs from a result file (default R
   A file that cannot be read, or a part of it that does not
   check, warns (DatasetBrowser:BadResultFile) and leaves that
   part at its default.
+```
+
+</details>
+
+##### DatasetBrowser.runDetails
+
+```matlab
+T = runDetails(B)
+```
+
+What the last compute, forEach or load did, a row per dataset and kind of data: Dataset, Data, Status, Reason, Seconds.
+
+<details><summary>Help text</summary>
+
+```text
+  The datasets that gave nothing come first (errors, then
+  skipped, then those with no rows), each with the whole
+  message (Reason) the run kept: "(no sorting folder)" and
+  the like, or the error's text. It is the table the Details...
+  button shows; for a compute, B.Result.datasets holds the same
+  (and more: subject, date, rows, epochs, groups).
 ```
 
 </details>
@@ -1206,6 +1324,24 @@ setListSource(B, key)
 
 The dataset whose lines and parameters the form's lists offer (a clicked row).
 
+##### DatasetBrowser.showDetails
+
+```matlab
+w = showDetails(B)
+```
+
+The Details window: runDetails in a table, errors and skips in red (Details..., the table's right-click menu).
+
+<details><summary>Help text</summary>
+
+```text
+  With nothing run yet the status line says so and no window
+  opens (W is empty). One window at a time: a second call
+  refreshes it. It stays hidden while the browser is (the tests).
+```
+
+</details>
+
 ##### DatasetBrowser.showEpochs
 
 ```matlab
@@ -1274,6 +1410,14 @@ The Trial rasters window (TrialRaster): row ROW of Result trial by trial.
 ```
 
 </details>
+
+##### DatasetBrowser.showShortcuts
+
+```matlab
+w = showShortcuts(B)
+```
+
+A small window that lists the keys and the right-click menus (Help &gt; Keyboard shortcuts and right-click menus).
 
 ##### DatasetBrowser.sortBy
 

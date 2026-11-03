@@ -70,6 +70,7 @@ The standalone functions of the analysis module in [`analysis/`](https://github.
   - [epochMatrixMTRF](#epochmatrixmtrf)
   - [sessionDataMTRF](#sessiondatamtrf)
   - [sessionDataNeuroGLM](#sessiondataneuroglm)
+  - [splitTrials](#splittrials)
   - [laminarColumns](#laminarcolumns)
   - [epochMatrixCSD](#epochmatrixcsd)
   - [sessionDataCSD](#sessiondatacsd)
@@ -77,6 +78,7 @@ The standalone functions of the analysis module in [`analysis/`](https://github.
   - [kcsdEstimate](#kcsdestimate)
   - [figureObservations](#figureobservations)
   - [figureSkipReason](#figureskipreason)
+  - [figureSkipRemedy](#figureskipremedy)
   - [figureEpochs](#figureepochs)
   - [figurePanelRegistry](#figurepanelregistry)
   - [figurePanelLayers](#figurepanellayers)
@@ -250,7 +252,7 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | **Latency and onset** | |
 | [`eventLatency`](#eventlatency) | Each epoch's latency to an event: e.g. a raster's sort key. |
 | [`firstSpikeLatency`](#firstspikelatency) | Each epoch's first-spike latency from a spikePSTH result's raster rows, by one of three rules. |
-| [`responseOnset`](#responseonset) | A unit's response onset from its PSTH by CUSUM: when its rate rises above the baseline and stays up. |
+| [`responseOnset`](#responseonset) | A unit's response onset from its PSTH by CUSUM: when its rate departs from the baseline and stays there. |
 | [`latencyMethodText`](#latencymethodtext) | A figure's latency block in words: how its first-spike latencies or its response onset are found. |
 | **Response tests and auROC** | |
 | [`responseEpochs`](#responseepochs) | The epochs of a response test: one fixed window holding its baseline and response windows. |
@@ -287,6 +289,7 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | [`epochMatrixMTRF`](#epochmatrixmtrf) | mTRF-Toolbox stimulus / response pairs of a result's epochs. |
 | [`sessionDataMTRF`](#sessiondatamtrf) | mTRF-Toolbox stimulus / response pairs of whole sessions. |
 | [`sessionDataNeuroGLM`](#sessiondataneuroglm) | A neuroGLM experiment struct of one whole-session dataset's spike trains. |
+| [`splitTrials`](#splittrials) | Assign trials to cross-validation folds (or a train/test split) in blocks of consecutive trials. |
 | **Toolbox connectors: current source density** | |
 | [`laminarColumns`](#laminarcolumns) | The laminar columns of a channel table: each shank's sites ordered top to bottom, with depths. |
 | [`epochMatrixCSD`](#epochmatrixcsd) | Laminar potentials of a signal result's epochs, by dataset and shank column, for a CSD estimate. |
@@ -296,6 +299,7 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | **Figures** | |
 | [`figureObservations`](#figureobservations) | The observations a dataset offers for a figure: its units, its channels, or itself. |
 | [`figureSkipReason`](#figureskipreason) | Why a figure, or one of its panels or layers, cannot be computed for a dataset ("" = it can). |
+| [`figureSkipRemedy`](#figureskipremedy) | A skip reason in plain words with what to do about it ("" when it has no remedy to give). |
 | [`figureEpochs`](#figureepochs) | A figure's own epochs and trial groups, as figureCompute aligns them. |
 | [`figurePanelRegistry`](#figurepanelregistry) | How each figure panel type is computed and drawn. |
 | [`figurePanelLayers`](#figurepanellayers) | A figure panel's layer results before compute: one per layer of the spec, in order. |
@@ -686,11 +690,14 @@ Source: [analysis/resolveEvents.m](https://github.com/dstolz/ephys_analysis/blob
            trials, or on a trial without a finite value
     NNOSEQUENCE  how many events REF.sequence cost (below)
 
-  An interval belongs to the trial whose [TrialOnset, TrialOffset] holds
-  its REF.edge (the edge before REF.offsetSec), in both scopes: an
-  interval that spans several trials counts once, for the trial holding
+  An interval belongs to the trial whose [TrialOnset, TrialOffset + 1/Fs]
+  holds its REF.edge (the edge before REF.offsetSec), in both scopes:
+  TrialOffset is the last high row of the trial line, so an edge on the
+  first low row after it (TrialOffset + 1/Fs) is still the trial's own.
+  An interval that spans several trials counts once, for the trial holding
   its onset (or offset), never for every trial it overlaps; an edge on
-  the boundary of two touching trials belongs to the earlier one.
+  the boundary of two touching trials belongs to the earlier one
+  (containingTrial).
   Trial scope (REF.scope "trial", or "auto" with paired trials): for every
   trial in MASK (logical over src.trials; [] = every paired trial) the
   intervals of REF.line that belong to it (taken from its TrialEvents, the
@@ -1003,8 +1010,14 @@ Source: [analysis/epochTable.m](https://github.com/dstolz/ephys_analysis/blob/ma
   epoch's trial's value (none, t1 NaN, when that trial has no value). A
   stop event with a sequence is the first of its line's events at or
   after t0 whose sequence follows, at its alignStep.
-  With a restrictive selection (filter, response, trials or groupBy) in
-  recording scope, events outside the kept trials are dropped.
+  In recording scope the selection applies as follows. The pairing flags
+  (SEL.pairingFlags, default "ok") always apply to an event inside a
+  trial: one in a trial whose PairingFlag is not listed (unpaired,
+  partial, cut) is dropped. An event outside every trial (a line that
+  fires between trials) has no flag, so it is kept, unless the selection
+  also has a filter, response, trials or groupBy: those need the trial's
+  values, and then only events in the kept trials remain. In trial scope
+  only the kept trials have events.
 
   Options
     Window       epochWindow (default epochWindow())
@@ -1488,7 +1501,7 @@ Source: [analysis/groupDetected.m](https://github.com/dstolz/ephys_analysis/blob
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Positions` |  | `[]` |  |
-| `RadiusUm` | `(1,1) double` | `50` | `mustBeNonnegative` |
+| `RadiusUm` | `(1,1) double` | `NaN` | NaN: the file's Coincidence radius |
 | `RefractoryMs` | `(1,1) double` | `1.5` | `mustBePositive` |
 | `FlankMs` | `(1,2) double` | `[5 30]` | `mustBeNonnegative` |
 | `MinExpected` | `(1,1) double` | `20` | `mustBeNonnegative` |
@@ -1530,7 +1543,9 @@ Source: [analysis/groupDetected.m](https://github.com/dstolz/ephys_analysis/blob
   Options
     Positions       [nChan x 2] site x, y in um, NaN off the probe
                     (default: D.info.coincidence.positions)
-    RadiusUm        sites this close on the probe are neighbors (50)
+    RadiusUm        sites this close on the probe are neighbors (default:
+                    the Coincidence radius of the file,
+                    D.info.coincidence.radiusUm, else 50)
     RefractoryMs    longest lag counted in the gap (1.5)
     FlankMs         [from to] ms, the lags that give the expected count ([5 30])
     MinExpected     fewest expected events in the gap to test a pair (20)
@@ -1550,9 +1565,10 @@ Source: [analysis/groupDetected.m](https://github.com/dstolz/ephys_analysis/blob
 
   Errors: groupDetected:NoCoincidence (the file's Coincidence was "none", or
   it predates it: copies of a spike sit on several channels, and no gap
-  can be told from them), groupDetected:NoPositions, groupDetected:BadDetected,
-  groupDetected:NoToolbox (the Poisson p needs the Statistics and Machine
-  Learning Toolbox).
+  can be told from them), groupDetected:NoGap (the Coincidence jitter is
+  at least RefractoryMs, so no lag is left to count), groupDetected:NoPositions,
+  groupDetected:BadDetected, groupDetected:NoToolbox (the Poisson p needs the
+  Statistics and Machine Learning Toolbox).
 
   See also selectUnits, siteNeighbors, EphysDataset.detectSpikes.
 ```
@@ -1707,7 +1723,11 @@ Source: [analysis/spikePSTH.m](https://github.com/dstolz/ephys_analysis/blob/mai
                    so it may lie outside Window; "probability" uses whole
                    BinSec bins from b0)
     BaselineMode   "none" (default) | "subtract" (rate - baseline) |
-                   "zscore" ((rate - mean) / SD over the group's epochs) |
+                   "zscore" ((rate - mean) / SD, both over the baseline's
+                   whole BinSec bins of the group's trial-averaged PSTH,
+                   the definition of epochMatrixNormalize's "zscore": the
+                   SD does not depend on the baseline's length; the
+                   baseline needs at least two whole bins) |
                    "percent" (100 (rate - mean) / mean) | "auroc" (each
                    window's auROC against the baseline, 0 to 1:
                    aurocCurves with Auroc's settings; see below)
@@ -1716,8 +1736,11 @@ Source: [analysis/spikePSTH.m](https://github.com/dstolz/ephys_analysis/blob/mai
                    modulationWindow, cutoff, threshold, test, nResamples,
                    correction, alpha, modulatedOnly; marks is for the
                    renderers); missing ones take their defaults
-    MaskAfterStop  drop each epoch's bins from its stop event t1 on (the
-                   mean then covers only the epochs still going)
+    MaskAfterStop  drop each epoch's bins from its stop event t1 on, the
+                   bin the stop falls inside included (its count covers
+                   only part of the bin, so its rate would read low), and
+                   the raster's spikes from the stop on (the mean then
+                   covers only the epochs still going)
     Raster         keep every spike's time for rasters (default true)
     Groups         the groups table from epochTable (labels, colors);
                    default: built from E.groupIndex / E.group
@@ -1742,7 +1765,10 @@ Source: [analysis/spikePSTH.m](https://github.com/dstolz/ephys_analysis/blob/mai
   [nGroups x 1], raster (1 x nUnits struct: times relative to the event,
   epoch = row of E, group), epochGroup / epochStop [nEpochs x 1] (group
   and t1 - t0 of every epoch), stopMean [nGroups x 1] mean t1 - t0,
-  baselineRate / baselineSD [nUnits x nGroups], groups, labels, meta, n
+  baselineRate [nUnits x nGroups] (the baseline's mean: spikes counted in
+  [b0, b1), for "zscore" the mean of the whole bins) and baselineSD
+  (the SD of the group's trial-averaged baseline bins, unsmoothed; NaN
+  with fewer than two whole bins), groups, labels, meta, n
   (= nEpochs), units, params, auroc ([] but with BaselineMode "auroc"),
   err (the error band: type, lo / hi [nBins x nUnits x nGroups], over
   "epochs", nBoot; R.rate +/- R.sem for "sem"), created.
@@ -1814,7 +1840,12 @@ Source: [analysis/firingRate.m](https://github.com/dstolz/ephys_analysis/blob/ma
                 its epochs with a spike). The baseline window is measured
                 the same way
     Baseline    [b0 b1] s around the event: the baseline window of each
-                epoch ([] = none)
+                epoch ([] = none). R.baseline holds the window's own
+                value (its count with Measure "count"); for Normalize a
+                count is first scaled to the epoch window's length (the
+                count the baseline rate would give there), so the two
+                compare, and "probability" needs windows as long as the
+                baseline (firingRate:BadBaseline otherwise)
     Normalize   "none" (default) | "subtract" (value - that epoch's
                 baseline) | "ratio" (value / the unit's mean baseline) |
                 "zscore" ((value - mean baseline) / SD of the baseline over
@@ -1891,7 +1922,10 @@ Source: [analysis/tuningCurve.m](https://github.com/dstolz/ephys_analysis/blob/m
   is tuningCurve:NoValues. R fields: kind "tuning", x (sorted unique
   values: numeric ascending, text alphabetical), xIsNumeric, series
   (labels), seriesValues, mean / sem [nX x nUnits x nSeries], n [nX x
-  nSeries], groups (one row per series: index, label, color), param,
+  nSeries] (the epochs having the value, a NaN rate included), nValid
+  [nX x nUnits x nSeries] (the epochs with a rate for that unit: the n
+  of its mean, sem and err; n where no rate is NaN), groups (one row per
+  series: index, label, color, n = the epochs of the series), param,
   seriesParam, labels, meta, units, err (type, lo / hi [nX x nUnits x
   nSeries], over "epochs", nBoot), params, created.
 
@@ -2030,6 +2064,7 @@ Source: [analysis/unitCorrelation.m](https://github.com/dstolz/ephys_analysis/bl
 | `Metric` | `(1,1) string` | `"mean"` | `mustBeMember(opts.Metric, ["mean" "peak"])` |
 | `Type` | `(1,1) string` | `"pearson"` | `mustBeMember(opts.Type, ["pearson" "spearman"])` |
 | `FisherZ` | `(1,1) logical` | `false` |  |
+| `Detrend` | `(1,1) logical` | `true` |  |
 | `BinSec` | `(1,1) double` | `0.01` | `mustBePositive` |
 | `SmoothSec` | `(1,1) double` | `0` | `mustBeNonnegative` |
 | `Baseline` | `double` | `[]` |  |
@@ -2053,9 +2088,23 @@ Source: [analysis/unitCorrelation.m](https://github.com/dstolz/ephys_analysis/bl
     Metric         "mean" (default): spikes in the window / its length |
                    "peak": the largest binned rate in the window (bins of
                    BinSec from tStart, smoothed by SmoothSec; a bin that
-                   runs past tStop is not used)
+                   runs past tStop is not used). With windows of different
+                   lengths ("between" epochs) only the first nB bins of
+                   every window are searched, nB the whole bins of the
+                   shortest window that holds one (R.peakBins): a longer
+                   window has more bins to take a maximum over, so its
+                   peak would grow with its length
     Type           "pearson" (default) | "spearman" (Pearson of the ranks,
                    ties averaged)
+    Detrend        true (default) | false: before correlating, subtract
+                   from each unit's responses their moving mean over k
+                   epochs of the group in time order (movmean, k about 20%
+                   of the group's epochs, odd, at least 5; omitting NaN),
+                   so two units whose rates drift slowly over the session
+                   (anesthesia, adaptation) do not correlate through the
+                   drift. R.response keeps the responses as measured; r, p
+                   and q are those of the detrended ones (p assumes n-2
+                   degrees of freedom, which the detrending lowers a bit)
     FisherZ        false (default) | true: also give Fisher's z = atanh(r)
                    (R.z) and take the mean over the pairs in z, back-
                    transformed (meanR = tanh(mean z)): r is bounded and
@@ -2073,10 +2122,13 @@ Source: [analysis/unitCorrelation.m](https://github.com/dstolz/ephys_analysis/bl
   is left out of its group. A unit whose responses do not vary has NaN
   correlations; so does every pair of a group with fewer than 3 epochs.
 
-  R fields: kind "corrmap", r / p [nUnits x nUnits x nGroups] (z, with
+  R fields: kind "corrmap", r / p / q [nUnits x nUnits x nGroups] (z, with
   FisherZ; fisherZ: the option; p: two-sided,
   from t = r sqrt((n-2) / (1-r^2)) with n-2 degrees of freedom; for
-  Spearman an approximation), meanR [nGroups x 1] (mean over the pairs),
+  Spearman an approximation; q: p adjusted for the group's pairs of units
+  by Benjamini-Hochberg, pAdjust(p, "bh") over each group's off-diagonal
+  pairs, each pair once; the diagonal is NaN), detrend (the option),
+  peakBins (nB, "peak" only, else NaN), meanR [nGroups x 1] (mean over the pairs),
   nEpochs [nGroups x 1] (epochs used), response [nEpochs x nUnits] (after
   BaselineMode), epochIndex (E.epoch), groupIndex, groups, labels, meta,
   n (= nEpochs), metric, type, units (of the response), params, created.
@@ -2290,7 +2342,17 @@ Source: [analysis/firstSpikeLatency.m](https://github.com/dstolz/ephys_analysis/
                 the manner of Chase & Young 2007 (PNAS 104:5175-5180):
                 the k-th spike in the window, at t_k, is the latency when
                 P(N >= k) < Alpha, N Poisson with mean
-                r*(t_k - MinSec) (MinSec clipped to the raster's span)
+                r*(t_k - MinSec) (MinSec clipped to the raster's span).
+                This significance spike is L.lat: it lags the response's
+                first spike by the few spikes the count needs. L.latFirst
+                is the first spike of the run that made it significant:
+                from the significance spike back, each earlier spike joins
+                while the interval after it is under half the baseline's
+                mean interval, 1/(2r), as in the seed of a "surprise" burst
+                (at r = 0 every interval is short: the run reaches the
+                window's first spike). The probabilities are gammainc(mean,
+                n, "lower"), P(N >= n) for a Poisson N, over all of an
+                epoch's spikes at once
   The baseline rate r (spikes/s) of "surprise" and "poisson" is the
   spike count in the Baseline window over its length: every epoch's
   counted together (BaselineRate "unit", the default) or each epoch's own
@@ -2316,8 +2378,13 @@ Source: [analysis/firstSpikeLatency.m](https://github.com/dstolz/ephys_analysis/
                   (default 3; at least 2)
 
   L fields
-    lat         [nEpochs x nUnits] the first response spike's latency, s
-                (NaN: none)
+    lat         [nEpochs x nUnits] the latency, s (NaN: none): the first
+                response spike's ("first"; "surprise": the first spike of
+                the burst), or with "poisson" the significance spike's
+    latFirst    [nEpochs x nUnits] the first spike of the response: the
+                same as lat for "first" and "surprise", with "poisson" the
+                first spike of the run that made the count improbable (at
+                or before lat; see the method)
     spikeTime   [nEpochs x nUnits] that spike's time on the continuous
                 clock, lat + R.epochs.t0Continuous (NaN where lat is, or
                 everywhere when R.epochs has no t0Continuous, as a result
@@ -2346,7 +2413,7 @@ Source: [analysis/firstSpikeLatency.m](https://github.com/dstolz/ephys_analysis/
   with a window starting at or after it), firstSpikeLatency:BadUnit.
 
   See also responseOnset, figureLatencies, spikePSTH, rasterInto,
-  drawPsthPanel, combineSessions, poisscdf.
+  drawPsthPanel, combineSessions, gammainc.
 ```
 
 </details>
@@ -2357,7 +2424,7 @@ Source: [analysis/firstSpikeLatency.m](https://github.com/dstolz/ephys_analysis/
 O = responseOnset(R, opts)
 ```
 
-A unit's response onset from its PSTH by CUSUM: when its rate rises above the baseline and stays up.
+A unit's response onset from its PSTH by CUSUM: when its rate departs from the baseline and stays there.
 
 Source: [analysis/responseOnset.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/responseOnset.m)
 
@@ -2375,14 +2442,18 @@ Source: [analysis/responseOnset.m](https://github.com/dstolz/ephys_analysis/blob
 | `Threshold` | `(1,1) double` | `5` | `mustBePositive` |
 | `Drift` | `(1,1) double` | `1` | `mustBeNonnegative` |
 | `SustainSec` | `(1,1) double` | `0.005` | `mustBeNonnegative` |
+| `Direction` | `(1,1) string` | `"up"` | `mustBeMember(opts.Direction, ["up" "down" "both"])` |
+| `Gate` | `(1,1) string` | `"evoked"` | `mustBeMember(opts.Gate, ["evoked" "none"])` |
+| `GateAlpha` | `(1,1) double` | `0.05` | `mustBePositive, mustBeLessThan(opts.GateAlpha, 1)` |
 
 <details><summary>Help text</summary>
 
 ```text
   O = responseOnset(R, Name=Value) finds, for every unit asked for, the
-  time its peri-event histogram departs upward from its baseline: once
-  over every epoch of R (the unit's onset) and once over each trial
-  group's epochs. It reads R.raster (spikePSTH with Raster=true, or a
+  time its peri-event histogram departs from its baseline (upward, by
+  default; Direction): once over every epoch of R (the unit's onset) and
+  once over each trial group's epochs, and only for a unit that responds
+  at all (Gate). It reads R.raster (spikePSTH with Raster=true, or a
   result merged across sessions by combineSessions), the spike times the
   raster draws, relative to each epoch's event, so the onset and the
   raster agree. Pure: no I/O, no graphics. A figure computes it once per
@@ -2401,9 +2472,11 @@ Source: [analysis/responseOnset.m](https://github.com/dstolz/ephys_analysis/blob
   41:100-115), as Ellaway (1978, Electroencephalogr Clin Neurophysiol
   45:302-304) applied the cumulative sum to a PSTH: each bin adds its
   departure from the baseline in baseline SDs less an allowance,
-  C_i = max(0, C_(i-1) + (x_i - m) / s - Drift), C_0 = 0, so it stays near
-  zero while the rate is the baseline's (Drift 0: the plain cumulative
-  excess over the baseline mean, floored at zero). The onset is found
+  C_i = max(0, C_(i-1) + z_i - Drift), C_0 = 0, z_i = (x_i - m) / s
+  (Direction "down": (m - x_i) / s; "both": |x_i - m| / s), so it stays
+  near zero while the rate is the baseline's (Drift 0: the plain cumulative
+  excess over the baseline mean, floored at zero). It is computed as
+  Z = cumsum(z - Drift), C = Z - min(0, cummin(Z)). The onset is found
   where C first reaches Threshold (in baseline SDs) and stays up and
   rising: over the next SustainSec C never falls under Threshold and ends
   higher than it was. A crossing that does not last is passed over, and
@@ -2411,6 +2484,21 @@ Source: [analysis/responseOnset.m](https://github.com/dstolz/ephys_analysis/blob
   edge of the bin after the last bin before the crossing where C was 0
   (Page's estimate of the change point; the search window's start when C
   never was). No crossing that lasts: NaN.
+
+  The gate (Gate "evoked", the default): the CUSUM alone finds a
+  crossing in a unit that does not respond, most easily in a sparse one,
+  whose baseline SD s is tiny (a clustered pair of spontaneous spikes in
+  one epoch is then many SDs, though a single epoch shows no response).
+  A found onset is kept only when the unit responds, by the test of
+  responseStats' evoked response: across the epochs (every epoch of R for
+  the unit's onset, each group's for its onset), each epoch's rate in the
+  search window against its rate in the baseline window, Wilcoxon's signed
+  rank test (signrank, Statistics and Machine Learning Toolbox), two-sided,
+  p at most GateAlpha, the rate moving the way Direction says (the median of
+  the epochs' changes above 0 for "up", below for "down"). Otherwise the
+  onset is NaN (the curve C is still returned). p is not corrected for the
+  number of units asked for. Gate "none" gives the onset of the CUSUM
+  alone.
 
   Options
     Units       the raster's units (indices into R.raster), default every
@@ -2429,6 +2517,13 @@ Source: [analysis/responseOnset.m](https://github.com/dstolz/ephys_analysis/blob
     SustainSec  how long the CUSUM must stay over the threshold and
                 rising, s (default 0.005; rounded to whole bins, 0 = the
                 crossing alone)
+    Direction   "up" (default): the rate rises above the baseline |
+                "down": it falls below it (a baseline rate near zero
+                leaves no room to fall) | "both": either (the CUSUM of
+                |x - m| / s, so it is the first departure either way)
+    Gate        "evoked" (default): keep an onset only for a unit that
+                responds, by the signed rank test above | "none"
+    GateAlpha   the gate's p value (default 0.05)
 
   O fields
     onset          [1 x nUnits] the onset over every epoch, s from the
@@ -2439,10 +2534,14 @@ Source: [analysis/responseOnset.m](https://github.com/dstolz/ephys_analysis/blob
     cusum          [nBins x nUnits] C over every epoch, in those bins
     baselineMean   [1 x nUnits] m over every epoch, spikes/s
     baselineSD     [1 x nUnits] s over every epoch, spikes/s
+    gateP          [1 x nUnits] the gate's p over every epoch; groupGateP
+                   [nGroups x nUnits] over each group's (NaN: Gate "none",
+                   or no onset to test, or a group without epochs)
     window         [lo hi] the search window, after clipping
     baseline       [lo hi] the baseline window, after clipping
     settings       a struct of MinSec, MaxSec, Baseline, BinSec,
-                   Threshold, Drift and SustainSec, as asked
+                   Threshold, Drift, SustainSec, Direction, Gate and
+                   GateAlpha, as asked
     units, labels, groups   as firstSpikeLatency's
 
   Errors: responseOnset:NoRaster (R holds no raster rows),
@@ -2450,7 +2549,8 @@ Source: [analysis/responseOnset.m](https://github.com/dstolz/ephys_analysis/blob
   window that holds no whole bin), responseOnset:NoBaseline (no whole
   bin inside the baseline window), responseOnset:BadUnit.
 
-  See also firstSpikeLatency, figureLatencies, spikePSTH, binCounts.
+  See also firstSpikeLatency, figureLatencies, spikePSTH, binCounts,
+  responseStats.
 ```
 
 </details>
@@ -2481,16 +2581,20 @@ Source: [analysis/latencyMethodText.m](https://github.com/dstolz/ephys_analysis/
                 surprise of at least 3 (from 3 spikes; Legendy & Salcman
                 1985) in [0 ms to the window's end], against the unit's
                 baseline rate before the event"
-    "poisson"   "the first spike whose count since 0 ms is improbable
-                (p < 0.01) at the unit's baseline rate before the event
-                (Chase & Young 2007), in [0 50] ms"
+    "poisson"   "the spike at which the count of spikes since 0 ms first
+                becomes improbable (p < 0.01) at the unit's baseline rate
+                before the event (Chase & Young 2007), in [0 50] ms": the
+                significance spike, which lags the response's first spike
+                (firstSpikeLatency's latFirst)
   S = latencyMethodText(L, "short") is the rule alone, for a data tip or
   a row: "first spike", "Poisson surprise >= 3", "Poisson count
   p < 0.01".
   S = latencyMethodText(L, "onset") is the CUSUM onset's: "the CUSUM of
   the PSTH in 2 ms bins over the baseline before the event (Page 1954;
   Ellaway 1978), past 5 SD (an allowance of 1 SD a bin) for 5 ms, in
-  [0 ms to the window's end]".
+  [0 ms to the window's end], kept where the unit's rate differs from its
+  baseline (signed rank test, p < 0.05)"; a fall ("down") or either way
+  ("both") is said after the bins.
 
   See also figureCaption, figureLatencies, firstSpikeLatency, responseOnset.
 ```
@@ -2765,15 +2869,29 @@ Source: [analysis/aurocCurves.m](https://github.com/dstolz/ephys_analysis/blob/m
               is above 0.5 + c, downwards when below 0.5 - c. c depends
               on the units passed in, and it narrows as more are added
     "fixed"   the same with c = Threshold
+    "shuffle" the rule of "ci" with a cutoff calibrated by shuffling: c is
+              the (1 - Alpha) quantile (quantile; the 95th percentile at
+              the default Alpha 0.05) of the phasic modulation of the
+              shuffled data, pooled over every unit and group (the draws
+              of Test "shuffle", NResamples per unit and group, whatever
+              Test is). The "ci" cutoff sits barely above the mean phasic
+              modulation, so many units with no response exceed it; the
+              phasic modulation of only about Alpha of such units
+              exceeds this one, and a mean auROC's distance from 0.5
+              never exceeds the phasic modulation. A unit is modulated
+              upwards when its mean auROC is above 0.5 + c, downwards when
+              below 0.5 - c. c depends on the units passed in, as the
+              "ci" cutoff does. p is the share of shuffles (+1 smoothed)
+              reaching the unit's phasic modulation
     "test"    a p value per unit and group (Test), adjusted over every
               unit and group tested (pAdjust, Correction); modulated
               when it is at most Alpha, upwards when the mean auROC is
               above 0.5, downwards when below
     "none"    no call
-  With Call=false the units are measured (and, with Cutoff "test",
-  tested) but not called: to call them with the units of other calls,
-  their mean, phasic and p stacked, in one aurocCall (populationAnalysis
-  pools every dataset's units so).
+  With Call=false the units are measured (and, with Cutoff "test" or
+  "shuffle", tested) but not called: to call them with the units of other
+  calls, their mean, phasic and p (and, for "shuffle", null) stacked, in
+  one aurocCall (populationAnalysis pools every dataset's units so).
   Test
     "bootstrap" (default) the epochs are resampled with replacement
               NResamples times and the mean auROC recomputed each time.
@@ -2789,7 +2907,9 @@ Source: [analysis/aurocCurves.m](https://github.com/dstolz/ephys_analysis/blob/m
               event. p is the share of shuffles (+1 smoothed) whose
               phasic modulation reaches the observed one
   The random draws come from their own stream (Seed), so a result can be
-  reproduced and the global generator is left alone.
+  reproduced and the global generator is left alone; each unit and group
+  draws from its own substream, so a unit's p does not change when other
+  units are added or taken out.
 
   Options
     Window          [pre post] s around the event (default [-0.5 1])
@@ -2806,12 +2926,14 @@ Source: [analysis/aurocCurves.m](https://github.com/dstolz/ephys_analysis/blob/m
     MaskAfterStop   leave out each epoch's bins from its stop event t1 on
                     (epochs: an epoch's window or piece that has any)
     ModulationWindow  [m0 m1] s from the event (default [0 0.5])
-    Cutoff          "ci" (default) | "fixed" | "test" | "none"
+    Cutoff          "ci" (default) | "fixed" | "shuffle" | "test" | "none"
     Threshold       fixed: |mean auROC - 0.5| above this (default 0.1)
     Test            "bootstrap" (default) | "ranksum" | "shuffle"
-    NResamples      bootstrap / shuffle: how many (default 1000)
+    NResamples      bootstrap / shuffle (Test, or Cutoff "shuffle"): how
+                    many (default 1000)
     Correction      test: "bh" (default) | "holm" | "bonferroni" | "none"
-    Alpha           test: 0.05
+    Alpha           test: 0.05; Cutoff "shuffle": the cutoff is the
+                    (1 - Alpha) quantile of the shuffled phasic modulation
     Call            true (default): call the units here; false: leave
                     the call fields as Cutoff "none" gives them, for
                     aurocCall over a larger pool
@@ -2832,12 +2954,15 @@ Source: [analysis/aurocCurves.m](https://github.com/dstolz/ephys_analysis/blob/m
   ("increase" | "decrease" | "none"; "" without a call), modulated
   [nUnits x nGroups], cutoff (the Cutoff), cutoffValue (c; NaN for
   "test" and "none"), nModulated / nIncrease / nDecrease [nGroups x 1],
-  nUnits, baseline, modulationWindow, method, windows, groups, params
+  null ([nResamples x nUnits x nGroups] single, the shuffled phasic
+  modulations, NaN where a unit has none: only with Cutoff "shuffle" and
+  Call=false, for aurocCall over a larger pool), nUnits, baseline,
+  modulationWindow, method, windows, groups, params
   (every option as used), toolbox (the Statistics and Machine Learning
   Toolbox's version), created.
 
   Needs the Statistics and Machine Learning Toolbox (tiedrank; tinv for
-  "ci"; ranksum for the ranksum test).
+  "ci"; quantile for "shuffle"; ranksum for the ranksum test).
 
   Errors: aurocCurves:BadOption, aurocCurves:BadWindow,
   aurocCurves:BadBaseline, aurocCurves:BadModulation,
@@ -2879,7 +3004,8 @@ Source: [analysis/aurocCall.m](https://github.com/dstolz/ephys_analysis/blob/mai
   A = aurocCall(A, Cutoff=, Threshold=, Correction=, Alpha=) calls every
   unit and group of A: aurocCurves' result, or any struct with its mean,
   phasic and p [nUnits x nGroups] (the mean auROC, the mean |auROC - 0.5|
-  over the windows inside the modulation window, and the test's p).
+  over the windows inside the modulation window, and the test's p), and
+  for Cutoff "shuffle" its null.
     "ci"      (default) as in Macedo-Lima, Hamlette & Caras 2024: c is the
               upper bound of the 95% confidence interval of the mean
               phasic modulation over every unit and group of A,
@@ -2887,6 +3013,14 @@ Source: [analysis/aurocCall.m](https://github.com/dstolz/ephys_analysis/blob/mai
               modulated upwards when its mean auROC is above 0.5 + c,
               downwards when below 0.5 - c
     "fixed"   the same with c = Threshold
+    "shuffle" the same with c calibrated by shuffling: c is the (1 - Alpha)
+              quantile (quantile) of A.null, the phasic modulations of the
+              shuffled data (aurocCurves, Cutoff "shuffle"; [nDraws x
+              nUnits x nGroups], NaN where there is none) pooled over every
+              unit and group of A. The "ci" cutoff sits barely above the
+              mean phasic modulation, so many units with no response exceed
+              it; the phasic modulation of only about Alpha of such units
+              exceeds this cutoff
     "test"    p adjusted over every unit and group of A (pAdjust,
               Correction); modulated when q is at most Alpha, upwards when
               the mean auROC is above 0.5, downwards when below
@@ -2901,13 +3035,14 @@ Source: [analysis/aurocCall.m](https://github.com/dstolz/ephys_analysis/blob/mai
   modulated, cutoff (the Cutoff), cutoffValue (c; NaN for "test" and
   "none") and nModulated / nIncrease / nDecrease [nGroups x 1].
 
-  Errors: aurocCall:BadOption, aurocCall:NoToolbox ("ci" needs tinv, of
-  the Statistics and Machine Learning Toolbox). Warnings (the "ci"
+  Errors: aurocCall:BadOption, aurocCall:NoToolbox ("ci" needs tinv and
+  "shuffle" quantile, of the Statistics and Machine Learning Toolbox),
+  aurocCall:NoNull ("shuffle" and A holds no null). Warnings (the "ci"
   cutoff): aurocCall:NoCutoff (fewer than two units and groups with a
-  phasic modulation), aurocCall:WideCutoff (c >= 0.5, so no unit can be
-  called: too few units for the interval).
+  phasic modulation; "shuffle": no shuffled value), aurocCall:WideCutoff
+  (c >= 0.5, so no unit can be called: too few units for the interval).
 
-  See also aurocCurves, populationAnalysis, pAdjust, tinv.
+  See also aurocCurves, populationAnalysis, pAdjust, tinv, quantile.
 ```
 
 </details>
@@ -2949,6 +3084,7 @@ Source: [analysis/populationAnalysis.m](https://github.com/dstolz/ephys_analysis
 | `DepthBinUm` | `(1,1) double` | `100` | `mustBePositive` |
 | `TuningNormalize` | `(1,1) string` | `"peak"` |  |
 | `Datasets` |  | `[]` |  |
+| `Workers` | `(1,1) double` | `0` | `mustBeInteger, mustBeNonnegative` |
 | `Folder` | `(1,1) string` | `""` |  |
 | `Formats` | `(1,:) string` | `"png"` |  |
 | `Dpi` | `(1,1) double` | `150` | `mustBePositive` |
@@ -2981,8 +3117,10 @@ Source: [analysis/populationAnalysis.m](https://github.com/dstolz/ephys_analysis
   curve of the family: the 95% CI cutoff (Auroc cutoff "ci") is taken
   over all of them, as Macedo-Lima, Hamlette & Caras (2024) pooled every
   unit's hit and false-alarm curves, rather than over one dataset's few
-  units; a "test" cutoff's p values (per curve) are adjusted with
-  Correction over the family and called at Alpha. It returns
+  units; the "shuffle" cutoff is the (1 - Alpha) quantile of the shuffled
+  phasic modulations of all of them; a "test" cutoff's p values (per
+  curve) are adjusted with Correction over the family and called at
+  Alpha. It returns
   S = populationSummary(P, GroupBy=, DepthBinUm=, TuningNormalize=).
   With Folder, [P, S, FILES] = ... also writes the tables, figures and a
   JSON record there (writePopulation).
@@ -3091,6 +3229,13 @@ Source: [analysis/populationAnalysis.m](https://github.com/dstolz/ephys_analysis
     Datasets       the datasets to use (keys, names or indices; [] = all)
     Folder, Formats (["png"]), Dpi (150), FigureSizeCm ([18 12])
                    writePopulation's ("" = write nothing)
+    Workers        0 (default): the datasets one after the other here, or,
+                   when a process pool is open, on its workers (parfor).
+                   N >= 1: on the open process pool, else on one of N
+                   workers started (Parallel Computing Toolbox; a worker
+                   loads each dataset itself). With a single dataset, or
+                   without the toolbox or a pool, they are analyzed here.
+                   The results are the same either way
     LogFcn         LogFcn(message) per dataset (default: print; [] = quiet)
 
   Errors: populationAnalysis:BadSource, populationAnalysis:BadOption,
@@ -4388,7 +4533,8 @@ Source: [analysis/epochMatrixNormalize.m](https://github.com/dstolz/ephys_analys
   The SD is over the baseline's bins (spikes) or samples (signals) of the
   group's mean trace, not over the epochs, so it shrinks with more epochs
   and grows with narrower bins. (spikePSTH's BaselineMode "zscore", which
-  the analysis app's PSTH panels use, takes the SD over the epochs.)
+  the analysis app's PSTH panels use, takes the same mean and SD of the
+  group's trial-averaged baseline bins, so scope "group" gives the same z.)
   Where b is 0 (ratio, percent), SD is 0 (zscore) or the trace is flat
   (minmax), or no baseline value is finite, the row's values are NaN in
   that group (with scope "row": in every group); R.normalization.undefined
@@ -4777,10 +4923,18 @@ Source: [analysis/epochMatrixMTRF.m](https://github.com/dstolz/ephys_analysis/bl
   data, description, event, window, groupLabels, groups and the epochs
   table.
 
+  Each epoch of a signal is resampled with the others in one call and
+  mirrored past its ends (mTRFExport.resample), so its first and last
+  samples are not pulled toward zero. Epochs whose windows overlap (events
+  closer than the window is long) share samples, which inflates a
+  leave-one-epoch-out cross-validation: a warning (mTRFExport:Overlap)
+  says so, and mTRFExport.folds(M{k}, K) regroups the epochs into blocks
+  with overlapping epochs together (splitTrials).
+
   Errors: epochMatrixMTRF:NoEpochs, epochMatrixMTRF:BadStimulus, plus
   mTRFExport's.
 
-  See also mTRFExport, sessionDataMTRF, epochMatrix, epochMatrixFieldTrip.
+  See also mTRFExport, sessionDataMTRF, splitTrials, epochMatrix, epochMatrixFieldTrip.
 ```
 
 </details>
@@ -4906,6 +5060,9 @@ Source: [analysis/sessionDataNeuroGLM.m](https://github.com/dstolz/ephys_analysi
 | `Units` | `double` | `[]` |  |
 | `Signal` |  | `[]` |  |
 | `DropArtifacts` | `(1,1) logical` | `true` |  |
+| `Responses` | `string` | `["Hit" "Miss" "CR" "FA" "Abort"]` |  |
+| `ResponseLine` | `(1,1) string` | `""` |  |
+| `ResponseLatency` | `(1,1) string` | `"RespLatency"` |  |
 
 <details><summary>Help text</summary>
 
@@ -4918,9 +5075,13 @@ Source: [analysis/sessionDataNeuroGLM.m](https://github.com/dstolz/ephys_analysi
     timing         every digital line's pulses, "<line>_on" and
                    "<line>_off" (D.eventsContinuous: the pulses are on the
                    spikes' clock)
-    values         trialIndex (the row of D.trials), group (the trial's
-                   row of D.groups), the response code (D.respField) and
-                   every trial parameter (D.paramNames)
+                   with ResponseLine=, "response_time": that line's onset
+                   plus the trial's ResponseLatency on Hit and FA trials,
+                   TrialOffset on Miss and CR trials (when each is coded)
+    values        trialIndex (the row of D.trials), group (the trial's
+                   row of D.groups), the response code (D.respField),
+                   every trial parameter (D.paramNames) and, with a
+                   response code, "response": the trial's response word
     continuous     with Signal=, that signal's channels as one variable
                    named after its data ("LFP", ...), dim nChannels
   Labels are made valid and unique field names; INFO maps them back.
@@ -4943,18 +5104,106 @@ Source: [analysis/sessionDataNeuroGLM.m](https://github.com/dstolz/ephys_analysi
                 variable ([])
     DropArtifacts   drop the trials whose span touches an erased period
                 (D.artifacts; true)
+    Responses   the response words (respCodeBits) a trial's "response" can
+                be, the first that matches wins; "" on a trial with none
+                (["Hit" "Miss" "CR" "FA" "Abort"])
+    ResponseLine     the digital line whose onset the response latency
+                counts from, e.g. "RespWindow" ("": no response_time)
+    ResponseLatency  the trial column holding the latency, ms
+                ("RespLatency"); a Hit or FA without a finite value has
+                no response_time
 
   INFO fields: trialIndex (the row of D.trials of each expt.trial), spans
   ([start stop] s on the continuous clock), units (D.units' rows kept,
   plus variable), lines (table: line, on, off: the variable names), values
   (table: column, variable), signal (the continuous variable's name, ""),
-  nDroppedEdge, nDroppedArtifact. expt.param holds key, name, fs, binMs,
-  window, align, trialLine, groups (D.groups) and the same tables.
+  response, responseTime (those variables' names, ""), nDroppedEdge,
+  nDroppedArtifact. expt.param holds key, name, fs, binMs, window, align,
+  trialLine, groups (D.groups) and the same tables and names.
 
   Errors: sessionDataNeuroGLM:NoSpikes, :NoTrials, :NoColumn,
-  :SignalMismatch, and NeuroGLMExport's.
+  :SignalMismatch, :BadResponse, those of resolveEvents and
+  NeuroGLMExport's.
 
   See also NeuroGLMExport, sessionData, DatasetBrowser.
+```
+
+</details>
+
+### splitTrials
+
+```matlab
+S = splitTrials(T, K, opts)
+```
+
+Assign trials to cross-validation folds (or a train/test split) in blocks of consecutive trials.
+
+Source: [analysis/splitTrials.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/splitTrials.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `T` | `double` | *(required)* |  |
+| `K` | `double` | `[]` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Blocked` | `(1,1) logical` | `true` |  |
+| `Seed` | `(1,1) double` | `0` |  |
+| `TestFraction` | `double` | `[]` |  |
+| `Tolerance` | `(1,1) double` | `1e-9` | `mustBeNonnegative` |
+
+<details><summary>Help text</summary>
+
+```text
+  S = splitTrials(T, K) splits the trials into K folds that hold out
+  neighboring trials together. Trials next to each other in time share
+  slow drift, spike history and (for windows that overlap) the very same
+  samples, so folds of randomly picked trials are tested on data they
+  were trained on and the prediction is inflated. Here:
+    - trials whose windows overlap (each chained to the next that
+      starts before it ends) form one group, and a group is never split
+      between folds
+    - the groups, in time order, are cut into K blocks of consecutive
+      trials holding about the same number of trials each
+  T is [nTrials x 2] [tStart tStop) windows, one row per trial, in any
+  one unit (s on the continuous clock; sample rows as [first last+1]); or
+  an integer nTrials (no windows: trials in order, none overlapping). Rows
+  may be in any order: the blocks follow the windows' starts. K is an
+  integer >= 2, or Inf for as many folds as there are groups (leave one
+  trial, or one group of overlapping trials, out). A K above the number of
+  groups is cut down to it with a warning.
+
+  S = splitTrials(T, TestFraction=0.2) is a train/test split instead: two
+  folds, the test fold (2) holding the last groups worth about
+  TestFraction of the trials (a block at the end of the session, not trials
+  picked from all over it).
+
+  Options
+    Blocked        true (default): blocks of consecutive trials, as above.
+                   false: whole groups dealt out at random to the folds
+                   (the usual shuffled cross-validation, still without
+                   splitting a group); Seed makes it repeatable
+    Seed           the seed of that shuffle (0); a private random stream:
+                   MATLAB's global one is left alone
+    TestFraction   see above (K must then be left out)
+    Tolerance      windows closer than this overlap by nothing (1e-9: a
+                   stop that equals the next start by one rounding)
+
+  S has
+    fold      [nTrials x 1] the fold of each trial (1 .. nFolds), in the
+              order of T
+    nFolds    the folds made (K, or fewer when groups were too few or too big)
+    group     [nTrials x 1] the overlap group of each trial (numbered in
+              time order; a trial that overlaps none is its own group)
+    nGroups, nMerged   the groups, and the trials sharing a group with another
+    train, test   [nTrials x nFolds] logical; column f holds fold f out
+    blocked   as given
+
+  Errors: splitTrials:BadWindows (NaN, or a stop before its start),
+  splitTrials:NoFolds (neither K nor TestFraction), splitTrials:BadFolds,
+  splitTrials:OneGroup (fewer than two groups: nothing to hold out).
+
+  See also mTRFExport.folds, NeuroGLMExport, selectTrials.
 ```
 
 </details>
@@ -5222,8 +5471,8 @@ Source: [analysis/icsdEstimate.m](https://github.com/dstolz/ephys_analysis/blob/
                      channels, Gaussian-smoothed, on a fine grid; equal
                      spacing required
            "standard" the second spatial difference (iCSD_standard, with
-                     Vaknin's duplicated end channels, the mean spacing),
-                     3-point smoothed
+                     Vaknin's duplicated end channels), 3-point smoothed;
+                     equal spacing required (the difference assumes it)
   CSD is [nZ x nTime (x nGroups)] in uA/mm^3 (the toolbox's A/m^3 / 1000),
   positive = source, Z the nZ depths, mm below the top channel (the
   channels' own for delta and standard; the inner channels for standard
@@ -5246,8 +5495,8 @@ Source: [analysis/icsdEstimate.m](https://github.com/dstolz/ephys_analysis/blob/
 
   Errors: icsdEstimate:NoToolbox (iCSD_<method> not on the path),
   icsdEstimate:Size (rows of POTS and DEPTH differ), icsdEstimate:Depths
-  (not ascending), icsdEstimate:NotUniform (Method "step" or "delta" on
-  unequal spacing), icsdEstimate:Surface (Method "spline" with Surface
+  (not ascending), icsdEstimate:NotUniform (Method "step", "delta" or
+  "standard" on unequal spacing), icsdEstimate:Surface (Method "spline" with Surface
   <= 0).
 
   See also epochMatrixCSD, sessionDataCSD, kcsdEstimate, laminarColumns.
@@ -5267,11 +5516,12 @@ Source: [analysis/kcsdEstimate.m](https://github.com/dstolz/ephys_analysis/blob/
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `posMm` | `(:,:) double` | *(required)* | `mustBeFinite` |
-| `pots` |  | *(required)* | `mustBeNumeric` |
+| `posMm` |  | *(required)* | `mustBeA(posMm, ["double" "cell"])` |
+| `pots` |  | *(required)* | `mustBeA(pots, ["numeric" "cell"])` |
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
+| `PerProfile` | `struct` | `struct([])` |  |
 | `Sigma` | `(1,1) double` | `0.3` | `mustBePositive` |
 | `H` | `double` | `[]` |  |
 | `NSources` | `double` | `[]` |  |
@@ -5308,6 +5558,14 @@ Source: [analysis/kcsdEstimate.m](https://github.com/dstolz/ephys_analysis/blob/
   system; nothing needs MATLAB's pyenv): the arrays go out and come back
   in .npz files (writeNPZ, readNPZ).
 
+  Several profiles in one Python run: POS and POTS as cell arrays of the
+  same size ({POS1, POS2, ...}, {POTS1, POTS2, ...}) give CSD, G and INFO as
+  cell arrays, profile for profile. Python starts and imports kcsd once
+  instead of once per profile (a shank each, in the browser scripts). The
+  options apply to all of them; PerProfile=P, a struct array with one
+  element per profile whose fields are option names (Rs, RInit, Gdx, ...),
+  sets them for one profile (a basis width per channel spacing, say).
+
   CSD is the estimate on kCSD's grid in uA/mm^3 (kCSD's own unit for mm,
   mV and S/m), positive = source: [nX x nTime (x nGroups)] for depths,
   [nX x nY x nTime (x nGroups)] for positions. G has the grid: x (mm, a
@@ -5316,7 +5574,7 @@ Source: [analysis/kcsdEstimate.m](https://github.com/dstolz/ephys_analysis/blob/
   potEst [nChan x nTime (x nGroups)] V (the potentials the estimate
   reproduces at the channels), cv (lambdas, Rs, errors [nRs x nLambdas],
   when cross-validated), params (the keyword arguments passed), python,
-  seconds.
+  seconds (the profile's own time in kCSD, Python's start left out).
 
   Options (kCSD's keyword arguments, in its units: mm, S/m)
     Sigma        tissue conductivity, S/m (0.3)
@@ -5520,9 +5778,51 @@ Source: [analysis/figureSkipReason.m](https://github.com/dstolz/ephys_analysis/b
   observation or when it runs (EphysAnalysisRunner.computeFigure keeps
   such a layer with its reason).
 
-  The line checks are the private hasLine and missingStepLine.
+  The line checks are the private hasLine and missingStepLine. The
+  reasons are short and exact (the runner's plan, the tests and the
+  generated scripts compare them); figureSkipRemedy words each of them,
+  and what to do about it, for the apps.
 
-  See also figureObservations, EphysAnalysisRunner.computeFigure.
+  See also figureSkipRemedy, figureObservations, EphysAnalysisRunner.computeFigure.
+```
+
+</details>
+
+### figureSkipRemedy
+
+```matlab
+text = figureSkipRemedy(reason)
+```
+
+A skip reason in plain words with what to do about it ("" when it has no remedy to give).
+
+Source: [analysis/figureSkipRemedy.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/figureSkipRemedy.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `reason` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  TEXT = figureSkipRemedy(REASON) takes a reason of figureSkipReason or
+  figureSessionSkipReason, or the plan's "cannot read the dataset: ...",
+  and returns one sentence: what the dataset lacks and the step that
+  supplies it, the way the apps show it to someone who does not read
+  code:
+    "no LFP extract"         "No LFP signal: switch on LFP in the pipeline's Signals tab and run it."
+    "no paired trials"       "No paired trials: approve the pairing on the pipeline's Trials tab."
+    "no sorted units"        "No sorted units: run the pipeline's Sorting step on this dataset, or observe another kind of data."
+    "no line Stim"           "No line Stim in this dataset: pick a line it has (Alignment tab), or check its lines on the Data tab."
+  A reason it does not know (and "") gives "". The reasons themselves stay
+  as figureSkipReason words them: the runner's plan, the tests and the
+  generated scripts compare them.
+
+  The Export tab's plan has the sentence in its "What to do" column, and
+  the Figures tab's preview says it when the dataset cannot draw the
+  figure.
+
+  See also figureSkipReason, figureSessionSkipReason, EphysAnalysisRunner.plan.
 ```
 
 </details>
@@ -8853,7 +9153,8 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `cl = chronuxAutoLimits(v, signed)` | `analysis/private` | The color limits of a Chronux image: the 1st to the 99th percentile of its values. |
 | `D = chronuxBlockOf(Y, fs, meta, signal, labels)` | `analysis/private` | A signal's columns (selectChannels' output) as the block the Chronux analyses take. |
 | `[X, kept, info] = chronuxCut(D, TB, cols, detrendMode)` | `analysis/private` | The trials of time base TB cut out of a signal block D, as Chronux takes them. |
-| `[S, units] = chronuxNormalize(S, t, mode, window)` | `analysis/private` | A spectrogram against its baseline, frequency by frequency. |
+| `[S, units] = chronuxNormalize(S, t, mode, window, winSec)` | `analysis/private` | A spectrogram against its baseline, frequency by frequency. |
+| `sp = chronuxOntoGrid(sp, tEnd)` | `analysis/private` | Cut spike trials moved onto the analysis grid [0, tEnd]. |
 | `[params, info] = chronuxParams(S, fs, T)` | `analysis/private` | The Chronux params of settings S (chronuxSettings) for data at FS Hz, trials T s long. |
 | `u = chronuxPowerUnits(u)` | `analysis/private` | The units of power of a signal in units U: µV²/Hz, V²/Hz, ... |
 | `[Y, lo, hi] = chronuxScaled(S, lo, hi, scale)` | `analysis/private` | A Chronux power spectrum and its error bars in the scale drawn. |
@@ -8941,7 +9242,7 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `hidden = figureTimeStack(axs, panels, isTime, labelSize, sided)` | `analysis/private` | One time axis for the time panels stacked in a figure's columns. |
 | `[param, series] = figureTuningParam(options, selection, src)` | `analysis/private` | The trial parameters a figure's tuning panel draws: its x parameter and its series. |
 | `name = figureUnitsName(meta, L)` | `analysis/private` | A point layer's automatic name: the unit's label, or how many units it holds. |
-| `[ok, t] = followSequence(src, ref, x)` | `analysis/private` | Which events an event reference's sequence follows, and the event aligned to. |
+| `[ok, t] = followSequence(src, ref, x, prep)` | `analysis/private` | Which events an event reference's sequence follows, and the event aligned to. |
 | `Y = gaussianSmooth(X, sigmaBins)` | `analysis/private` | Gaussian smoothing down the rows, renormalized at the edges. |
 | `gridLabels(tl, axs, x, y, style)` | `analysis/private` | A grid's x and y labels, once for all its tiles: on its tiled layout. |
 | `C = groupColors(values, ordinal)` | `analysis/private` | One RGB row per group. |
@@ -8965,7 +9266,7 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `c = paleColor(c, k, style)` | `analysis/private` | Color C taken share K of the way to the plot's ground. |
 | `s = panelTypeWords(type)` | `analysis/private` | A panel type's name in running text, before "panel(s)": "probe map", "PSTH", "event-trace". |
 | `[mode, lim] = panelYLimits(look)` | `analysis/private` | A figure panel's y-limit mode and the limits it draws at: options.yLimMode, its yLim, a run's batch range. |
-| `[e, k, r, nNoSeq, failRows] = pickEvents(iv, ref, origin, after, src)` | `analysis/private` | Apply an event reference to one set of intervals. |
+| `[e, k, r, nNoSeq, failRows] = pickEvents(iv, ref, origin, after, src, prep)` | `analysis/private` | Apply an event reference to one set of intervals. |
 | `pick = pickSettingItems(I, keys, id)` | `analysis/private` | The rows of I (figureSettingItems) that KEYS name. |
 | `lgd = placeLegend(ax, handles, labels, style, tl, auto)` | `analysis/private` | A plot's legend, placed and dressed by Style. |
 | `placeNote(N, note)` | `analysis/private` | Put a plot's note where its settings say, once its looks are final (renderFigure). |

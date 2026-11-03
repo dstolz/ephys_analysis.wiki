@@ -22,7 +22,8 @@ detection boundaries, so no event is lost or counted twice at a join.
 
 ![The Spikes tab with a detection preview](images/app-spikes-tab.png)
 
-- **Filter** (band-pass on, 500–5000 Hz, order 4), **Threshold** (method
+- **Filter** (band-pass on, 500–5000 Hz, order 4), **Threshold** (its label
+  follows the method: *x noise MAD*, *x SD*, *x RMS*, *percentile* or *µV*; method
   `mad` (a robust SD, median(|x − median(x)|)/0.6745, times the value),
   `std`, `rms`, `percentile` (of |x|) or `absolute` (µV); value blank = the
   method's default, 4, or 99.9 for `percentile`, none for `absolute`;
@@ -38,11 +39,13 @@ detection boundaries, so no event is lost or counted twice at a join.
   the checkbox names the sample the window is centered on, *the trough* by
   default; window −0.5 to 1.5 ms around it, source `filtered` / `raw`, edge
   handling `nan` (pad) / `drop`), **Channels & artifacts** (all / manifest
-  exclusions / list; **Artifact periods**, `Spikes.ArtifactMode`: *Reject the
-  events inside them* (default), *Erase them before detection (the cleaned
-  recording)*, whose samples then stay out of the thresholds and are bridged
-  by a line for the band-pass, so an artifact neither rings into the samples
-  around it nor raises the threshold, or *Ignore them*; the periods are the
+  exclusions / list; **Artifact periods**, `Spikes.ArtifactMode`: *Erase them
+  before detection (the cleaned recording)* (default), whose samples then stay
+  out of the thresholds and are bridged by a line for the band-pass, so an
+  artifact neither rings into the samples around it nor raises the threshold,
+  *Reject the events inside them* (the recording is detected on as read, so
+  the band-pass of an artifact can cross threshold for a few milliseconds on
+  either side of it), or *Ignore them*; the periods are the
   manual ones, plus the automatic detection while it is enabled and the
   Artifacts tab's *Apply in spike detection* is ticked, see
   [In a run](Artifacts-Tab#in-a-run)), **Chunking**

@@ -72,6 +72,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `UndoMenu` | `matlab.ui.container.Menu` | "Undo &lt;edit&gt;" (refreshEditMenu) |
 | `RedoMenu` | `matlab.ui.container.Menu` | "Redo &lt;edit&gt;" |
 | `ApplyMenu` | `matlab.ui.container.Menu` | "Apply last change to figures..." (onApplyToFigures; refreshEditMenu) |
+| `RunStrip` | `struct` = `struct()` | a run's progress in the status bar: Host (its grid), Track, Bar (the fill's two columns), Cancel (onRunExport) |
 
 **Toolbar (buildToolbar): the most used commands**
 
@@ -126,6 +127,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | --- | --- | --- |
 | `FiguresTree` | `matlab.ui.container.Tree` | the figures under groups (figureGroups); a figure's node holds its index in NodeData |
 | `FigureGroupDropDown` | `matlab.ui.control.DropDown` | how the tree groups: what it observes, status, none |
+| `AddStarterButton` | `matlab.ui.control.Button` | Add Raster + PSTH: the ready-made starter figure (onAddFigure("rasterPsth")) |
 | `CopyFigureButton` | `matlab.ui.control.Button` | Copy settings...: a figure's settings onto other figures or into a design (onCopyFigureSettings) |
 | `FigureEditorPanel` | `matlab.ui.container.Panel` | the editor's panel (its title names the figure) |
 | `FigureEditorGrid` | `matlab.ui.container.GridLayout` | the editor's column of sections |
@@ -293,7 +295,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 
 | Method | Description |
 | --- | --- |
-| [`buildUI(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildUI.m) | The figure, menus, toolbar, the six tabs and the status bar; every |
+| [`buildUI(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildUI.m) | The figure, menus, toolbar, the five tabs and the status bar; every |
 | [`buildMenus(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildMenus.m) | File, Edit, Design and Help menus. |
 | [`buildToolbar(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildToolbar.m) | Toolbar under the menu bar: the app's most used commands as icons. |
 | [`buildDataTab(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/buildDataTab.m) | Config name, where the datasets are, the datasets table and the active dataset. |
@@ -408,6 +410,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`T = onPlan(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onPlan.m) | Which figure runs on which ticked dataset, and why one is skipped (EphysAnalysisRunner.plan). |
 | [`R = onRunExport(obj, opts)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onRunExport.m) | Run the enabled figures on the ticked datasets, then the session figures: figure files and report. |
 | [`onCancelRun(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onCancelRun.m) | Stop a run (or a figure's Generate) before its next figure observation, or Redraw All. |
+| [`onIssueActivated(obj, evt)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onIssueActivated.m) | A double click on a row of the Export tab's issues, plan or results table: go to what it is about. |
 | [`onOpenReport(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onOpenReport.m) | Open the last run's report (the HTML one when there is one). |
 | [`onOpenExportFolder(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onOpenExportFolder.m) | Open the first dataset's figure folder of the last run. |
 
@@ -443,7 +446,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`markFigurePanel(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/markFigurePanel.m) | Outline the selected panel in the figure preview: a colored frame round its axes and their labels, in the preview only. |
 | [`focusFigurePane(obj, step)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/focusFigurePane.m) | Put the keyboard focus in the Figures tab's next (STEP 1) or previous (STEP -1) column: the figure list, the editor, the preview's controls. |
 | [`pressFigureButton(obj, key)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/pressFigureButton.m) | The key of one of the Figures tab's preview buttons: do what pressing it does. |
-| [`w = onFigureKeys(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onFigureKeys.m) | A window listing every key of the Figures tab: the "?" button over the editor, and Help &gt; Figures tab keys. |
+| [`w = onFigureKeys(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onFigureKeys.m) | A window listing every key of the Figures tab and the right-click menus: the "?" button over the editor, and Help &gt; Keyboard shortcuts and right-click menus. |
 | [`onFigureAlignEdited(obj, part)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onFigureAlignEdited.m) | A value of the figure's event reference, window or selection was edited. |
 | [`onFigureDefaultToggled(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onFigureDefaultToggled.m) | A "Use default" box of the figure's event, window or selection was toggled. |
 | [`onPanelAlignEdited(obj, part)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onPanelAlignEdited.m) | A value of the selected panel's own event reference, window or trial selection was edited. |
@@ -506,7 +509,7 @@ Every method is public unless marked. The constructor is defined in the class fi
 | [`loadPreferences(obj, openLast)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/loadPreferences.m) | Restore the app's preferences; OPENLAST: reopen the last config. |
 | [`savePreferences(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/savePreferences.m) | Persist the app's preferences (not the config; see loadPreferences). |
 | [`onClose(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onClose.m) | Ask about unsaved changes, stop a run, save the preferences, write the note in the notepad, close. |
-| [`setStatus(obj, message)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/setStatus.m) | Show MESSAGE in the status bar. |
+| [`setStatus(obj, message)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/setStatus.m) | Show MESSAGE in the status bar; its tooltip holds the whole text, for a message the bar clips. |
 | [`log(obj, message)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/log.m) | Add a time-stamped line to the Log tab (the last 2000 lines are kept). |
 | [`selectTab(obj, tab)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/selectTab.m) | Switch to TAB from code (setting SelectedTab fires no callback; this does). |
 | [`onTabChanged(obj)`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisApp/onTabChanged.m) | Refresh what the shown tab draws; a hint in the status bar; the Edit menu (on with the Figures tab). |

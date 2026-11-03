@@ -90,10 +90,14 @@ that are already sorting keep running.
     the [active dataset](#which-dataset-does-an-action-act-on). **View
     manifest...** at the bottom opens the active dataset's manifest in the
     [manifest viewer](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ManifestViewerApp.md).
-  - **Run**: Validate config, Plan, Run pipeline (Ctrl+R), Dry run, Cancel.
+  - **Run**: Validate config, Show plan, Run pipeline (Ctrl+R), Rehearse (no
+    files), Cancel, and the check item **Ask before running** (on by default:
+    a run asks first, see [Validate, plan, run](Run-and-Flow-Tabs#validate-plan-run)).
   - **Help**: opens the [GitHub wiki](https://github.com/dstolz/ephys_analysis/wiki)
     in the browser. Help for this tab (the page for the tab that is shown),
-    Documentation home, App guide, Quick start, App overview, Output files,
+    Documentation home, **Keyboard shortcuts and right-click menus** (a window,
+    not a wiki page: the menu shortcuts, the keys of the Visualize and
+    Artifacts plots and the right-click menus), App guide, Quick start, App overview, Output files,
     Troubleshooting and FAQ, Scripting guide, Pipeline configs. If no
     browser opens, an alert shows the address.
     Its last two items file against the
@@ -110,15 +114,15 @@ that are already sorting keep running.
   | Tool | Menu item |
   | --- | --- |
   | New config, Open config, Save config | File (Ctrl+N, Ctrl+O, Ctrl+S) |
-  | Validate config, Plan (writes nothing), Run pipeline, Dry run, Cancel run | Run (Run pipeline: Ctrl+R) |
+  | Validate config, Show plan (runs nothing), Run pipeline, Rehearse (no files), Cancel run | Run (Run pipeline: Ctrl+R) |
   | View the active dataset's manifest | Dataset → View manifest... |
   | Open analysis app, Copy files for the analysis app, Channel mapper | File |
   | Help for this tab | Help |
 
-  Run pipeline and Dry run are off while a Run goes, and Cancel run is on
+  Run pipeline and Rehearse are off while a Run goes, and Cancel run is on
   only then, as on the Run tab. The icons are
   `pipeline/icons/toolbar/<Tag>.svg`.
-- **Title**: `Ephys preprocessing - <config name>  [<file>]`, with `*` in
+- **Title**: `Ephys pipeline - <config name>  [<file>]`, with `*` in
   front while the config has unsaved changes.
 - **Tab strip**: one button per tab, colored by the tab's state
   ([The tab strip](#the-tab-strip)), with a short bar between groups of tabs.
@@ -151,7 +155,11 @@ The tabs, in workflow order:
 
 Each tab button shows an icon above its title
 (`pipeline/icons/tabs/<title>.svg`, lower case without spaces) and is colored
-by the tab's state. Its tooltip says why. A short vertical bar separates the
+by the tab's state. Its tooltip says why. A tab that needs attention also
+carries a sign after its name, so the color is not the only cue: `!` for amber
+(**Probe !**) and `x` for red (**Run x**), and while that tab is shown the
+status bar's right side gives the first reason in place of the suggested next
+step (`TabState`, `TabReason`; `syncTabStrip`, `showTabReason`). A short vertical bar separates the
 groups: Copy | Project to Analysis | Diagram, Run | Review, Visualize |
 Synthetic | Clean up.
 
@@ -275,7 +283,7 @@ fields show another value, the working config is what the controls show, and
 the title marks it unsaved. A config the controls cannot show at all is
 refused, and the one shown before stays (at startup: the defaults). A config
 for another project root drops the scanned project, whose ticks do not become
-the config's selection: **Run** and **Plan** then need a **Scan** of the
+the config's selection: **Run** and **Show plan** then need a **Scan** of the
 config's root (`EphysPipelineApp:NoProject` /
 `EphysPipelineApp:OtherProject`).
 
@@ -346,7 +354,7 @@ that recording again by its folder.
    the name pattern (and the source settings, for Open Ephys or TDT
    recordings). Tick the datasets to process.
 3. **Behavior** and **Trials**: a copied session's Epsych2 file is associated
-   at the scan; otherwise point the Project tab's **Behavior** panel at the
+   at the scan; otherwise point the Project tab's **Behavior files (Epsych2)** panel at the
    Epsych2 files. On the Trials tab, name the digital lines if needed (Open
    Ephys `TTL4` → `InTrial`), then review and approve each dataset's pairing,
    or let **Auto approve when the counts match** approve the clean ones.
@@ -360,7 +368,7 @@ that recording again by its folder.
    make an analysis config in the analysis app first (**Open in the
    analysis app**) and choose it. The **Diagram** tab shows what the config
    does.
-7. **Run**: **Validate**, **Plan**, then **Run** (or **Dry run**).
+7. **Run**: **Validate**, **Show plan**, then **Run** (or **Rehearse (no files)**).
 8. **File → Save config**. Each run has already saved its standalone script
    in the project root (**Save the pipeline script on each run**, Project
    tab); **Generate script** writes either form wherever you choose.
@@ -433,7 +441,9 @@ first and largest first, the chosen method's statistic, the pipeline's own
 order of the plan, sessions in time order). A column the rows do not have (a
 trial parameter another session lacks) leaves them in that order, and the sort
 applies again where the column is. The other tables sort the display only, and
-show the app's order again when they are filled again.
+show the app's order again when they are filled again. The Project table's hint
+line says this; the Review, Clean up and Run results tables, whose grids have no
+room for a line, say it in their tooltips.
 
 The Copy table is sorted by sorting the sessions themselves (`CopySessions` and
 its ticks, results and messages move together), so the selection, the ticks and
@@ -471,8 +481,9 @@ of a config lives here:
 | `ArtifactViewOptions` | the Artifacts tab's viewer options: Context, Channels, Scale (and Lanes when Manual), Color by shank, Shade artifacts. The detection settings and the reference are the config's; Order by probe and Shank follow the dataset's probe |
 | `CopyOptions` | the Copy tab's subject, roots, pairing and copy options (not the dates) |
 | `SynthOptions` | the Synthetic tab's settings and its design (as `SyntheticDesign` JSON in `design`; a design saved by an older generator is not restored) |
-| `DiagramView`, `DiagramLayout` | the Diagram tab's **View** (`detail` \| `overview`) and **Layout** (`tree` \| `steps`) |
+| `DiagramView`, `DiagramLayout`, `DiagramDirection` | the Diagram tab's **View** (`detail` \| `overview`), **Layout** (`tree` \| `steps`) and **Direction** (`vertical` \| `horizontal`) |
 | `QueueSortingRuns` | the Run tab's **Queue the waiting runs; the Run goes on** switch |
+| `ConfirmRun` | `false` once *Don't ask again* was ticked in the question before a run (**Run → Ask before running** turns it back on) |
 | `KeptSortingQueue` | the sorting queues kept at Close (**Keep the queue for next time**), one element per project root: `root`, `saved` (when), `runs` (`Name`, `key`: the dataset's folder relative to the root, `prepared`: the run `launchSorting` starts). Offered back, then removed, once that root is scanned ([Run](Run-and-Flow-Tabs#run)) |
 | `KeptSortingRuns` | the background Kilosort4 runs going at Close (`EphysPipeline.emptyRuns` shape), followed again, then removed, at the next launch |
 | `CleanupOptions` | the Clean up tab's kinds of file and steps to remove, **Removed files go** and its folder, and **Show the files that remain** |

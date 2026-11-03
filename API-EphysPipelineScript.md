@@ -116,9 +116,12 @@ Source: [pipeline/@EphysPipelineScript/EphysPipelineScript.m](https://github.com
                                 documents exactly what a run does and
                                 needs no config file. Each step does what
                                 the runner's does (the behavior step's
-                                trial pairing and approval included); the
-                                runner's cache of artifact detections and
-                                its plan checks are left out. The
+                                trial pairing and approval included; an
+                                output is kept, or written again with
+                                Overwrite or OverwriteStale, by
+                                EphysPipeline.outputDecision and its hash
+                                recorded); the runner's cache of artifact
+                                detections and its plan checks are left out. The
                                 Analysis step runs EphysAnalysisRunner on
                                 the analysis config, written out as its
                                 JSON as it was when the script was made.

@@ -34,7 +34,7 @@ need a look here.
 | Lines table (**Native**, **Name**, **Intervals**, **Inverted**) | one row per digital line: its native name (`DIGITAL-IN-04`, Open Ephys `TTL4`), its name, and its interval count. Edit **Name** to rename a line ([Naming digital lines](#naming-digital-lines)); tick **Inverted** for a line whose TTL logic is inverted ([Line polarity](#line-polarity)) |
 | **Resolve a count mismatch** | four spinners: trials and trial-line intervals to cut from the start and from the end before pairing. They belong to the dataset (its manifest), not to the config; cuts that would drop more than there is are refused. They are enabled once a pairing is loaded |
 | Trials table | trial, `TrialIndex`, interval, onset / offset (s), onset / offset sample, flag (orange = partial: the interval touches the recording start or end; gray = cut; red = unpaired), the other lines overlapping the trial. Click a header to sort, drag it to move the column. Right-click for **Parameter columns** (the loaded trials' parameters in alphabetical order: Epsych2 parameters, or the other epoc stores' values at each trial onset; tick one, e.g. `TrialType` or a response code, to show it after Flag), **Remove "*name*"** (on a parameter column) and **Reset column order**. The chosen parameters and the column order are preferences, so they apply to every dataset and the next session; a parameter a session lacks is not shown there (the menu lists it as *not in these trials*) and returns to its place for sessions that have it. Values that are not one number, text or date per trial are shown as text. A header click's sort is kept when the table refreshes (Load, a cut, a setting or a column change), for every dataset and the next session; the flag colors follow their rows, and right-click → **Clear sort** returns to trial order ([Sorted tables](App-Overview#sorted-tables)) |
-| Plot | the digital lines over the recording: one bar per event, from its onset to its offset. A normal line's bars run from each rising edge to the next falling edge; an inverted line's (row label `(inverted)`) from each falling edge to the next rising edge. The trial line's bars are colored by pairing state (paired, partial, cut, unpaired), and dotted lines across every row mark its onsets and offsets. Right-click the plot to show or hide those lines (shown by default) and the grid lines (hidden by default), and for **Trial labels**: the loaded trials' parameters in alphabetical order (`TrialIndex` included). A ticked parameter writes each paired trial's value above the trial line, starting at the trial's onset; with several ticked, each label reads `name=value, name=value` in the order ticked, and the plot title names them. **No labels** clears them. Like the table's parameter columns, the choice is a preference: it applies to every dataset and the next session, and a parameter a session lacks is listed as *not in these trials* and not written. Zoom and pan are horizontal only: the mouse wheel zooms time in and out about the cursor, dragging pans time |
+| Plot | the digital lines over the recording: one bar per event, from its onset to its offset. A normal line's bars run from each rising edge to the next falling edge; an inverted line's (row label `(inverted)`) from each falling edge to the next rising edge. The trial line's bars are colored by pairing state (paired, partial, cut, dropped from the middle by `DropIntervals`, unpaired), and dotted lines across every row mark its onsets and offsets. Right-click the plot to show or hide those lines (shown by default) and the grid lines (hidden by default), and for **Trial labels**: the loaded trials' parameters in alphabetical order (`TrialIndex` included). A ticked parameter writes each paired trial's value above the trial line, starting at the trial's onset; with several ticked, each label reads `name=value, name=value` in the order ticked, and the plot title names them. **No labels** clears them. Like the table's parameter columns, the choice is a preference: it applies to every dataset and the next session, and a parameter a session lacks is listed as *not in these trials* and not written. Zoom and pan are horizontal only: the mouse wheel zooms time in and out about the cursor, dragging pans time |
 
 The summary line under the buttons says whether the pairing is
 **APPROVED**, **APPROVED automatically (the counts match)**, **recorded, NOT
@@ -81,6 +81,18 @@ line you [name](#naming-digital-lines) `InTrial`). The rule
   the recording started, or still on when it stopped. Partial intervals are
   flagged, and the warning names them, because they are usually what has to
   be cut.
+- **Timestamp check.** Equal counts do not prove the order right. When the
+  session has its computer timestamps, the time between the ends of
+  consecutive trials by the computer clock is compared with the time between
+  their paired intervals' ends, and the first trial where they disagree by
+  more than half a second (or 5% of the usual gap) is named in a warning: a
+  stray pulse on the line plus a missing last pulse give equal counts but
+  pair every later trial with the wrong interval. The tab's spinners cut only
+  from the start or the end; to remove one pulse from the middle, drop it in
+  a script, for example
+  `P = ds.pairTrials(Cuts=struct('trials', [0 1], 'intervals', [0 0], 'drop', 41)); ds.setTrialPairing(P, "approved")`
+  (drops interval 41 and the trial that lost its pulse; the tab keeps such a
+  drop while you change the cuts).
 
 | What happened | What you see | Cut |
 | --- | --- | --- |
@@ -99,8 +111,9 @@ of the first three kinds, and a clean one.
 With **Auto approve when the counts match** ticked (`Behavior.AutoApprove`,
 off by default), a pairing is approved as soon as it is paired (**Load**, a
 setting change, **Prefetch ticked**, the behavior step) when it is not
-approved yet, it cuts nothing, and the trials and the trial-line intervals
-are equal in number, at least one
+approved yet, it cuts and drops nothing, the trials and the trial-line
+intervals are equal in number, at least one, the computer timestamps agree
+with the line's trial ends and no trial is paired with a partial edge interval
 (`EphysDataset.autoApproveTrialPairing`). The manifest marks the approval as
 automatic (`auto_approved`), the summary reads *APPROVED automatically (the
 counts match)* and the Project table *pairing approved (auto)*; an existing
@@ -110,8 +123,9 @@ pairing**: those cuts are yours to approve. **Reset cuts** and cut edits never
 approve; approving by hand replaces the automatic mark.
 
 Equal counts do not prove the pairing right: a missing trial at one end and a
-spurious pulse at the other also give equal counts. Leave the box off to look
-at every dataset.
+spurious pulse at the other also give equal counts. The timestamp check
+catches that when the session has computer timestamps, and then the pairing
+is left for you; leave the box off to look at every dataset.
 
 ## Derived events
 

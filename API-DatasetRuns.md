@@ -27,6 +27,7 @@ Here `runner` is an `EphysAnalysisRunner` that has found its datasets, and `keys
   - [DatasetRuns.forget](#datasetrunsforget)
   - [DatasetRuns.fromStruct](#datasetrunsfromstruct)
   - [DatasetRuns.idText](#datasetrunsidtext)
+  - [DatasetRuns.message](#datasetrunsmessage)
   - [DatasetRuns.run](#datasetrunsrun)
   - [DatasetRuns.status](#datasetrunsstatus)
   - [DatasetRuns.toStruct](#datasetrunstostruct)
@@ -54,6 +55,7 @@ Here `runner` is an `EphysAnalysisRunner` that has found its datasets, and `keys
 | Method | Description |
 | --- | --- |
 | [`forget(obj, name, keys)`](#datasetrunsforget) | Drop entries: every one, NAME's, or NAME's for KEYS (empty KEYS: none). |
+| [`m = message(obj, name, key)`](#datasetrunsmessage) | The message kept with (NAME, KEY), whatever its id: why a dataset was skipped ("" for none, or when it was done). |
 | [`[values, T] = run(obj, source, keys, fn, opts)`](#datasetrunsrun) | FN over the datasets KEYS of SOURCE, reusing the kept values (see the class help). |
 | [`st = status(obj, name, keys, id, opts)`](#datasetrunsstatus) | Per key: "current", "skipped", "old" or "" (see the class help). |
 | [`s = toStruct(obj)`](#datasetrunstostruct) | schema, version and entries: a struct save(..., '-v7.3') holds. |
@@ -198,6 +200,9 @@ Source: [analysis/DatasetRuns.m](https://github.com/dstolz/ephys_analysis/blob/m
                  one), "old" (an entry of another id, or, with Stamps
                  (text, one per key), of another stamp) or "" (none)
     V = value(R, NAME, KEY)   the kept value ([] when none)
+    M = message(R, NAME, KEY)   the kept message: why a skipped
+                 dataset was skipped ("" when none, or when it was
+                 done)
     forget(R), forget(R, NAME), forget(R, NAME, KEYS)   drop entries
                  (every one, NAME's, NAME's of KEYS; empty KEYS drops
                  nothing)
@@ -275,6 +280,14 @@ The canonical text of an id: jsonencode, non-finite numbers as strings.
 ```
 
 </details>
+
+##### DatasetRuns.message
+
+```matlab
+m = message(obj, name, key)
+```
+
+The message kept with (NAME, KEY), whatever its id: why a dataset was skipped ("" for none, or when it was done).
 
 ##### DatasetRuns.run
 

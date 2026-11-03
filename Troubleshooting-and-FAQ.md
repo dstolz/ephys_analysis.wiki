@@ -166,7 +166,7 @@ The browser's full list of error and warning names is in [Errors and warnings](D
 | `Undefined function 'xregion'` | MATLAB older than R2023a |
 | The window opens off-screen or with odd settings | Close the app and reset its preferences: `AppPrefs.rmpref("EphysPipelineApp")`. That also forgets a kept Kilosort4 queue, the remembered folders and the table sorts |
 | Manual artifacts, probe, exclusions, bad channels or tags disappeared | They live in `<Name>_manifest.json` inside the recording folder. If the folder was copied without that file, the state stays behind with the old copy |
-| A config's project is not found after **Open config...** | The config names a project folder that is not on this computer. Set **Project root** on the Project tab and press **Scan**; **Run** and **Plan** need a scan of the config's own root |
+| A config's project is not found after **Open config...** | The config names a project folder that is not on this computer. Set **Project root** on the Project tab and press **Scan**; **Run pipeline** and **Show plan** need a scan of the config's own root |
 
 ## Copying sessions
 
@@ -227,7 +227,7 @@ The browser's full list of error and warning names is in [Errors and warnings](D
 
 **Which code and settings made this file?** Every output records its provenance: the code version (release, git commit, uncommitted changes), MATLAB, the machine and, for a pipeline run, the run's id and the whole config. Each run also writes a record, `pipeline_runs/<runId>_<name>.json`, under the output root (else the project root). See [Provenance and run records](Output-Files#provenance-and-run-records).
 
-**What is the difference between Plan and Dry run?** **Plan** only lists what would happen and writes nothing. **Dry run** runs every step in dry-run mode: nothing is written (no manifest, cache, behavior or output file), no artifact detection reads the recording, and each step reports what it would do. Sorting writes only the run's settings and script, into a `dryrun` folder, so you can check them.
+**What is the difference between Show plan and Rehearse (no files)?** **Show plan** only lists what would happen and writes nothing. **Rehearse (no files)** runs every step in dry-run mode: nothing is written (no manifest, cache, behavior or output file), no artifact detection reads the recording, and each step reports what it would do. Sorting writes only the run's settings and script, into a `dryrun` folder, so you can check them.
 
 **Why does sorting write a copy of the recording?** Kilosort4 sorts a `.bin` file, and a SpikeInterface sorter reads the same one. The Sorting step writes `<Name>.bin` with the artifact periods erased and, when one is set, the common reference subtracted, then sorts that file ([Sorting tab](Sorting-Tab#what-a-sorting-run-does)). Once sorted, only phy's trace view and the spike waveforms need it; the Clean up tab removes it.
 

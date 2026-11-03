@@ -29,6 +29,12 @@ drawings, and the choice is kept as a preference:
 - **Data-flow overview** (the default): only the steps and the data passing
   between them (see [Data-flow overview](#data-flow-overview)).
 
+**Direction** draws either view **Top to bottom** (the default) or **Left to
+right**, which suits a wide screen. It is kept as a preference, and **Save as
+HTML...** and **Open in Browser** write the direction shown. In a script:
+`PipelineDiagram.overview(cfg, [], Direction="horizontal")`, and the same
+option on `PipelineDiagram.detail`.
+
 **Hide unused** (also kept as a preference) leaves out what the working config does
 not use, in either view: disabled steps (the Artifacts step stays while its manual
 periods are read), stages and files switched off, arrows not read, and inputs
@@ -44,7 +50,9 @@ the drawing out ([below](#data-flow-overview)).
 Both are drawn by `PipelineDiagram`, which needs no app, so a script can
 write a config's diagram too:
 `writelines(PipelineDiagram.overview(cfg, []), "overview.html")`
-(`PipelineDiagram.detail(cfg, ds, Layout="steps")` for the other).
+(`PipelineDiagram.detail(cfg, ds, Layout="steps")` for the other). These draw
+what a config would do; to draw what was done to one dataset, see the manifest
+viewer's [Flow chart](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ManifestViewerApp.md#flow-chart).
 
 Either drawing sits in a frame you can zoom and pan. The buttons at its top
 right zoom out (**−**), back to actual size (the percentage shown), in
@@ -52,10 +60,10 @@ right zoom out (**−**), back to actual size (the percentage shown), in
 about the pointer, and dragging the diagram pans it (a drag never opens a
 box; a click still does). The overview opens fitted to the frame and
 follows it as the window resizes; Every parameter opens at 100% from the
-top. Once zoomed or panned, a view keeps its place until you close the app,
-even as the diagram is redrawn (on a config edit, or on leaving and coming
-back to the tab); each view, and each layout of Every parameter, keeps its
-own.
+top, or from the recording at the left edge when it runs left to right. Once zoomed or panned, a view
+keeps its place until you close the app, even as the diagram is redrawn (on a
+config edit, or on leaving and coming back to the tab); each view, each layout
+of Every parameter and each direction keeps its own.
 
 ![The Diagram tab, Every parameter view](images/app-diagram-tab.png)
 
@@ -268,10 +276,32 @@ or `Selection: all 4 dataset(s).` (none ticked).
 | Button | Does |
 | --- | --- |
 | **Validate config** | checks the config (`cfg.validate()`) and fills **Issues (Validate)**, one row per problem: **Step**, **Field**, **Severity**, **Message**. Errors stop a run; warnings do not. The project, source, parallel, probe and reference settings are always checked, a step's own only while it is enabled |
-| **Plan (writes nothing)** | fills the results table with `pipe.plan()`: what each step would do for each selected dataset ([The plan](#the-plan)) |
-| **Run pipeline** | validates, plans, then runs every enabled step in order over the selected datasets (`EphysPipeline.run`) |
-| **Dry run** | the same, writing nothing: each step reports what it would do in `dry run` rows. Sorting writes only its `settings.json` and `run_ks4.py`, into `kilosort4\dryrun` |
-| **Cancel** | stops the run at the next progress point ([Progress and results](#progress-and-results)) |
+| **Show plan** | fills the results table with `pipe.plan()`: what each step would do for each selected dataset ([The plan](#the-plan)). Nothing is run and nothing is written |
+| **Run pipeline** | validates, plans, asks "Run *steps* on *n* datasets?" (**Run**, **Show plan**, **Cancel**; its *Don't ask again* box is the preference `ConfirmRun`, and **Run → Ask before running** turns the question back on; `confirmRun`), then runs every enabled step in order over the selected datasets (`EphysPipeline.run`) |
+| **Rehearse (no files)** | not a plan: the steps do run, with `DryRun`, and write nothing; each reports what it would do in `dry run` rows. Sorting still writes its `settings.json` and `run_ks4.py` (into `kilosort4\dryrun`) and does not sort. No question is asked first |
+| **Cancel** | stops the run after the current dataset: the pipeline looks for the request at each progress report ([Progress and results](#progress-and-results)). The status line says "Canceling after the current dataset..." |
+
+A red banner at the top of the Steps panel says "Sorting is in dry-run mode"
+while the Sorting tab's **Dry run** box (`Sorting.DryRun`) is ticked: that box
+stays ticked from run to run, and a run with it ticked only writes the
+sorting run files. Closing the app during a run asks "A run is in progress
+(*step i/n*). Closing cancels it after the current dataset." (**Keep
+running** or **Cancel run and close**).
+
+A run that ends with datasets that failed shows "*k* of *n* datasets failed:"
+with each one's step and message, and **Show results** / **Show log** buttons
+(the Run tab's results table and its **Log**; `alertFailedDatasets`). A
+failure of an action (not a dataset) reads "Could not *action* on *dataset*.",
+the message, "Try: ..." and "Details: Run tab > Log" (`reportFailure`,
+`AppDialog.failure`, see the [source map](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipelineApp.md#source-map)); an action that needs a scanned
+project says the one message "No project is loaded. On the Project tab choose
+the folder that holds your recordings (the project root) and press Scan." with
+a **Go to Project tab** button (`alertNoProject`).
+
+**Double-click** a row of **Issues (Validate)** to go to the setting it is
+about: its tab is shown and the control scrolled into view, marked and
+focused (`issueTarget`, `openSetting`; an issue with no control of its own
+shows its tab).
 
 The tab also always shows a diagram of the run beside the progress bars
 ([The run diagram](#the-run-diagram)) and the computer's load under the Steps
@@ -288,7 +318,7 @@ alert. **Scan** and **Refresh metadata** are off while it runs.
 
 ## The plan
 
-**Plan** puts one row per step and dataset in the results table (one per
+**Show plan** puts one row per step and dataset in the results table (one per
 file for Signals; Export's is `export:nwb`): **Step**,
 **Dataset**, **Subject** and **Date** (the dataset's subject ID and the day it
 was recorded, added by the app), **Key**, **Output** (the file or folder the step writes),
@@ -530,7 +560,7 @@ every 2 s overwrites one small JSON file in its own temporary folder;
 together they use well under 1 % of one core. The app only reads that file
 on a 2 s timer, and not at all while another tab is showing, so a busy
 MATLAB never stops the sampling itself. The sampler starts the first time the
-Run tab is shown (also by **Validate config**, **Plan** and **Run pipeline**)
+Run tab is shown (also by **Validate config**, **Show plan** and **Run pipeline**)
 and runs until the app closes, which stops it (it also stops by itself when
 MATLAB exits) and it deletes its folder; if no sample comes for 15 s, the app
 starts a new one.

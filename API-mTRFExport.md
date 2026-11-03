@@ -18,9 +18,11 @@ trf = mTRFtrain(M{1}.stim, M{1}.resp, M{1}.fs, 1, 0, 400, 1e2);  % the toolbox f
 - [Method details](#method-details)
   - [mTRFExport.mTRFExport](#mtrfexportmtrfexport)
   - [mTRFExport.envelope](#mtrfexportenvelope)
+  - [mTRFExport.folds](#mtrfexportfolds)
   - [mTRFExport.hasMTRF](#mtrfexporthasmtrf)
   - [mTRFExport.lagSamples](#mtrfexportlagsamples)
   - [mTRFExport.lines](#mtrfexportlines)
+  - [mTRFExport.overlaps](#mtrfexportoverlaps)
   - [mTRFExport.package](#mtrfexportpackage)
   - [mTRFExport.pulses](#mtrfexportpulses)
   - [mTRFExport.requireMTRF](#mtrfexportrequiremtrf)
@@ -41,9 +43,11 @@ trf = mTRFtrain(M{1}.stim, M{1}.resp, M{1}.fs, 1, 0, 400, 1e2);  % the toolbox f
 | Method | Description |
 | --- | --- |
 | [`[y, FsOut] = envelope(x, FsIn, FsOut, opts)`](#mtrfexportenvelope) | The amplitude envelope of a signal (a sound, an AUX channel) at a low rate. |
+| [`F = folds(M, K, opts)`](#mtrfexportfolds) | A package's trials regrouped into cross-validation folds of consecutive trials. |
 | [`tf = hasMTRF()`](#mtrfexporthasmtrf) | True when the mTRF-Toolbox is on the MATLAB path. |
 | [`[t, s] = lagSamples(tmin, tmax, Fs)`](#mtrfexportlagsamples) | The lags a model fits, as the toolbox computes them. |
 | [`[X, names] = lines(events, names, Fs, N, opts)`](#mtrfexportlines) | Stimulus features from several digital lines, one column each. |
+| [`tf = overlaps(first, stop)`](#mtrfexportoverlaps) | Which trial windows overlap an earlier one. |
 | [`M = package(stim, resp, Fs, opts)`](#mtrfexportpackage) | The pair of cell arrays the toolbox takes, with their labels, checked. |
 | [`x = pulses(intervals, Fs, N, opts)`](#mtrfexportpulses) | One stimulus feature from a line's pulses: impulses or a boxcar. |
 | [`requireMTRF()`](#mtrfexportrequiremtrf) | Error with an install hint when the toolbox is missing. |
@@ -106,8 +110,12 @@ Source: [pipeline/@mTRFExport/mTRFExport.m](https://github.com/dstolz/ephys_anal
   - A package (package) holds stim, resp, fs and the labels of both
     sides, with each trial's place on the session (start, s on the
     continuous clock) so a model's predictions can be put back.
+  - The toolbox cross-validates by leaving one trial out. Trials of
+    neighboring windows share samples and drift, so folds (folds,
+    splitTrials) joins consecutive trials into blocks and keeps
+    overlapping trials in one fold; overlaps says which overlap.
 
-  See also sessionDataMTRF, epochMatrixMTRF, FieldTripExport, ChronuxDataset.
+  See also sessionDataMTRF, epochMatrixMTRF, splitTrials, FieldTripExport, ChronuxDataset.
 ```
 
 </details>
@@ -148,6 +156,51 @@ The amplitude envelope of a signal (a sound, an AUX channel) at a low rate.
   the loudness compression of Stevens 1955 that mTRFenvelope
   applies; 1 = none). Each column is centered first
   (Center=true): an AUX line's DC offset is not sound.
+```
+
+</details>
+
+##### mTRFExport.folds
+
+```matlab
+F = folds(M, K, opts)
+```
+
+A package's trials regrouped into cross-validation folds of consecutive trials.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `M` | `(1,1) struct` | *(required)* |  |
+| `K` | `double` | `Inf` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Blocked` | `(1,1) logical` | `true` |  |
+| `Seed` | `(1,1) double` | `0` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  F = mTRFExport.folds(M, K) returns M with its trials joined
+  into K cross-validation folds, one cell of F.stim and F.resp
+  per fold (mTRFcrossval leaves one cell out at a time).
+  splitTrials decides who goes together: blocks of trials
+  consecutive in time (M.start), and trials whose windows
+  overlap (start to start + rows/fs) always in one fold, so a
+  left-out fold never shares samples with the folds trained
+  on. K = Inf (the default) makes a fold of each group of
+  overlapping trials: leave-one-trial-out, with nothing joined
+  when no trials overlap (the trials come back in time
+  order). A fold of several trials is their rows one after
+  the other in time order; the toolbox builds its lags inside
+  a cell, so the samples after a joint (up to the model's
+  longest lag) see the trial before it: a little noise, no
+  leak between folds. A package without starts (M.start NaN)
+  is taken as trials in time order that do not overlap.
+  Options: Blocked (true; false deals the groups out to the
+  folds at random) and Seed, as splitTrials.
+  F.trialFold is each original trial's fold, F.trialinfo (a
+  table) each fold's trials, F.cfg.folds the split.
 ```
 
 </details>
@@ -213,6 +266,27 @@ Stimulus features from several digital lines, one column each.
   clock) returns [N x numel(NAMES)], column i = pulses(EV.(NAMES(i)),
   ...) with Kind= (one for all, or one per line). NAMES [] takes
   every line of EV, in its order.
+```
+
+</details>
+
+##### mTRFExport.overlaps
+
+```matlab
+tf = overlaps(first, stop)
+```
+
+Which trial windows overlap an earlier one.
+
+<details><summary>Help text</summary>
+
+```text
+  TF = mTRFExport.overlaps(FIRST, STOP) is true for each window
+  [FIRST, STOP) (columns, one unit: s, or samples with STOP =
+  last + 1) that starts before an earlier-starting window has
+  ended. TF is in the order given. Windows that only touch
+  (STOP equal to the next FIRST) do not overlap; 1 ns is
+  tolerated.
 ```
 
 </details>
@@ -345,10 +419,14 @@ A signal at another rate, t = 0 kept on the first sample.
   Toolbox's resample: a Kaiser-windowed anti-aliasing filter
   (n = 10, beta = 8: passband ripple under 1e-4, against the
   default beta = 5's 1e-3) whose half-length is 10 samples of
-  the lower rate, so the first and last 10 output samples are
-  filtered against zeros beyond the signal. Y is double, row j
-  at (j-1)/FS, ceil(nSamples*p/q) rows. FsOut = FsIn returns X
-  as double.
+  the lower rate. The toolbox's resample filters against zeros
+  beyond the signal, which pulls the first and last 10 output
+  samples toward 0 (16% of a 1 s epoch at 128 Hz): X is
+  mirrored past both ends first (padarray 'symmetric', by a
+  multiple of q input samples so that t = 0 stays on the first
+  sample) and the extra output cut away, so a constant stays
+  constant to its ends. Y is double, row j at (j-1)/FS,
+  ceil(nSamples*p/q) rows. FsOut = FsIn returns X as double.
 ```
 
 </details>

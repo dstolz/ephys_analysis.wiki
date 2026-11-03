@@ -103,7 +103,7 @@ With many recordings, two shortcuts save most of this. Tick **Auto approve when 
    - analysis is off, because it needs an analysis config saved from the [analysis app](Analysis-App);
    - export writes NWB files, which also need Python; leave it unticked for this tour.
 4. Press **Validate config**. The **Issues** table lists any problems. A warning that no output root is set (so outputs go next to each recording) is expected. Warnings don't block a run; errors do.
-5. Press **Plan (writes nothing)** to see what each step would do for each dataset.
+5. Press **Show plan** to see what each step would do for each dataset (it runs and writes nothing).
 6. Press **Run pipeline**. The bars show how far the run is, the **Log** gets a line for each event, and the diagram on the right shows the step under way.
 
 ![Run tab after the pipeline finished](images/app-run-results.png)

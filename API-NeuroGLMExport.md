@@ -22,11 +22,14 @@ P = NeuroGLMExport.predict(F, 1:5);                                      % the m
   - [NeuroGLMExport.designSpec](#neuroglmexportdesignspec)
   - [NeuroGLMExport.experiment](#neuroglmexportexperiment)
   - [NeuroGLMExport.fit](#neuroglmexportfit)
+  - [NeuroGLMExport.fitUnits](#neuroglmexportfitunits)
+  - [NeuroGLMExport.fitWorkers](#neuroglmexportfitworkers)
   - [NeuroGLMExport.hasMatRegress](#neuroglmexporthasmatregress)
   - [NeuroGLMExport.hasNeuroGLM](#neuroglmexporthasneuroglm)
   - [NeuroGLMExport.predict](#neuroglmexportpredict)
   - [NeuroGLMExport.requireMatRegress](#neuroglmexportrequirematregress)
   - [NeuroGLMExport.requireNeuroGLM](#neuroglmexportrequireneuroglm)
+  - [NeuroGLMExport.split](#neuroglmexportsplit)
 
 <!-- /toc -->
 
@@ -43,11 +46,14 @@ P = NeuroGLMExport.predict(F, 1:5);                                      % the m
 | [`dspec = designSpec(expt, opts)`](#neuroglmexportdesignspec) | A default neuroGLM design specification for one spike train. |
 | [`[expt, keep] = experiment(spans, opts)`](#neuroglmexportexperiment) | A neuroGLM experiment struct: trials cut over spans from whole-session data. |
 | [`F = fit(dspec, opts)`](#neuroglmexportfit) | Compile the design matrix and fit the Poisson GLM. |
+| [`fits = fitUnits(expt, units, opts)`](#neuroglmexportfitunits) | Fit and test one design per unit, on process workers or here; progress and cancel on the way. |
+| [`n = fitWorkers(dspec, trials, maxWorkers)`](#neuroglmexportfitworkers) | How many process workers can fit a design at once (0 = fit here), with the pool open. |
 | [`tf = hasMatRegress()`](#neuroglmexporthasmatregress) | True when neuroGLM's matRegress (glms, nlfuns packages) is on the path. |
 | [`tf = hasNeuroGLM()`](#neuroglmexporthasneuroglm) | True when neuroGLM's buildGLM and basisFactory packages are on the path. |
 | [`P = predict(F, trials)`](#neuroglmexportpredict) | The fitted model's rate on trials, one cell per trial. |
 | [`requireMatRegress()`](#neuroglmexportrequirematregress) | Error with a hint when matRegress or fminunc is missing. |
 | [`requireNeuroGLM()`](#neuroglmexportrequireneuroglm) | Error with an install hint when neuroGLM is missing. |
+| [`[train, test] = split(expt, opts)`](#neuroglmexportsplit) | The trials to fit and the trials to test on: a block of consecutive trials held out. |
 
 #### Non-public methods
 
@@ -55,8 +61,11 @@ P = NeuroGLMExport.predict(F, 1:5);                                      % the m
 | --- | --- | --- |
 | `checkTrial(expt, tr, k)` | private, Static | buildGLM.addTrial's checks, without growing the struct array. |
 | `d = describe(D, lab)` | private, Static |  |
+| `part = fitOne(expt, unit, design, trials, test, method, ridge)` | Hidden, Static | One unit of fitUnits, on a worker or here: the experiment (or its Constant) comes off the result, fitUnits puts it back. |
 | `[b, se, H, ev] = fitRidge(X, y, grid)` | private, Static | Poisson GLM with a ridge prior by fminunc, over a grid of precisions. |
+| `reportFit(opts, nDone, nU, part)` | private, Static | fitUnits' ProgressFcn and, with a finished unit PART, LogFcn. |
 | `[L, dL, H] = ridgeObjective(w, Xb, y, lam, pen)` | private, Static | Negative log posterior: glms.neglog.poisson + lam/2 \|\|w\|\|^2 (no prior on the bias). |
+| `w = windowRows(times, t0, tEnd)` | private, Static | A time vector sorted, and for each window [t0, tEnd) the rows that hold it. |
 
 #### Method details
 
@@ -96,6 +105,9 @@ Source: [pipeline/@NeuroGLMExport/NeuroGLMExport.m](https://github.com/dstolz/ep
                   prior)                -> F (weights, kernels,
                   bits per spike, dm, y)
     predict       the model's rate on any trials, per trial
+    split         the trials to fit and the trials to hold out: a block
+                  of consecutive trials, never one overlapping a fitted
+                  trial (splitTrials)
   sessionDataNeuroGLM (analysis/) feeds experiment from a sessionData
   struct (DatasetBrowser's B.Sessions).
 
@@ -124,7 +136,12 @@ Source: [pipeline/@NeuroGLMExport/NeuroGLMExport.m](https://github.com/dstolz/ep
   - Continuous signals are resampled to the bin rate (1000 / BinMs Hz,
     resample of the Signal Processing Toolbox when the rates differ)
     and cut so that row k of a trial is the bin starting at
-    (k-1) * BinMs; trials running off a signal are dropped.
+    (k-1) * BinMs; trials running off a signal are dropped. With a
+    continuous signal each trial's start is snapped once to that bin
+    grid, round(start * fsBin) / fsBin (fsBin = 1000 / BinMs Hz), so
+    the spikes and events are binned from the same edge as the
+    signal's rows (else they would sit up to half a bin apart); the
+    snapped span is expt.trial(k).span. Without one the start is kept.
   - Variable labels are MATLAB field names (matlab.lang.makeValidName,
     made unique); the callers keep the original names in expt.param.
 
@@ -153,8 +170,9 @@ A default neuroGLM design specification for one spike train.
 | `NBases` | `(1,1) double` | `8` | `mustBeInteger, mustBePositive` |
 | `Shape` | `(1,1) string` | `"raised cosine"` | `mustBeMember(opts.Shape, ["raised cosine" "boxcar"])` |
 | `Acausal` | `string` | `string.empty` |  |
-| `GroupBy` | `(1,1) string` | `""` |  |
-| `GroupEvents` | `string` | `string.empty` |  |
+| `AcausalMs` | `double` | `[]` |  |
+| `GroupBy` | `string` | `string.empty` |  |
+| `GroupEvents` |  | `string.empty` |  |
 | `History` | `(1,1) logical` | `true` |  |
 | `HistoryMs` | `(1,1) double` | `200` | `mustBePositive` |
 | `HistoryBases` | `(1,1) double` | `10` | `mustBeInteger, mustBePositive` |
@@ -173,14 +191,20 @@ A default neuroGLM design specification for one spike train.
     NBases       raised cosines per kernel (8)
     Shape        "raised cosine" (default) | "boxcar"
     Acausal      timing variables whose kernel also precedes
-                 the event: it spans [-KernelMs, KernelMs]
+                 the event: it spans [-AcausalMs, KernelMs]
                  (none); e.g. a response the animal makes
+    AcausalMs    an acausal kernel's reach before the event, ms
+                 (KernelMs); its raised cosines keep their width
     GroupBy      a value variable: the events in GroupEvents
                  get one kernel per distinct value, included
                  only on the trials with that value (""); e.g.
                  "group" for the browser's trial groups, as
-                 the paper's coherence-dependent kernels
-    GroupEvents  the events split by GroupBy (Events)
+                 the paper's coherence-dependent kernels. A
+                 value of "" gets no kernel. Several variables
+                 split different events
+    GroupEvents  the events split by GroupBy (Events); with
+                 several GroupBy, a cell of them, one per
+                 variable. An event takes one split
     History      a spike-history filter on the response (true)
     HistoryMs    its reach, ms (200)
     HistoryBases raised cosines, log-stretched (10)
@@ -189,7 +213,8 @@ A default neuroGLM design specification for one spike train.
     Continuous   the continuous variables as instantaneous
                  covariates (all registered)
   The design is dspec.covar; dspec.response holds the label
-  fit regresses on, dspec.groupLevels the GroupBy values.
+  fit regresses on, dspec.groupBy the variables and
+  dspec.groupLevels their values, a cell with one per variable.
   Kernels: covariate label = the event label; grouped kernels
   "<event>__<value>"; history "hist"; coupling "coupling_<label>".
 ```
@@ -247,7 +272,8 @@ A neuroGLM experiment struct: trials cut over spans from whole-session data.
   keep marks the rows of spans that became trials (a trial is
   dropped only when a continuous signal does not cover it, or
   its duration is shorter than one bin). expt.trial(k) also
-  carries span (its [start stop] s on the continuous clock).
+  carries span (its [start stop] s on the continuous clock; the
+  start snapped to the bin grid when Continuous is given).
 ```
 
 </details>
@@ -327,6 +353,88 @@ Compile the design matrix and fit the Poisson GLM.
 
 </details>
 
+##### NeuroGLMExport.fitUnits
+
+```matlab
+fits = fitUnits(expt, units, opts)
+```
+
+Fit and test one design per unit, on process workers or here; progress and cancel on the way.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `expt` | `(1,1) struct` | *(required)* |  |
+| `units` | `table` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Design` | `cell` | `{}` |  |
+| `Trials` | `double` | `[]` |  |
+| `Test` | `double` | `[]` |  |
+| `Method` | `(1,1) string` | `"glmfit"` |  |
+| `Ridge` |  | `1` |  |
+| `Workers` | `(1,1) double` | `0` | `mustBeInteger, mustBeNonnegative` |
+| `ProgressFcn` |  | `[]` |  |
+| `LogFcn` |  | `[]` |  |
+| `CheckFcn` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  fits = NeuroGLMExport.fitUnits(expt, units, Design=, Trials=, Test=, Method=, Ridge=, Workers=, ...)
+  units: a table with a row per unit to fit, its spike train's
+  label in the column variable (sessionDataNeuroGLM's
+  info.units). fits has one element per row, in that order:
+  unit (the row), dspec, F (fit), P (predict on Test).
+  Options
+    Design       designSpec's options, a name-value cell ({})
+    Trials       the trials fitted (all)
+    Test         the trials predicted (Trials)
+    Method, Ridge   as fit
+    Workers      process workers fitting at once, as fitWorkers
+                 allows (0: one unit after the other, here)
+    ProgressFcn  ProgressFcn(fraction, message) at the start
+                 and after each unit ([] = none)
+    LogFcn       LogFcn(message), a unit's line as it finishes
+                 ([] = none)
+    CheckFcn     called between units and, with workers, four
+                 times a second; its error stops the workers
+                 and is raised here ([] = none)
+```
+
+</details>
+
+##### NeuroGLMExport.fitWorkers
+
+```matlab
+n = fitWorkers(dspec, trials, maxWorkers)
+```
+
+How many process workers can fit a design at once (0 = fit here), with the pool open.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `dspec` | `(1,1) struct` | *(required)* |  |
+| `trials` | `double` | *(required)* |  |
+| `maxWorkers` | `(1,1) double` | *(required)* | `mustBeInteger, mustBeNonnegative` |
+
+<details><summary>Help text</summary>
+
+```text
+  n = NeuroGLMExport.fitWorkers(dspec, trials, maxWorkers) for
+  fitUnits, each worker fitting dspec on trials.
+  The open process pool is used, else one is started. A worker
+  holds about 4 full design matrices (bins x columns doubles)
+  and the experiment, and 10% of the available memory or 2 GB
+  stays free: n = min(what fits, maxWorkers, the pool's size,
+  which is at most the Processes profile's NumWorkers).
+  n is 0 for maxWorkers < 2 and, with the warning
+  NeuroGLMExport:SerialFit, when fewer than two workers can be
+  had (memory, no Parallel Computing Toolbox, no process pool).
+```
+
+</details>
+
 ##### NeuroGLMExport.hasMatRegress
 
 ```matlab
@@ -386,3 +494,40 @@ requireNeuroGLM()
 ```
 
 Error with an install hint when neuroGLM is missing.
+
+##### NeuroGLMExport.split
+
+```matlab
+[train, test] = split(expt, opts)
+```
+
+The trials to fit and the trials to test on: a block of consecutive trials held out.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `expt` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `TestFraction` | `(1,1) double` | `0.2` | `mustBeNonnegative, mustBeLessThan(opts.TestFraction, 1)` |
+| `Blocked` | `(1,1) logical` | `true` |  |
+| `Seed` | `(1,1) double` | `0` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [TRAIN, TEST] = NeuroGLMExport.split(expt, TestFraction=0.2)
+  returns the indices into expt.trial of the trials to fit
+  and of those to predict (fit's Trials, predict's trials),
+  by splitTrials on the trials' spans: the held-out trials
+  are the last block of the session holding about TestFraction
+  of them, not trials picked from all over it, because trials
+  next to each other share drift and spike history, and
+  trials whose spans overlap are never split between the
+  two (Blocked=false picks groups at random instead, with Seed).
+  TestFraction 0 holds nothing out: TEST is TRAIN. So it is
+  for a single trial, or trials that all overlap, with the
+  warning NeuroGLMExport:NoHoldOut.
+```
+
+</details>
