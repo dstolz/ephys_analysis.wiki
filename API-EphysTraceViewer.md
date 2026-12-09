@@ -366,7 +366,8 @@ Source: [pipeline/EphysTraceViewer.m](https://github.com/dstolz/ephys_analysis/b
                                   the voltage; Shift: scroll the lanes
     handleKey(key, mods)          arrows: pan time / scale voltage;
                                   Shift+arrows: zoom time / scroll lanes;
-                                  PageUp/Down: a window; Home/End;
+                                  Ctrl+left/right, PageUp/Down, p/n:
+                                  a window; Home/End; +/-: voltage;
                                   a: auto scale; r: reset
     beginDrag / dragTo / endDrag  drag to pan time (and lanes)
     seekOverview(t)               center the view on T (overview strip)

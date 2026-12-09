@@ -454,6 +454,9 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `ReviewISIAxes` | `matlab.ui.control.UIAxes` | the selected unit's inter-spike intervals |
 | `ReviewACGAxes` | `matlab.ui.control.UIAxes` | the selected unit's autocorrelogram |
 | `ReviewUnitShankAxes` | `matlab.ui.control.UIAxes` | the selected unit's spikes on its shank |
+| `ReviewShankGrid` | `matlab.ui.container.GridLayout` | holds the Shanks toggles (syncReviewShanks) |
+| `ReviewShankButtons` | `matlab.ui.control.StateButton` | one per shank of the sort, in its color: the units shown |
+| `ReviewShankAllButton` | `matlab.ui.control.Button` | All, after them (two shanks or more): every shank shown |
 | `ReviewWaveModeDropDown` | `matlab.ui.control.DropDown` | waveform inset on the timing plots: off \| mean \| sample \| both |
 | `ReviewWaveLocDropDown` | `matlab.ui.control.DropDown` | where it sits: N NE E SE S SW W NW C |
 | `ReviewWaveScaleSpinner` | `matlab.ui.control.Spinner` | its size, a factor |
@@ -710,6 +713,7 @@ UI handles are listed by name; their types are `matlab.ui.*` components. State p
 | `ReviewDatasetRows` | `(1,:) double` = `zeros(1, 0)` | the dataset (index into Project.Datasets) of each row of ReviewDatasetTable.Data |
 | `ReviewDatasetStats` | `struct` = `struct('key', {}, 'folder', {}, 'cells', {}, 'sorts', {}, 'list', {}, 'choice', {})` | What the Datasets table shows of each dataset's sort, by dataset key, read once and again only when asked (refreshReviewDatasets). list: the dataset's sorts (reviewSorts); choice: the folder of the one its Sort cell picked for review ("" = the one in use). |
 | `ReviewSpikeWaves` | = `struct([])` | the last unit's spikes read for the shank plot (renderReviewUnitShank) |
+| `ReviewShankKey` | `(1,1) string` = `""` | the probe file and shanks the Shanks row is for: the same keeps its selection (syncReviewShanks) |
 | `EpsychMetaCache` | = `[]` | Epsych2 session summaries for the Project table's Behavior column, by file (epsychSessionMeta, read again when the file changes; refreshDatasetsTable). |
 
 **Synthetic tab state (in memory)**

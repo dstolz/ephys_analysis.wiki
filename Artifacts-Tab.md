@@ -369,22 +369,30 @@ black. Removed samples stay red. Without a probe the row says *no probe*. The pr
 rows, as for sorting: recording channel `c` sits at the site whose `chanMap`
 value is `c − 1`
 ([`EphysDataset.channelLayout`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#probe-layout)). The detectors
-treat every channel alike, so the order only changes the display. Changing the
-active dataset, assigning it a probe, or, for a dataset without one, changing
-the default probe (an edit, or an opened config) resets the checkbox to its
-default and shows every shank again.
+treat every channel alike, so the order only changes the display. When the
+active dataset changes to one on the same probe file, the checkbox keeps its
+value and the **Shanks** buttons their selection (with the same shanks). A
+different probe (another dataset's, one assigned to the dataset, or, for a
+dataset without one, a change of the default probe: an edit, or an opened
+config) resets the checkbox to its default and shows every shank again.
 
-**Scaling and stepping.** The plot's x axis is recording time (s). Keep the pointer over the plot (**?** lists these too):
+**Scaling and stepping.** The plot's x axis is recording time (s). Keep the
+pointer over the plot (**?** lists these too). The keys and the wheel do
+what they do on the [Visualize](Visualize-Tab#visualize) plot wherever both plots have
+the action; PgDn / PgUp, N / P and Home / End step through the artifacts
+here, through the recording there.
 
 | Input | Does |
 | --- | --- |
 | wheel (or Shift+wheel) | zoom time about the pointer |
 | Ctrl+wheel (or Ctrl+Shift+wheel) | scale the voltage |
-| drag, ← / → | pan time |
+| drag, ← / → | pan time (the arrows a quarter of the view) |
+| Ctrl+← / Ctrl+→ | pan time by a whole view |
 | Shift+← / Shift+→ | zoom time out / in |
 | ↑ / ↓, + / − | scale the voltage up / down |
 | PgDn or N, PgUp or P | next / previous artifact (with Shift, ten on); on a stretch, the next / previous stretch |
 | End, Home | last / first artifact; on a stretch, the recording's end / start |
+| A | auto scale: the voltage at the Scale fit again, the time zoom kept (from *Manual*, *Fit the artifact*) |
 | S, **Shade artifacts** | shading on / off |
 | I | **ICA** flips between *Original (no ICA)* and the ICA view shown before it |
 | R, **Reset view** | show the whole window at the Scale fit |

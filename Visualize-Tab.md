@@ -184,7 +184,8 @@ would fall on one pixel column are drawn once.
 
 **Interaction.** The **?** button at the right end of the toolbar opens a
 small window listing these; it can stay open beside the plot. With the pointer
-over the plot:
+over the plot (as on the [Artifacts tab's plot](Artifacts-Tab#artifacts) wherever both
+plots have the action):
 
 | Input | Action |
 | --- | --- |
@@ -194,11 +195,12 @@ over the plot:
 | drag | pan time and lanes |
 | ← / → | pan a quarter window; Ctrl: a whole window |
 | Shift+← / → | zoom time out / in |
-| Page Up / Page Down | a whole window |
+| Page Up / Page Down, P / N | the previous / next window |
 | ↑ / ↓, + / − | scale the voltage |
 | Shift+↑ / ↓ | scroll the lanes |
 | Home / End | the recording's start / end |
 | A, R | auto scale; reset the view (2 s from the current start, top lane, auto scale) |
+| S | shading on / off (**Shade artifact periods**) |
 
 The toolbar above the plot does the same with buttons (**< Page**, **Page >**,
 **Zoom in / out**, **Taller / Shorter**, **Auto scale**, **Reset view**). The

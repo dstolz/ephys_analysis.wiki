@@ -110,6 +110,16 @@ dataset whose name does not match `Project.NamePattern`, is read with
   order ([Sorted tables](App-Overview#sorted-tables)). Rows are matched to units by the
   cluster id, so a click, a note and the selected row reach the right unit
   in any order.
+- **Shanks** (the row above the table): a button per shank of the sort, as
+  the Artifacts plot's **Shanks** row, in the same shank colors. Click one to
+  hide or show its shank's units in the units table, the units-per-shank,
+  firing-rate and amplitude plots (the last one shown stays on; the plots'
+  subtitles say *on shank 1*). With two shanks or more, **All** shows every
+  shank again. The Summary still counts every unit. A focused unit on a
+  shank you hide is let go. The row keeps its selection when the next sort
+  shown has the same shanks and its dataset the same probe file (its own,
+  else the config's default probe); a different probe shows every shank
+  again.
 - **Good-unit criteria** (above the table): ISI ratio <, Presence >, Cutoff <,
   SNR >, Drift <, Rate > (blank = not applied), the config's
   `Sorting.Quality` (default 0.5, 0.9 and 0.1 for the first three, the
@@ -134,7 +144,9 @@ dataset whose name does not match `Project.NamePattern`, is read with
   line marks the unit's mean firing rate, the level of no correlation); both
   ask for a unit when none is selected. Below them, amplitude vs time (at
   most 30,000 spikes, over the sorted time). Under the unit on its shank,
-  smaller: units per shank and firing rate per unit.
+  smaller: units per shank (each shank's number in its color) and firing
+  rate per unit (each bar in its shank's color). The shank colors are the
+  Artifacts plot's and Visualize's *By shank*.
 - **Waveform on plots** (the row above the interval and autocorrelogram
   plots): lays the selected unit's waveform on its peak channel over the
   interval, autocorrelogram and amplitude plots, in a box over a pale ground.
@@ -166,6 +178,8 @@ dataset whose name does not match `Project.NamePattern`, is read with
     `bin_scale`).
   - A unit's spikes are read once. Changing Spikes, Mean or the band redraws
     without reading again; changing the count reads again.
+  - Spikes, the count, Mean ± and the band are kept between sessions
+    (preference `ReviewShankOptions`).
   - When the `.bin` is not there (a Clean up removed it, or its disk is not
     connected), the unit's template is drawn in its place. The subtitle says
     so, and the status bar names the file.
