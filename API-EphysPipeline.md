@@ -51,6 +51,7 @@ Only the selected datasets are then refreshed (`EphysProject.refresh(Datasets=Da
 | `Results` | table `Step`, `Dataset`, `Status`, `Message`, `Output`, `Seconds`; accumulates until `reset()` |
 | `LaunchedRuns` | background Kilosort4 runs: `Name`, `statusFile`, `resultsDir` (the run's `kilosort4` folder, which identifies the dataset), `logFile`, `logPos`, `done`, `device`, `started` (`NaT` while queued), `queued` — the shape the GUI's monitor consumes (`EphysPipeline.emptyRuns()`) |
 | `SortingWaiting` | how many datasets the sorting step has still to start (or, with `QueueFcn`, to hand over) |
+| `LockedDatasets` | the datasets of the running `run()` whose run lock ([`RunLock`](API-RunLock)) this pipeline holds; the others are in use by another session and skipped by the steps that write |
 | `Provenance` | what this pipeline's outputs record (`provenance()`); `[]` until made and after the config changes |
 | `RunRecordFile`, `ScriptFile` | the run record and the pipeline script the last `run()` wrote (`""` when none) |
 | `Transfer`, `TransferFcn`, `TransferWait` | the [`OutputTransfer`](API-OutputTransfer) copying the last `run()`'s outputs elsewhere (`[]` when `Transfer.Enabled` is off, for a dry run, and until the run has an output to copy); `TransferFcn(X)` is called with it as it is made, so a caller can follow it; `TransferWait` (default `true`) makes `run()` wait for the copies at the end |
@@ -83,11 +84,15 @@ R = pipe.run(DryRun=true);
 
 Errors on one dataset are recorded as an `error` row and the run continues with the next dataset. An error that escapes a step stops the run: the run record says `failed`, and the error is rethrown.
 
+Before the first step that writes outputs, `run` takes the run lock of every selected dataset ([`RunLock`](API-RunLock), `LockedDatasets`) and gives them up at the end. A dataset another session holds is not locked, and the steps that write (sorting, signals, spikes, export) skip it: the plan lists it as `skip: in use by another session` (`pipe.inUse(d)` says why).
+
 ### Provenance, run records and the saved script
 
-Every file a run writes records the code version, MATLAB, host, user, the config and the run's id: `pipe.provenance()` (`ephysProvenance`), passed to each writer as `Provenance=` and stored in the file's `conversion` / `export` struct or JSON. When the run ends — finished, canceled or failed; not a dry run — `pipe.writeRunRecord(...)` writes `<OutputRoot or Root>/pipeline_runs/<runId>_<name>.json` (schema `ephys-pipeline-run/1`: the outcome, the steps, the datasets, the background runs, the script, the provenance, the config and every `Results` row) and `RunRecordFile` names it. A record that cannot be written warns `EphysPipeline:RunRecord`. A step method called on its own records the config but no run id, and writes no record. See [Run records](File-Formats#run-records).
+Every file a run writes records the code version, MATLAB, host, user, the config and the run's id: `pipe.provenance()` (`ephysProvenance`), passed to each writer as `Provenance=` and stored in the file's `conversion` / `export` struct or JSON. When the run ends — finished, canceled or failed; not a dry run — `pipe.writeRunRecord(...)` writes `<OutputRoot or Root>/pipeline_runs/<runId>_<name>.json` (schema `ephys-pipeline-run/1`: the outcome, the steps, the datasets with their tags and [variables](API-DatasetVariables), the background runs, the script, the lab database records the run wrote (`labEvents`), the provenance, the config and every `Results` row) and `RunRecordFile` names it. A record that cannot be written warns `EphysPipeline:RunRecord`. A step method called on its own records the config but no run id, and writes no record. See [Run records](File-Formats#run-records).
 
 With `Project.SaveScript` on (the default), `run` first calls `pipe.writeScript(steps)`, which saves the config's standalone script ([`EphysPipelineScript.standalone`](API-EphysPipelineScript), every setting written out) as `<Root>/pipeline_<name>.m` (`EphysPipeline.scriptFileFor(root, name)`). Its header names the run and, when the run ran only some steps, which. Each run replaces the script the previous run saved (`EphysPipeline.isSavedScript` finds the `ScriptMarker` line); a file of that name no run saved is left alone with the warning `EphysPipeline:ScriptExists`, and a script that cannot be written warns `EphysPipeline:Script`. `ScriptFile` names the file.
+
+With the [lab database](Lab-Database) turned on, every step that writes a file (a step that failed or was canceled too) is recorded on this computer as it goes, and nothing is sent while the run goes. At the end of a run (not a dry run) `run` sends what waits, for 10 s at most, and logs how many records were sent; the rest goes later. A `Transfer` move then checks every copy by SHA-256 and removes a source only once its copy is recorded. With the database off, nothing of this happens.
 
 ### Step methods
 
@@ -121,7 +126,7 @@ With `Sorting.Execution = "background"`, at most `Sorting.MaxConcurrent` runs go
 [ok, match, iv] = EphysPipeline.cachedDetection(cfg, d);      % does the cache hold what cfg detects? (reads no recording)
 ```
 
-`artifactIntervalsFor` returns the manual periods plus, when `Artifacts.Enabled`, the automatic detection, with the bounds moved by hand on the Artifacts tab (`d.ArtifactAdjustments`) applied on every call. The automatic detection alone is cached in `<outputFolder>/<Name>_artifacts.json` (`EphysPipeline.artifactsFile(d)`) when `CacheIntervals` is on, and kept for the rest of the run either way. Its fingerprint, `EphysPipeline.artifactFingerprint(acfg, d)` of the dataset `ArtifactConfig` a config detects with (`EphysPipeline.detectionConfig(cfg)`), covers the cache schema, the detector settings (not the fill), the channels the common reference is taken over (settled first by `EphysDataset.prepareReference`), `ExcludeChannels`, the recording's file list and its sample count. `source` is `"computed"`, `"cache"`, `"reused"` (detected earlier in this run), the manual-only note when detection is off, or, from `artifactIntervalsForStep(d, false)`, `"manual"`. `artifactIntervalsForStep(d, false)` skips the automatic ones, which is how `ApplyToSorting` / `ApplyToSpikes` / `ApplyToSignals` are honoured. `cachedDetection` writes, detects and changes nothing; `ok` is false when the answer needs the recording (detection off, a common reference whose left-out channels are not settled yet, or an unknown sample count). Without `report`, a detection reports as the `artifacts` step on dataset 1 of 1; the sorting, signals and spikes steps pass one so a detection they trigger fills the first part of their own progress. The log line gives the share of the recording the intervals cover, with a warning past `EphysDataset.MaxSilencedFraction`, the share at which sorting refuses to run. `reset()` forgets the run's detections.
+`artifactIntervalsFor` returns the manual periods plus, when `Artifacts.Enabled`, the automatic detection, with the bounds moved by hand on the Artifacts tab (`d.ArtifactAdjustments`) applied on every call. The automatic detection alone is cached in `<outputFolder>/<Name>_artifacts.json` (`EphysPipeline.artifactsFile(d)`) when `CacheIntervals` is on, and kept for the rest of the run either way. Its fingerprint, `EphysPipeline.artifactFingerprint(acfg, d)` of the dataset `ArtifactConfig` a config detects with (`EphysPipeline.detectionConfig(cfg)`), covers the cache schema, the detector settings (not the fill), the channels the common reference is taken over (settled first by `EphysDataset.prepareReference`), `ExcludeChannels`, the recording's file list and its sample count. `source` is `"computed"`, `"cache"`, `"reused"` (detected earlier in this run), the manual-only note when detection is off, or, from `artifactIntervalsForStep(d, false)`, `"manual"`. `artifactIntervalsForStep(d, false)` skips the automatic ones, which is how `ApplyToSorting` / `ApplyToSpikes` / `ApplyToSignals` are honored. `cachedDetection` writes, detects and changes nothing; `ok` is false when the answer needs the recording (detection off, a common reference whose left-out channels are not settled yet, or an unknown sample count). Without `report`, a detection reports as the `artifacts` step on dataset 1 of 1; the sorting, signals and spikes steps pass one so a detection they trigger fills the first part of their own progress. The log line gives the share of the recording the intervals cover, with a warning past `EphysDataset.MaxSilencedFraction`, the share at which sorting refuses to run. `reset()` forgets the run's detections.
 
 ## Progress, logging and canceling
 
@@ -170,8 +175,6 @@ The number of chunks in flight comes from free memory (about five copies of a ch
 | warning `EphysPipeline:RunRecord`, `EphysPipeline:Script`, `EphysPipeline:ScriptExists` | the run record or the script could not be written; a file of the script's name that no run saved is left alone |
 | warning `EphysPipeline:runExport:NoUnitQuality` | a sort's quality metrics could not be computed; its units are exported without them |
 
-Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysPipeline.m), [`test_PipelineScriptSave.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_PipelineScriptSave.m), [`test_Provenance.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_Provenance.m) and [`test_SortingConcurrency.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_SortingConcurrency.m).
-
 ## Reference
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/EphysPipeline.m)
@@ -205,6 +208,8 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | `Detections` | = `[]` | Access=private | Automatic artifact detections of this run (artifactIntervalsFor), by dataset folder and fingerprint, so the steps that need them detect once even with Artifacts.CacheIntervals off. reset() empties it. |
 | `TransferStep` | `(1,1) logical` = `false` | Access=private | Inside run() with Transfer.When "step": each result row's outputs are queued for the transfer as the row is recorded (addResult). |
 | `TransferTick` | = `[]` | Access=private | when progress() last polled the transfer |
+| `SortPoll` | = `[]` | Access=private | While runSorting (Artifacts=true) holds prepared runs for a slot: |
+| `SortPollTick` | = `[]` | Access=private |  |
 
 #### Constructor
 
@@ -224,6 +229,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`[iv, source] = artifactIntervalsFor(obj, d, report)`](#ephyspipelineartifactintervalsfor) | Artifact intervals for D: the manual periods plus the automatic detection. |
 | [`[iv, source] = artifactIntervalsForStep(obj, d, applyAuto, report)`](#ephyspipelineartifactintervalsforstep) | Manual + (optionally cached auto) intervals. |
 | [`cancel(obj)`](#ephyspipelinecancel) | Stop at the next progress notification. |
+| [`captureFailure(obj, step, dataset, status, message, seconds)`](#ephyspipelinecapturefailure) | A step that failed on DATASET, or was canceled while it ran, for the lab database. |
 | [`checkBehavior(obj, opts)`](#ephyspipelinecheckbehavior) | Associate Epsych2 session files (see matchEpsychSession). |
 | [`checkProbes(obj, opts)`](#ephyspipelinecheckprobes) | Check each dataset's probe against its channel count. |
 | [`T = checkRun(obj, opts)`](#ephyspipelinecheckrun) | The checks run() makes before any step: validate, then plan. |
@@ -239,7 +245,7 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`P = pairTrialsFor(obj, d, k, n)`](#ephyspipelinepairtrialsfor) | Pair D's trials, record the result, report it. |
 | [`T = plan(obj, opts)`](#ephyspipelineplan) | What a run would do, per step and dataset, without writing anything. |
 | [`pollTransfer(obj)`](#ephyspipelinepolltransfer) | Advance the run's output transfer (twice a second at most). |
-| [`worked = prepareWCARFor(obj, d, report, span)`](#ephyspipelinepreparewcarfor) | Dataset D's weighted CAR state (Reference.Mode "wcar") before a step reads it. |
+| [`worked = prepareICAFor(obj, d, report, span)`](#ephyspipelineprepareicafor) | Dataset D's ICA model and components (ICA.Enabled) before a step reads it. |
 | [`[f, source] = probeFor(obj, d)`](#ephyspipelineprobefor) | The probe file dataset D is sorted with. |
 | [`progress(obj, step, dataset, index, count, done, total, message)`](#ephyspipelineprogress) | Notify ProgressFcn; throws EphysPipeline:Canceled after cancel(). |
 | [`p = provenance(obj)`](#ephyspipelineprovenance) | What the outputs of this pipeline record (ephysProvenance). |
@@ -268,22 +274,38 @@ Tested by [`test_EphysPipeline.m`](https://github.com/dstolz/ephys_analysis/blob
 | [`applyConfigToDatasets(cfg, P)`](#ephyspipelineapplyconfigtodatasets) | Push the config's shared settings onto every dataset. |
 | [`[fp, referenced] = artifactFingerprint(acfg, d)`](#ephyspipelineartifactfingerprint) | What decides dataset D's automatic artifact detection, as JSON text. |
 | [`f = artifactsFile(d)`](#ephyspipelineartifactsfile) | The artifact cache of dataset D: &lt;outputFolder&gt;/&lt;Name&gt;_artifacts.json. |
+| [`T = assignLocalReferenceDefaults(datasets, probeSection, referenceSection, opts)`](#ephyspipelineassignlocalreferencedefaults) | Give each dataset without a local reference its probe's default. |
 | [`T = assignProbeRules(datasets, subjects, probes, opts)`](#ephyspipelineassignproberules) | Assign each dataset without a probe the probe of its matching rule. |
-| [`[ok, match, iv] = cachedDetection(cfg, d)`](#ephyspipelinecacheddetection) | Whether dataset D's artifact cache holds what CFG detects, without detecting. |
+| [`[ok, match, iv, summary] = cachedDetection(cfg, d, opts)`](#ephyspipelinecacheddetection) | Whether dataset D's artifact cache holds what CFG detects, without detecting. |
 | [`h = configHash(c, step, d)`](#ephyspipelineconfighash) | A hash of the config options the output of STEP is made with, for dataset D. |
 | [`acfg = detectionConfig(cfg)`](#ephyspipelinedetectionconfig) | The dataset ArtifactConfig CFG detects artifacts with. |
 | [`T = emptyResults()`](#ephyspipelineemptyresults) |  |
 | [`s = emptyRuns()`](#ephyspipelineemptyruns) | 0x0 struct array in the shape of LaunchedRuns. |
+| [`t = icaChoiceText(d)`](#ephyspipelineicachoicetext) | The ICA components dataset D's reads take out, and who chose them, in words. |
 | [`tf = isSavedScript(file)`](#ephyspipelineissavedscript) | Whether FILE is a script writeScript saved. |
+| [`[M, pf, why, has] = localReferenceDefault(d, probeSection, referenceSection)`](#ephyspipelinelocalreferencedefault) | The local reference map dataset D would take from its probe's default. |
+| [`key = localReferenceKey(d, probe, top)`](#ephyspipelinelocalreferencekey) | Each channel of dataset D as a chanMap value of PROBE. |
 | [`[write, status, message, state] = outputDecision(c, step, d, overwrite, overwriteStale)`](#ephyspipelineoutputdecision) | What to do with an output that is already there. |
+| [`tf = overlapSorting(cfg, steps)`](#ephyspipelineoverlapsorting) | Whether run() sorts each dataset as soon as its artifacts are found. |
 | [`[probe, rule] = probeRule(d, subjects, probes)`](#ephyspipelineproberule) | The probe of the first rule whose subject pattern matches dataset D. |
 | [`[st, note] = probeStatus(probe, d)`](#ephyspipelineprobestatus) | How the probe file PROBE fits dataset D, and a note. |
 | [`note = repointMovedSort(d, folder, newFolder)`](#ephyspipelinerepointmovedsort) | A moved sort folder stays dataset D's sorted output. |
+| [`requireICA(d)`](#ephyspipelinerequireica) | Stop when dataset D's recording must not be read for ICA denoising. |
 | [`[f, source] = resolveProbe(c, d)`](#ephyspipelineresolveprobe) | probeFor from a config's Probe section C, without a pipeline. |
 | [`T = restateResult(T, step, dataset, output, status, message, addSeconds)`](#ephyspipelinerestateresult) | A Results table with one row restated. |
 | [`file = scriptFileFor(root, name)`](#ephyspipelinescriptfilefor) | Where a run saves its script: &lt;ROOT&gt;/pipeline_&lt;NAME&gt;.m. |
+| [`[write, status, message, prov] = signalsDecision(c, d, exists, prov)`](#ephyspipelinesignalsdecision) | Which of the Signals step's files a run writes for dataset D. |
 | [`run = sortRun(name, res, opts)`](#ephyspipelinesortrun) | The LaunchedRuns element for a run launchSorting started. |
 | [`key = transferKey(d)`](#ephyspipelinetransferkey) | The folder below Transfer.Destination that dataset D's outputs go to. |
+
+#### Non-public methods
+
+| Method | Access | Description |
+| --- | --- | --- |
+| `artifactsOf(obj, d, k, n, dryRun)` | private | The artifacts step on one dataset, D (K of N), and its result row. |
+| `L = labEvents(ds, runId)` | Hidden, Static | The records run RUNID wrote in datasets DS: name, kind, event_id (a cell row of structs). |
+| `pollHeldSorts(obj)` | private | Start the sorting runs held for a slot (every 2 s at most). |
+| `stopSortPoll(obj)` | private | Stop starting held sorting runs from progress() (runSorting's cleanup). |
 
 #### Method details
 
@@ -332,7 +354,7 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
     signals    runSignals         derived LFP/MUA/SPIKE/AUX .mat (toMat)
     spikes     runSpikeDetection  threshold-detected spikes .mat (spikesToMat)
     export     runExport          NWB 2 files (Export.Formats)
-    analysis   runAnalysis        an EphysAnalysisApp config's figures and report
+    analysis   runAnalysis        an EphysFigGenApp config's figures and report
                                   (Analysis.ConfigFile; needs the analysis folder)
   Each step method can be called directly (it then runs even if the
   step is disabled in the config); call checkRun() first for the checks
@@ -377,6 +399,11 @@ Source: [pipeline/@EphysPipeline/EphysPipeline.m](https://github.com/dstolz/ephy
     d.launchSorting(res, Wait=false, Device=...). The step then
     returns without waiting for a slot. updateResult restates a row
     once such a run starts or ends.
+    When run() has the artifacts step too, the two go dataset by
+    dataset (overlapSorting, runSorting Artifacts=true): each
+    dataset's run starts once its artifacts are found, so the first
+    sorts while the next ones' artifacts are found; a run that finds
+    no free slot is held ("queued") while the detection goes on.
 
   Copying the outputs elsewhere (the Transfer section)
     With Transfer.Enabled, run() copies or moves each dataset's
@@ -537,8 +564,8 @@ Push the config's shared settings onto every dataset.
 
 ```text
   Sets PythonExe, CondaEnv, Sorter (Sorting.Sorter: whose run
-  folder is the dataset's sorted output), ArtifactConfig (the Artifacts and
-  Reference sections, EphysPipelineConfig.artifactConfig), TrialConfig,
+  folder is the dataset's sorted output), ArtifactConfig (the Artifacts,
+  Reference and ICA sections, EphysPipelineConfig.artifactConfig), TrialConfig,
   ReaderOptions (Acquisition), OutputDir (<OutputRoot>/<Name>, or
   "" - outputs next to the recording - without an output root or
   for a dataset without its recording, whose outputs are its folder),
@@ -550,7 +577,11 @@ Push the config's shared settings onto every dataset.
   folders are recordings (Open Ephys modes): rescan the project
   (EphysProject.discover) for that. Never touches
   the per-dataset manifest state: ProbeFile, ExcludeChannels,
-  ManualArtifacts, SortingDir, BehaviorFile.
+  ManualArtifacts, SortingDir, BehaviorFile, nor the ICA choice
+  (ICARemove, ICARemoveSource, ICAModelKey) or the model a
+  dataset holds: EphysDataset.prepareICA fits again when the
+  ICA settings that decide the model changed (its
+  fingerprint), and only a new model voids the choice.
 ```
 
 </details>
@@ -573,12 +604,19 @@ What decides dataset D's automatic artifact detection, as JSON text.
   how the periods are erased, not which they are), the channels
   the common reference is taken over (detection runs on the
   referenced signal), the channels left out (excludedChannels), the recording files and
-  the sample count. <Name>_artifacts.json is used while its
+  the sample count, while ArtifactConfig.LocalReference is on
+  D's local reference map (LocalReferenceMap), and while
+  ArtifactConfig.ICA.Enabled is on and D takes components out
+  (ICARemove) the model's key and those components (the ICA
+  options themselves only decide the model, whose key holds
+  them; with ICA off, or nothing taken out, the reads and so the
+  fingerprint are what they were without it). <Name>_artifacts.json is used while its
   fingerprint is FP (artifactIntervalsFor, cachedDetection).
   REFERENCED is true when ACFG has a common reference. Nothing
   is read or written: the reference channels are D's as they
   stand (EphysDataset.referenceChannels), so a run settles them
-  first (EphysDataset.prepareReference).
+  first (EphysDataset.prepareReference); so are the ICA
+  components (EphysPipeline.prepareICAFor).
 ```
 
 </details>
@@ -600,8 +638,10 @@ Artifact intervals for D: the manual periods plus the automatic detection.
   (until reset), keyed by a fingerprint of what decides it
   (artifactFingerprint): the schema, the detector settings,
   the channels of the common reference (settled first,
-  EphysDataset.prepareReference), ExcludeChannels and the
-  recording files; a change to any of them detects again.
+  EphysDataset.prepareReference), ExcludeChannels, the
+  recording files and, while ICA.Enabled is on, the ICA
+  components taken out (the model and the choice settled
+  first, prepareICAFor); a change to any of them detects again.
   cachedDetection asks whether the cache matches without
   detecting. The bounds moved by hand
   (d.ArtifactAdjustments, EphysDataset.adjustArtifacts) are
@@ -644,6 +684,46 @@ f = artifactsFile(d)
 
 The artifact cache of dataset D: &lt;outputFolder&gt;/&lt;Name&gt;_artifacts.json.
 
+##### EphysPipeline.assignLocalReferenceDefaults
+
+```matlab
+T = assignLocalReferenceDefaults(datasets, probeSection, referenceSection, opts)
+```
+
+Give each dataset without a local reference its probe's default.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `datasets` | `(1,:) EphysDataset` | *(required)* |  |
+| `probeSection` | `(1,1) struct` | *(required)* |  |
+| `referenceSection` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `DryRun` | `(1,1) logical` | `false` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  T = EphysPipeline.assignLocalReferenceDefaults(DATASETS, cfg.Probe, cfg.Reference)
+  sets LocalReferenceMap (and LocalReferenceProbe) on every
+  dataset of DATASETS that has no map of its own and whose
+  probe has a default (localReferenceDefault, on the
+  dataset's own channels), and saves its manifest. A dataset's
+  own map is never replaced. DryRun=true changes nothing. T
+  has a row per dataset without a map whose probe has a
+  default: Dataset, Probe, Map (localReferenceText of what it
+  got, or would get), Status ("assigned", "would assign" in a
+  dry run, or why it was not: e.g. it did not record a
+  reference channel), Saved (the manifest was written).
+  With Reference.LocalAutoAssign on, the app calls it on each
+  scan and the pipeline as a run starts.
+
+  See also localReferenceDefault, assignProbeRules.
+```
+
+</details>
+
 ##### EphysPipeline.assignProbeRules
 
 ```matlab
@@ -681,7 +761,7 @@ Assign each dataset without a probe the probe of its matching rule.
 ##### EphysPipeline.cachedDetection
 
 ```matlab
-[ok, match, iv] = cachedDetection(cfg, d)
+[ok, match, iv, summary] = cachedDetection(cfg, d, opts)
 ```
 
 Whether dataset D's artifact cache holds what CFG detects, without detecting.
@@ -690,6 +770,10 @@ Whether dataset D's artifact cache holds what CFG detects, without detecting.
 | --- | --- | --- | --- |
 | `cfg` | `(1,1) EphysPipelineConfig` | *(required)* |  |
 | `d` | `(1,1) EphysDataset` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Preview` | `(1,1) logical` | `false` |  |
 
 <details><summary>Help text</summary>
 
@@ -704,7 +788,9 @@ Whether dataset D's artifact cache holds what CFG detects, without detecting.
            reference is on while D's ReferenceExcludeSource is ""
            (the first referenced read suggests the channels it
            leaves out, which the fingerprint holds), bad channels
-           are on while D's BadChannelsSource is "" (likewise), or D's
+           are on while D's BadChannelsSource is "" (likewise), ICA
+           denoising is on while D's ICARemoveSource is "" (its
+           components are not chosen yet), or D's
            sample count is not known
     MATCH  true when the file holds a detection with that
            fingerprint, so CFG detects the same periods; false
@@ -715,6 +801,15 @@ Whether dataset D's artifact cache holds what CFG detects, without detecting.
            periods; EphysDataset.adjustArtifacts), empty unless
            MATCH
   Nothing is written or detected, and D is not changed.
+
+  [OK, MATCH, IV, SUMMARY] = EphysPipeline.cachedDetection(CFG, D,
+  Preview=true) asks as the Artifacts tab's Detect / Preview
+  does: as though automatic detection were on (the tab
+  previews it either way; every cache is written with it on),
+  and SUMMARY is the detection as EphysDataset.analyzeArtifacts
+  returns it, IV as its intervals, when the cache keeps one
+  (written since the cache kept the per-channel counts); []
+  otherwise. SessionPrecompute fills the cache ahead of the tab.
 ```
 
 </details>
@@ -726,6 +821,23 @@ cancel(obj)
 ```
 
 Stop at the next progress notification.
+
+##### EphysPipeline.captureFailure
+
+```matlab
+captureFailure(obj, step, dataset, status, message, seconds)
+```
+
+A step that failed on DATASET, or was canceled while it ran, for the lab database.
+
+<details><summary>Help text</summary>
+
+```text
+  The steps that write files only (artifacts, sorting,
+  signals, spikes, the behavior file, export); never an error.
+```
+
+</details>
 
 ##### EphysPipeline.checkBehavior
 
@@ -863,10 +975,14 @@ Source: [pipeline/@EphysPipeline/configHash.m](https://github.com/dstolz/ephys_a
   "export:<format>": "cfg-" and 16 hexadecimal digits
   (EphysDataset.optionsHash) of the step's section of the config - but
   for what only says where or whether the file is written (Enabled,
-  Overwrite, OverwriteStale, OutputDir, Suffix, MatVersion, how a sort is
+  Overwrite (Signals: <TYPE>_Overwrite), OverwriteStale, OutputDir, Suffix, MatVersion, how a sort is
   run: Execution, MaxConcurrent, Devices, DryRun, SkipExisting, PythonExe,
   CondaEnv, BinDir) - with what else decides the result for D: the common
-  reference, the channels left out, the artifact periods (the Artifacts
+  reference (and, while Reference.Local is on, D's local reference map),
+  while ICA.Enabled is on the ICA denoising (icaPart: the fit options
+  with D's chosen components and the model they were chosen on; for
+  "signals" only when a derived signal takes it, or the periods it erases
+  were detected on the denoised recording), the channels left out, the artifact periods (the Artifacts
   section and D's manual periods and moved bounds) when the step erases
   them, the probe when the step reads its geometry and, for an export,
   the sorted units folder and the signals it reads (their own hash).
@@ -878,8 +994,37 @@ Source: [pipeline/@EphysPipeline/configHash.m](https://github.com/dstolz/ephys_a
   The "cfg-" prefix tells it from the hash a writer makes of its own
   options when it is called without the pipeline.
 
+  While ICA.Enabled is off - or C has no ICA section at all (the
+  stepOptions of a script made before the section existed) - neither
+  the ICA section nor the Signals ticks LFP_ICA, MUA_ICA and SPIKE_ICA
+  are hashed, so the hash is what it was before ICA denoising existed
+  and no output made then turns stale. The ticks are hashed only while
+  a derived signal takes the projection. Only what decides the
+  projection is hashed: the fit options (Method, NumComponents,
+  FitHighpassHz, FitSegmentSec, FitSamples, and Tolerance while it is
+  set, not NaN and not the method's own - icaSolverDefaults, which fits
+  the same model as NaN - so that the outputs made before it existed
+  stay current; EphysDataset.icaModelOptions, as the model's
+  fingerprint takes them), D's ICAModelKey and its
+  ICARemove - not Selection, LineHz or the Suggest_* rules, which only
+  decide which components a dataset never reviewed gets: changing a rule
+  while the same components are removed leaves the outputs current; nor
+  Device, where the model is fitted (its key says which model it is),
+  nor MaxIterations, which decides only whether a slow fit fails.
+  Nothing is fitted or read: the components are D's as they stand
+  (ICARemove, ICAModelKey), so a run settles them first
+  (EphysPipeline.prepareICAFor) and records the hash after it; the next
+  plan, reading them back from D's manifest, gives the same hash. The ICA
+  part is hashed whenever ICA.Enabled is on, also while ICARemove is
+  empty (the reads then equal those without ICA): a dataset not settled
+  yet (never fitted, or a voided suggestion, under Selection "auto")
+  also has none, so an output made without ICA must read stale until a
+  run has settled it; and the outputs' records note ICA as on
+  (icaRecord) whatever is removed. A choice reviewed with nothing
+  removed hashes with the key of the model it was made on.
+
   See also EphysPipeline.stepHash, EphysPipeline.outputDecision, EphysPipeline.plan,
-  EphysDataset.optionsHash.
+  EphysPipeline.prepareICAFor, EphysDataset.optionsHash.
 ```
 
 </details>
@@ -896,7 +1041,7 @@ The dataset ArtifactConfig CFG detects artifacts with.
 
 ```text
   ACFG = EphysPipeline.detectionConfig(CFG): the detector
-  settings and the common reference as an
+  settings, the common reference and the ICA denoising as an
   EphysDataset.ArtifactConfig (EphysPipelineConfig.artifactConfig),
   what artifactIntervalsFor gives each dataset and
   cachedDetection compares with.
@@ -977,6 +1122,23 @@ The extract files the Export step reads for dataset D.
 
 </details>
 
+##### EphysPipeline.icaChoiceText
+
+```matlab
+t = icaChoiceText(d)
+```
+
+The ICA components dataset D's reads take out, and who chose them, in words.
+
+<details><summary>Help text</summary>
+
+```text
+  "removes component(s) 1,3 (chosen by hand)" / "(suggested)",
+  or "removes no component (...)". For the log (prepareICAFor).
+```
+
+</details>
+
 ##### EphysPipeline.inUse
 
 ```matlab
@@ -1023,6 +1185,60 @@ Whether FILE is a script writeScript saved.
 ```text
   True when one of its first 10 lines starts with
   "% " + ScriptMarker.
+```
+
+</details>
+
+##### EphysPipeline.localReferenceDefault
+
+```matlab
+[M, pf, why, has] = localReferenceDefault(d, probeSection, referenceSection)
+```
+
+The local reference map dataset D would take from its probe's default.
+
+<details><summary>Help text</summary>
+
+```text
+  [M, PF, WHY, HAS] = EphysPipeline.localReferenceDefault(D, cfg.Probe, cfg.Reference):
+  PF is the probe the steps use for D (resolveProbe). HAS is
+  true when Reference.LocalDefaultProbes names a file of PF's
+  name (the folder may differ); M is then that probe's default
+  map (Reference.LocalDefaultMaps, on the probe's channels:
+  channel c is chanMap value c-1, as on a recording of every
+  channel) moved onto D's own channels, matched by hardware
+  number (EphysDataset.recordedProbe, translateLocalReferenceMap),
+  as Save to ticked datasets does. M is empty, and WHY says
+  why, when D has no probe, its probe has no default, the probe
+  cannot be read, the default is not a valid map, or D did not
+  record one of its reference channels. Whether D has a map of
+  its own, or Reference.LocalAutoAssign is on, is not asked.
+
+  See also assignLocalReferenceDefaults, localReferenceKey,
+  EphysDataset.LocalReferenceMap.
+```
+
+</details>
+
+##### EphysPipeline.localReferenceKey
+
+```matlab
+key = localReferenceKey(d, probe, top)
+```
+
+Each channel of dataset D as a chanMap value of PROBE.
+
+<details><summary>Help text</summary>
+
+```text
+  KEY = EphysPipeline.localReferenceKey(D, PROBE): KEY(c) is
+  the chanMap value of D's channel c (EphysDataset.recordedProbe
+  INFO.probeChannel: its hardware number when channels were
+  disabled at acquisition). Without a channel count, the
+  channels are taken as the probe's rows: 0..TOP-1 (TOP: the
+  probe's site count by default). Local reference maps move
+  between recordings and to a probe's default through it
+  (EphysDataset.translateLocalReferenceMap).
 ```
 
 </details>
@@ -1196,6 +1412,29 @@ Source: [pipeline/@EphysPipeline/outputState.m](https://github.com/dstolz/ephys_
 
 </details>
 
+##### EphysPipeline.overlapSorting
+
+```matlab
+tf = overlapSorting(cfg, steps)
+```
+
+Whether run() sorts each dataset as soon as its artifacts are found.
+
+<details><summary>Help text</summary>
+
+```text
+  TF = EphysPipeline.overlapSorting(CFG, STEPS) is true when
+  STEPS hold both "artifacts" and "sorting" and CFG's sorting
+  runs in the background (Sorting.Execution "background", not
+  Sorting.DryRun). run() (not a dry run) then takes the two
+  steps dataset by dataset (runSorting with Artifacts=true):
+  the first dataset's sort starts once its artifacts are found,
+  and goes on while the next datasets' are. A blocking sort
+  holds MATLAB, so the steps then go one after the other.
+```
+
+</details>
+
 ##### EphysPipeline.pairTrialsFor
 
 ```matlab
@@ -1250,8 +1489,14 @@ Source: [pipeline/@EphysPipeline/plan.m](https://github.com/dstolz/ephys_analysi
                                  dataset, changed since); kept unless Overwrite
                                  is on or OverwriteStale rewrites stale outputs
     exists: overwrite (stale)    OverwriteStale is on and the output is stale
-    exists: skip / overwrite     the output file exists (Overwrite decides); skip
-                                 also when no record says what it was made with
+    exists: skip / overwrite     the output file exists (Overwrite decides; for
+                                 Signals each file's own <TYPE>_Overwrite,
+                                 signalsDecision); skip also when no record
+                                 says what it was made with
+    skip: no aux inputs recorded the Signals step's _AUX file: the last run
+                                 asked for AUX and the recording had none
+                                 (written along when another file is, or
+                                 with AUX_Overwrite)
     exists: skip (SkipExisting)  sorted output exists and Sorting.SkipExisting
                                  (the Note says "up to date" or "stale")
     skip: Kilosort4 running / queued
@@ -1292,6 +1537,30 @@ Source: [pipeline/@EphysPipeline/plan.m](https://github.com/dstolz/ephys_analysi
     error: unit label collision  another sorted or selected dataset has the
                                  same subject and recording start minute,
                                  so their unit labels would be the same
+    error: local reference       Reference.Local is on and the dataset's
+                                 local reference cannot be used (Note: why,
+                                 EphysDataset.localReferenceProblems: a
+                                 shank of its probe without a reference, a
+                                 reference excluded or bad, a map drawn on
+                                 another probe); rows of the steps that
+                                 read the recording through it. With
+                                 Reference.LocalAutoAssign, a dataset
+                                 without a map is checked with its
+                                 probe's default (localReferenceDefault)
+    error: ICA                   ICA.Enabled is on and the dataset's
+                                 recording must not be read yet (Note: why,
+                                 EphysDataset.icaProblems: with
+                                 ICA.Selection "manual", its components
+                                 were never chosen; a choice made on
+                                 another model; with Selection "auto", a
+                                 choice made by hand that a refit voided;
+                                 no random access); rows of
+                                 the steps that read the recording through
+                                 it. Nothing is fitted to tell: a dataset
+                                 without a model under "auto" is fitted and
+                                 its components suggested when it runs.
+                                 An ICA value out of range is left to
+                                 validate (checkRun), not marked per row
     error: ...                   a setting cannot apply to this dataset
                                  (e.g. LFP_Fs above the recording rate)
     error: analysis config       the Analysis step's config cannot be
@@ -1329,27 +1598,39 @@ pollTransfer(obj)
 
 Advance the run's output transfer (twice a second at most).
 
-##### EphysPipeline.prepareWCARFor
+##### EphysPipeline.prepareICAFor
 
 ```matlab
-worked = prepareWCARFor(obj, d, report, span)
+worked = prepareICAFor(obj, d, report, span)
 ```
 
-Dataset D's weighted CAR state (Reference.Mode "wcar") before a step reads it.
+Dataset D's ICA model and components (ICA.Enabled) before a step reads it.
 
 <details><summary>Help text</summary>
 
 ```text
-  WORKED = pipe.prepareWCARFor(D, REPORT, SPAN) is
-  EphysDataset.prepareWCAR, with REPORT(fraction, 1, message)
-  hearing each window of its passes, FRACTION going through
-  SPAN ([lo hi], default [0 1]) of the caller's share, so the
-  step that reads the recording next shows them as its own
-  progress, its bar moving; logged when it is worked out or
-  read from <Name>_wcar.mat. WORKED is true when the state was
-  worked out here (its windows reported), so the caller's next
-  progress starts after SPAN; false when nothing was done: any
-  other reference, D held the state or it was read.
+  WORKED = pipe.prepareICAFor(D, REPORT, SPAN) is
+  EphysDataset.prepareICA, with REPORT(fraction, 1, message)
+  hearing the fit, FRACTION going through SPAN ([lo hi],
+  default [0 1]) of the caller's share: the fit is the
+  progress of the step that reads the dataset first, its bar
+  moving. D's bad channels are settled first (prepareBadChannels): the model
+  is fitted on the channels they leave. A model
+  fitted or read from <Name>_ica.mat is logged, with the
+  components taken out and whether they were chosen by hand
+  or suggested (Selection "auto": icaSuggest, for a dataset
+  never reviewed); a changed choice is logged too. WORKED is
+  true when the model was fitted here (its progress reported),
+  so the caller's next progress starts after SPAN; false when
+  nothing was done: ICA is off, D held the model or it was
+  read. A dataset a run must not read (icaProblems: Selection
+  "manual" and its components never chosen, a choice made on
+  another model, no random access) stops the step on it,
+  before and after the fit (requireICA; plan() shows it as
+  "error: ICA").
+
+  See also EphysDataset.prepareICA, EphysDataset.icaProblems,
+  EphysPipeline.requireICA.
 ```
 
 </details>
@@ -1412,6 +1693,10 @@ How the probe file PROBE fits dataset D, and a note.
   ST is "no probe", "probe file missing", "probe-channel
   mismatch" (more sites than recorded channels) or "ok"; NOTE is
   the file, or the two counts. Shared by checkProbes and plan.
+  A recording with channels disabled at acquisition is checked
+  against the probe as its channels sit on it
+  (EphysDataset.recordedProbe: the sites not recorded left
+  out), which the sorters use: "ok", the note saying so.
 ```
 
 </details>
@@ -1490,6 +1775,31 @@ A moved sort folder stays dataset D's sorted output.
   sorting folder (SortingDir, saved in the manifest), so the
   Review tab, Export and the analysis read the units there.
   NOTE says so ("" when FOLDER was not D's sorted output).
+```
+
+</details>
+
+##### EphysPipeline.requireICA
+
+```matlab
+requireICA(d)
+```
+
+Stop when dataset D's recording must not be read for ICA denoising.
+
+<details><summary>Help text</summary>
+
+```text
+  EphysPipeline.requireICA(D) errors (EphysPipeline:ICA) with
+  what EphysDataset.icaProblems names - with ICA.Selection
+  "manual", components never chosen for D; a choice made on
+  another model; with Selection "auto", a choice made by hand
+  that a refit voided (waiting for a person); an ICA option out
+  of range; no random access - while ICA.Enabled is on;
+  does nothing otherwise. prepareICAFor calls it, and so does
+  the standalone script (EphysPipelineScript.standalone)
+  before its steps, so both stop with the same message; plan()
+  shows the same problems as "error: ICA" rows.
 ```
 
 </details>
@@ -1580,6 +1890,18 @@ Source: [pipeline/@EphysPipeline/run.m](https://github.com/dstolz/ephys_analysis
              writes its config / script only (runKilosort DryRun);
              Analysis draws nothing.
 
+  Artifacts and background sorting: when the run has both steps and
+  the sorting runs in the background (EphysPipeline.overlapSorting; not
+  a dry run), they go dataset by dataset (runSorting with
+  Artifacts=true): each dataset's sort starts as soon as its artifacts
+  are found, and sorts while the next datasets' artifacts are found. A
+  run that finds every Sorting.MaxConcurrent slot taken is held
+  ("queued") and starts when one frees, the detection going on
+  meanwhile. With Parallel.Enabled too, each dataset's .bin is written
+  on a worker of the process pool, so the detection does not wait for
+  it either (see runSorting). The log names the two steps together; each
+  still has its own rows and progress events.
+
   Provenance: every output of the run records the code version, MATLAB,
   host, user, the config and the run's id (pipe.provenance(), stored in
   each file's conversion / export struct, or its JSON). When the run ends,
@@ -1601,6 +1923,11 @@ Source: [pipeline/@EphysPipeline/run.m](https://github.com/dstolz/ephys_analysis
   move removes what it copied) and, with TransferWait (the default),
   waited for before the run record is written; otherwise run() returns
   while it goes on, and whoever follows it polls it (TransferFcn).
+
+  Local reference: with Reference.LocalAutoAssign, once the checks pass
+  (not a dry run), each selected dataset without a local reference map
+  takes its probe's default and keeps it in its manifest
+  (assignLocalReferenceDefaults); the log says which.
 
   Locks: a run (not a dry run, and not one of the probe and behavior
   steps alone) takes a run lock (RunLock, a file
@@ -1636,7 +1963,7 @@ Source: [pipeline/@EphysPipeline/runAnalysis.m](https://github.com/dstolz/ephys_
 <details><summary>Help text</summary>
 
 ```text
-  Loads Analysis.ConfigFile, an EphysAnalysisApp config, when the step
+  Loads Analysis.ConfigFile, an EphysFigGenApp config, when the step
   runs (EphysPipelineConfig.loadAnalysisConfig), so what is saved in the
   analysis app applies to the next run, and runs it with
   EphysAnalysisRunner over the selected datasets: its Source is replaced
@@ -1748,23 +2075,29 @@ Source: [pipeline/@EphysPipeline/runSignals.m](https://github.com/dstolz/ephys_a
   The options come from EphysPipelineConfig.signalOptions (with the
   dataset's manifest exclusions applied per Signals.ExcludeHandling).
   Behavior data is written by the behavior step, not here. The common
-  reference of the Reference section (CAR / CMR, or the adaptive weighted
-  CAR for Mode "wcar", logged as WCAR; the datasets' ArtifactConfig) is
-  subtracted, once, from the signals whose Signals.<TYPE>_Reference is on
-  (MUA and SPIKE by default, not the LFP; see deriveSignals'
-  referenceSignals). The weighted CAR runs here over the whole recording
-  in memory (deriveSignals), as the streamed reads of the other steps
-  give it (prepareWCAR). With
+  reference of the Reference section (CAR / CMR; the datasets'
+  ArtifactConfig) is subtracted, once, from the signals whose
+  Signals.<TYPE>_Reference is on (MUA and SPIKE by default, not the LFP;
+  see deriveSignals' referenceSignals). With ICA.Enabled, the dataset's ICA
+  components (ICARemove) are taken out first, before the references, of
+  the signals whose Signals.<TYPE>_ICA is on (deriveSignals' icaSignals;
+  logged as ICA): the model and the components are settled before the
+  signals are derived (prepareICAFor; a dataset whose components a run
+  must not take, EphysDataset.icaProblems, is an "error" row). With
   Signals.BlankArtifacts the dataset's artifact periods (the manual ones,
   plus the automatic detection when Artifacts.ApplyToSignals, as Sorting
   and Spikes take them: artifactIntervalsForStep) are erased before any
   signal is derived and recorded in every file (info.artifacts). Output:
   <Signals.OutputDir or output folder>/
   <Name><Suffix>.mat, or <Name><Suffix>_<TYPE>.mat per signal type when
-  Signals.SeparateFiles, skipped when any exists unless Signals.Overwrite,
-  or Signals.OverwriteStale and the files were made with other options
-  than the config's now (existingOutput). A dataset another session works
-  on (RunLock) is skipped. One result row per output file.
+  Signals.SeparateFiles. A file there is kept unless its signal's
+  Signals.<TYPE>_Overwrite is on, or Signals.OverwriteStale and it was
+  made with other options than the config's now; a missing one is
+  written (signalsDecision). Every computed signal is derived, and only
+  the files to write are saved (toMat's Types), so with LFP_Overwrite
+  alone the LFP file is replaced and the MUA file kept. A dataset whose
+  files are all kept is skipped. A dataset another session works on
+  (RunLock) is skipped. One result row per output file.
 
   Options: Datasets (indices), DryRun (log only).
 ```
@@ -1785,6 +2118,7 @@ Source: [pipeline/@EphysPipeline/runSorting.m](https://github.com/dstolz/ephys_a
 | --- | --- | --- | --- |
 | `Datasets` | `(1,:) double` | `[]` |  |
 | `DryRun` | `(1,1) logical` | `false` |  |
+| `Artifacts` | `(1,1) logical` | `false` |  |
 
 <details><summary>Help text</summary>
 
@@ -1800,7 +2134,11 @@ Source: [pipeline/@EphysPipeline/runSorting.m](https://github.com/dstolz/ephys_a
   (probeFor: its own, else Probe.DefaultProbeFile) and the artifact
   intervals (manual periods always; the cached automatic detection when
   Artifacts.ApplyToSorting) blanked in the .bin. The manifest is rewritten
-  after each launch / completion.
+  after each launch / completion. With ICA.Enabled the .bin is written
+  denoised: the dataset's ICA model and components are settled first
+  (prepareICAFor; a dataset whose components a run must not take, EphysDataset.icaProblems, is an
+  "error" row). Kilosort4's own CAR (do_CAR) is decided by the
+  reference alone, as without ICA (runKilosort).
 
   Each dataset's run files and .bin are written first (Launch=false), then
   the run starts
@@ -1835,8 +2173,40 @@ Source: [pipeline/@EphysPipeline/runSorting.m](https://github.com/dstolz/ephys_a
   started yet; a run already launched, queued or finished carries on and
   keeps its row.
 
+  With Artifacts=true the artifacts step goes dataset by dataset with
+  this one (run() does so for background sorting, see
+  EphysPipeline.overlapSorting): each dataset's artifacts are found
+  (its "artifacts" row, as runArtifacts records it), then its run files
+  written and its run started, so the first dataset sorts while the next
+  ones' artifacts are found. A background run that finds every slot
+  taken is not waited for: it is held, its row "queued" ("waiting for a
+  free <sorter> slot"), and the next dataset goes on. Held runs start in
+  order as slots free, checked between datasets and every 2 s while the
+  next ones report progress (pollHeldSorts); their rows then say
+  "launched". Once the last dataset's files are written, the step waits
+  for slots for the runs still held. A cancel drops the held runs (rows
+  "canceled"). With QueueFcn, nothing is held: each prepared run goes to
+  QueueFcn as it is ready.
+
+  Writing the .bin is most of what a dataset's sort waits for before it
+  can start. With Artifacts=true, background sorting and the Parallel
+  section on (Parallel.Enabled), it is not waited for either: each
+  dataset's .bin is written on a worker of the process pool
+  (EphysDataset.writeSortBin, parfeval; the open pool, else a new one),
+  and the next dataset's artifacts are found meanwhile. The sort lock is
+  taken here first. Once the worker is done (checked between datasets
+  and every 2 s, as for held runs) the .bin's record goes into the
+  dataset's Processing.bin, its run files are written (runKilosort /
+  runSpikeInterface BinWritten=true) and the run is queued or held as
+  above; its row is added then. Once the last dataset's artifacts are
+  found, the step waits for the .bin files still being written. A
+  failure on the worker is the dataset's "error" row, its message the
+  worker's; a cancel stops the writes still going (rows "canceled"; no
+  partial .bin is kept). Without the Parallel Computing Toolbox or a
+  process pool, the .bin is written here, as with Parallel off.
+
   Options: Datasets (indices), DryRun (write settings.json + the driver
-  only; no .bin, so no artifact detection).
+  only; no .bin, so no artifact detection), Artifacts (see above).
 ```
 
 </details>
@@ -1867,6 +2237,9 @@ Source: [pipeline/@EphysPipeline/runSpikeDetection.m](https://github.com/dstolz/
   before detection; "reject": the events inside them dropped before the
   coincidence pass) from the manual periods
   plus the cached automatic detection when Artifacts.ApplyToSpikes.
+  With ICA.Enabled the dataset's ICA model and components are settled
+  first (prepareICAFor; a dataset whose components a run must not take,
+  EphysDataset.icaProblems, is an "error" row) and every read takes them out.
   Output: <Spikes.OutputDir or output folder>/<Name><Suffix>.mat, kept
   when it exists unless Spikes.Overwrite, or Spikes.OverwriteStale and it
   was made with other options than the config's now (existingOutput); a
@@ -1915,6 +2288,62 @@ ds = selected(obj, idx)
 ```
 
 The selected datasets (or the given indices).
+
+##### EphysPipeline.signalsDecision
+
+```matlab
+[write, status, message, prov] = signalsDecision(c, d, exists, prov)
+```
+
+Which of the Signals step's files a run writes for dataset D.
+
+Source: [pipeline/@EphysPipeline/signalsDecision.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysPipeline/signalsDecision.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `c` | `(1,1)` | *(required)* |  |
+| `d` | `(1,1) EphysDataset` | *(required)* |  |
+| `exists` | `(1,:) logical` | *(required)* |  |
+| `prov` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [WRITE, STATUS, MESSAGE] = EphysPipeline.signalsDecision(C, D, EXISTS)
+  for the files the Signals step writes for D (pipe.outputPathFor
+  "signals": one per computed signal type, in the order LFP, MUA, SPIKE,
+  AUX, with Signals.SeparateFiles; else one file holding them all),
+  EXISTS saying which of them are there now. C is the config or a struct
+  with the sections the step reads (a standalone script's stepOptions),
+  as in outputDecision. WRITE, STATUS and MESSAGE have one element per
+  file:
+    - a file not there is written ("ready");
+    - a file there is replaced when its signal's <TYPE>_Overwrite is on,
+      or OverwriteStale is on and it is stale (outputDecision gives its
+      STATUS and, for a kept one, the MESSAGE of its result row). One
+      file holding every signal is replaced when the <TYPE>_Overwrite of
+      any signal it holds is on: it cannot be written in part;
+    - an _AUX file not there, when D's last Signals record asked for AUX
+      and the recording gave none, is "skip: no aux inputs recorded"
+      unless AUX_Overwrite is on (look again), or another file of D is
+      written anyway (the signals are all derived then: a recording with
+      aux inputs gets its file).
+  The step derives every computed signal, whichever files it writes, so a
+  file written is the one a run writing every file would write
+  (EphysDataset.toMat's Types).
+
+  [..., PROV] = EphysPipeline.signalsDecision(C, D, EXISTS, PROV) also
+  adjusts the provenance the writer records (PROV.optionsHash, the
+  config's hash: EphysPipeline.configHash) when a run keeps a file there
+  that was not made with the config as it is: the record keeps the hash
+  of the files it kept (stale), or none that the plan can compare
+  (unknown), so a kept file never reads as up to date.
+
+  See also EphysPipeline.outputDecision, EphysPipeline.plan,
+  EphysPipeline.runSignals, EphysDataset.toMat.
+```
+
+</details>
 
 ##### EphysPipeline.sortRun
 
@@ -2111,8 +2540,10 @@ Write the run record of a run() (see run, file-formats.md).
   schema ephys-pipeline-run/1, the run id, the outcome
   ("finished" | "canceled" | "failed", with the error), when it
   started and finished, the steps, the datasets (key, name,
-  tags, folders), the code and
-  machine (provenance), the config and the Results rows. A
+  tags, variables as a struct of values, folders), the code and
+  machine (provenance), the config and the Results rows, and
+  labEvents: the steps' records this run wrote (dataset key,
+  kind, event_id: their ids in the lab database). A
   record that cannot be written is a warning
   (EphysPipeline:RunRecord), never an error: the run's outputs
   are already on disk.

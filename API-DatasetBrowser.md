@@ -7,8 +7,11 @@ R = B.Result;                              % R.data(row, time, group), R.rows, R
 
 B = DatasetBrowser(root, Visible=false);   % no window: the same steps as methods
 B.setFilter(Tags="ofc");  B.tickShown();
-R = B.compute();
+B.Settings = epochMatrixSettings(B.Settings, data=["units" "LFP"]);   % several kinds of data at once
+[R, Rs] = B.compute();                     % Rs.units, Rs.LFP: a result per kind
 ```
+
+Besides **Compute**: **Raw Data** (`B.loadSessions()`) hands over each ticked dataset whole, not cut into epochs, in `B.Sessions`, and **Trials Only** its trials and digital lines alone; the **Unit classes** boxes keep single units (`su`) or any other class; **Downsample...** brings each signal to a lower rate first (`signal.downsample`). The data a run reads stay in memory, so another event, window or trial selection reads no file again: the **Cache** menu, or `B.Caching` from a script, says what is kept and how much memory it may take, and **Workers** computes datasets on process workers. Tags and [variables](Analysis-Scripting#dataset-variables) are edited from the table (`B.setTags`, `B.setVariables`), and every row of `R.rows` carries them.
 
 ## Reference
 
@@ -30,13 +33,17 @@ R = B.compute();
   - [DatasetBrowser.cancel](#datasetbrowsercancel)
   - [DatasetBrowser.checkCancel](#datasetbrowsercheckcancel)
   - [DatasetBrowser.clearFilter](#datasetbrowserclearfilter)
+  - [DatasetBrowser.clearLoadedData](#datasetbrowserclearloadeddata)
   - [DatasetBrowser.clearRecent](#datasetbrowserclearrecent)
   - [DatasetBrowser.clearSort](#datasetbrowserclearsort)
   - [DatasetBrowser.close](#datasetbrowserclose)
   - [DatasetBrowser.compute](#datasetbrowsercompute)
   - [DatasetBrowser.delete](#datasetbrowserdelete)
   - [DatasetBrowser.done](#datasetbrowserdone)
+  - [DatasetBrowser.editDownsample](#datasetbrowsereditdownsample)
   - [DatasetBrowser.editScript](#datasetbrowsereditscript)
+  - [DatasetBrowser.editTags](#datasetbrowseredittags)
+  - [DatasetBrowser.editVariables](#datasetbrowsereditvariables)
   - [DatasetBrowser.exportScript](#datasetbrowserexportscript)
   - [DatasetBrowser.fillLists](#datasetbrowserfilllists)
   - [DatasetBrowser.forEach](#datasetbrowserforeach)
@@ -48,6 +55,7 @@ R = B.compute();
   - [DatasetBrowser.notComputedText](#datasetbrowsernotcomputedtext)
   - [DatasetBrowser.noteInManifest](#datasetbrowsernoteinmanifest)
   - [DatasetBrowser.open](#datasetbrowseropen)
+  - [DatasetBrowser.openFromDatabase](#datasetbrowseropenfromdatabase)
   - [DatasetBrowser.pickProbe](#datasetbrowserpickprobe)
   - [DatasetBrowser.progress](#datasetbrowserprogress)
   - [DatasetBrowser.progressFinish](#datasetbrowserprogressfinish)
@@ -67,6 +75,8 @@ R = B.compute();
   - [DatasetBrowser.scan](#datasetbrowserscan)
   - [DatasetBrowser.setFilter](#datasetbrowsersetfilter)
   - [DatasetBrowser.setListSource](#datasetbrowsersetlistsource)
+  - [DatasetBrowser.setTags](#datasetbrowsersettags)
+  - [DatasetBrowser.setVariables](#datasetbrowsersetvariables)
   - [DatasetBrowser.showDetails](#datasetbrowsershowdetails)
   - [DatasetBrowser.showEpochs](#datasetbrowsershowepochs)
   - [DatasetBrowser.showGroupCounts](#datasetbrowsershowgroupcounts)
@@ -79,6 +89,7 @@ R = B.compute();
   - [DatasetBrowser.tickShown](#datasetbrowsertickshown)
   - [DatasetBrowser.untickAll](#datasetbrowseruntickall)
   - [DatasetBrowser.useDefinition](#datasetbrowserusedefinition)
+  - [DatasetBrowser.viewManifest](#datasetbrowserviewmanifest)
   - [DatasetBrowser.wait](#datasetbrowserwait)
 
 <!-- /toc -->
@@ -92,10 +103,11 @@ R = B.compute();
 | `NamePattern` | `(1,1) string` = `""` | SetAccess=private |  |
 | `Recordings` | `(1,1) string` = `"concatenate"` | SetAccess=private |  |
 | `Runner` | = `[]` | SetAccess=private | the EphysAnalysisRunner of the last scan ([] before one) |
-| `Datasets` | `table` | SetAccess=private | every dataset found: key, name, subject, date, session, tags (";"-joined), tagSet, units, detected, behavior, signals, stamp (outputsStamp at the scan) |
+| `Datasets` | `table` | SetAccess=private | every dataset found: key, name, subject, date, tags (";"-joined), tagSet, variables (DatasetVariables.toText), varSet (its DatasetVariables set), units, detected, behavior, signals, stamp (outputsStamp at the scan) |
 | `Results` | = `[]` | SetAccess=private | the last compute's results, one per kind of data, by kind ([] before one): |
 | `Sessions` | = `[]` | SetAccess=private | the last loadSessions' datasets ([] before one): a struct column of sessionData's D, on their own clock, one per dataset and kind of data (D.data) |
 | `Runs` |  | SetAccess=private | the DatasetRuns holding every dataset's parts and forEach values |
+| `LoadedData` |  | SetAccess=private | the DatasetCache holding each dataset's loaded data between runs (Caching) |
 | `Busy` | `(1,1) logical` = `false` | SetAccess=private | the progress strip is running (progressStart .. progressFinish) |
 | `CancelRequested` | `(1,1) logical` = `false` | SetAccess=private | Cancel was pressed (or cancel() called) since progressStart |
 | `Fig` | = `[]` | SetAccess=private | the uifigure |
@@ -105,13 +117,16 @@ R = B.compute();
 | `RecentSettings` | `(:,1) string` = `strings(0, 1)` | SetAccess=private | the settings files last loaded or saved, newest first (File &gt; Recent settings) |
 | `Scripts` | `(:,1) string` = `strings(0, 1)` | SetAccess=private | the post-processing scripts listed (full paths; the Script drop-down) |
 | `Definitions` | = `reshape(struct('name', {}, 'ref', {}, 'window', {}, 'selection', {}), 0, 1)` | SetAccess=private | the named event, window and trials (struct column: name, ref, window, selection; the definitions drop-down) |
-| `OnChange` | = `[]` |  | OnChange(B, what): "scan" \| "filter" \| "ticks" \| "settings" \| "definitions" \| "result" \| "sessions" \| "script" \| "done" \| "closed" |
+| `OnChange` | = `[]` |  | OnChange(B, what): "scan" \| "filter" \| "ticks" \| "tags" \| "variables" \| "settings" \| "definitions" \| "result" \| "sessions" \| "script" \| "done" \| "closed" |
 | `ProgressHook` | = `[]` | Hidden | ProgressHook(B, fraction, message) after each progress call (tests) |
 | `SequenceDialog` | = `[]` | Hidden, SetAccess=private | the Event sequence window (AlignControls.editSequence), when open |
 | `EpochWindow` | = `[]` | Hidden, SetAccess=private | the Epoch Diagram window (showEpochs), when open |
 | `CountsWindow` | = `[]` | Hidden, SetAccess=private | the Epochs per group window (showGroupCounts), when open |
 | `RasterWindow` | = `[]` | Hidden, SetAccess=private | the Trial rasters window (showRasters), when open |
 | `DetailsWindow` | = `[]` | Hidden, SetAccess=private | the Details window (showDetails), when open |
+| `TagWindow` | = `[]` | Hidden, SetAccess=private | the tag dialog (editTags: TagDialog), when open |
+| `VariableWindow` | = `[]` | Hidden, SetAccess=private | the variable dialog (editVariables: VariableDialog), when open |
+| `DownsampleWindow` | = `[]` | Hidden, SetAccess=private | the Downsample signals dialog (editDownsample: DownsampleDialog), when open |
 | `LastRun` | `table` = `table()` | Hidden, SetAccess=private | what the last compute, forEach or load did, a row per dataset and kind: kind, key, name, status, message, seconds (runDetails) |
 | `Settings` |  | Dependent | epochMatrixSettings' struct (set: the whole struct, checked by epochMatrixSettings) |
 | `Filter` |  | Dependent | struct: Subjects, ExcludeSubjects, Tags, TagMode, ExcludeTags, Search |
@@ -125,6 +140,7 @@ R = B.compute();
 | `OnTop` |  | Dependent | the window stays above the other windows (WindowStyle "alwaysontop") |
 | `Script` |  | Dependent | the post-processing script picked ("" = none; set: a file, added to Scripts) |
 | `ScriptAfterCompute` |  | Dependent | Compute in the window runs Script after (the "After Compute, run" box) |
+| `Caching` |  | Dependent | struct, what is kept between runs (the Cache menu; see the class help): |
 | `Result` |  | Dependent, SetAccess=private | the first kind's result of the last compute (Results' first field; [] before one) |
 | `ResultName` |  | Dependent, SetAccess=private | Result's default name (Result.name; "" before a compute): tags, event, trials, measure |
 | `SettingsS` | = `[]` | Access=private | the full settings struct |
@@ -147,6 +163,7 @@ R = B.compute();
 | `RunFraction` | `(1,1) double` = `0` | Access=private |  |
 | `LastPrint` | `(1,1) double` = `-Inf` | Access=private | seconds into the run of the last printed line |
 | `ListKey` | `(1,1) string` = `""` | Access=private | the clicked row's dataset: the lists load its source |
+| `TagPolicy` | `(1,1) string` = `"all"` | Access=private | the tag dialog's bulk policy last chosen ("all" \| "skip"), kept for the session |
 | `ProbeKey` | `(1,1) string` = `""` | Access=private | the dataset whose probe the Channels tab draws ("" = none drawn) |
 | `SettingsFolder` | `(1,1) string` = `""` | Access=private |  |
 | `DoneFlag` | `(1,1) logical` = `false` | Access=private |  |
@@ -159,6 +176,9 @@ R = B.compute();
 | `DefinitionName` | `(1,1) string` = `""` | Access=private | the definition shown in the drop-down ("" = none): − drops it |
 | `DefinitionTyped` | `(1,1) logical` = `false` | Access=private | DefinitionName was typed in the drop-down: + keeps the settings under it (replacing one of that name) |
 | `Splash` | `AppSplash` = `AppSplash.empty` | Access=private | the startup window (AppSplash; open while the window is built and the root scanned) |
+| `CacheS` | = `struct()` | Access=private | Caching's fields kept here (Spikes, Signals and LimitGB live in LoadedData) |
+| `EarlierSettings` | = `5` | Constant | Caching.Earlier: the settings whose results are kept per dataset (DatasetRuns' MaxIds) |
+| `LimitChoicesGB` | = `[1 2 4 8 16 32 64]` | Constant | the Cache menu's Memory for loaded data |
 | `PrefGroup` | = `"DatasetBrowser"` | Constant |  |
 | `WikiURL` | = `"https://github.com/dstolz/ephys_analysis/wiki"` | Constant | the Help menu's pages |
 | `Schema` | = `"dataset-browser-results"` | Constant |  |
@@ -185,13 +205,17 @@ R = B.compute();
 | [`cancel(B)`](#datasetbrowsercancel) | Ask the running scan, compute, forEach or script loop to stop (the Cancel button). |
 | [`checkCancel(B)`](#datasetbrowsercheckcancel) | Throw DatasetBrowser:Canceled once Cancel was pressed. |
 | [`clearFilter(B)`](#datasetbrowserclearfilter) | Show every dataset. |
+| [`clearLoadedData(B)`](#datasetbrowserclearloadeddata) | Free the data held in memory (LoadedData): the next run reads its datasets from disk again. |
 | [`clearRecent(B)`](#datasetbrowserclearrecent) | Empty RecentSettings; the files stay. |
 | [`clearSort(B)`](#datasetbrowserclearsort) | The rows in the scan's order again. |
-| [`close(B)`](#datasetbrowserclose) | Close the window (its preferences and, when changed, the result file are saved); B stays. |
+| [`close(B)`](#datasetbrowserclose) | Close the window (its preferences and, when changed, the result file are saved; the loaded data freed); B stays. |
 | [`[R, Rs] = compute(B, opts)`](#datasetbrowsercompute) | epochMatrix over the ticked datasets with Settings, once per kind of data; the parts kept in Runs. |
 | [`delete(B)`](#datasetbrowserdelete) |  |
 | [`done(B)`](#datasetbrowserdone) | Let wait return (a Compute from the window calls it): the state is saved (when it changed) and wait returns; the window stays. |
+| [`dlg = editDownsample(B)`](#datasetbrowsereditdownsample) | The Downsample signals dialog (DownsampleDialog): the rate each signal is brought to before Compute or Raw Data. |
 | [`editScript(B, file)`](#datasetbrowsereditscript) | Open a script (default Script) in the MATLAB editor. |
+| [`dlg = editTags(B, keys)`](#datasetbrowseredittags) | Edit datasets' tags in the tag dialog (TagDialog); OK writes them to the datasets' manifests. |
+| [`dlg = editVariables(B, keys)`](#datasetbrowsereditvariables) | Edit datasets' variables in the variable dialog (VariableDialog); OK writes them to the datasets' manifests. |
 | [`txt = exportScript(B, file)`](#datasetbrowserexportscript) | A script that computes Settings on the ticked datasets without the window; no FILE: a file dialog. |
 | [`fillLists(B)`](#datasetbrowserfilllists) | Offer the lines and trial parameters of one dataset in the form's lists. |
 | [`[values, T] = forEach(B, fn, opts)`](#datasetbrowserforeach) | FN(SRC) or FN(SRC, INFO) over datasets, each value kept in Runs (DatasetRuns.run). |
@@ -202,6 +226,7 @@ R = B.compute();
 | [`loadSettings(B, file)`](#datasetbrowserloadsettings) | Settings from a .json settings file (epochMatrixSettings(FILE)); no FILE: a file dialog. |
 | [`s = notComputedText(B)`](#datasetbrowsernotcomputedtext) | "2 not computed: recA (no sorted units), recB (error: ...)" for the last run; "" when every dataset gave something. |
 | [`noteInManifest(B, keys, tool, details, varargin)`](#datasetbrowsernoteinmanifest) | Record in the manifest of each dataset in KEYS that a script processed it (addToManifest). |
+| [`msg = openFromDatabase(B, folders)`](#datasetbrowseropenfromdatabase) | Recordings found in the lab database, as the ticked datasets (File &gt; Open from database...). |
 | [`pickProbe(B, kind, value)`](#datasetbrowserpickprobe) | A click on the probe: KIND "site" toggles recording channel VALUE, "shank" shank VALUE; applied. |
 | [`progress(B, fraction, message)`](#datasetbrowserprogress) | Show FRACTION (0..1) done and MESSAGE; Cancel clicks are taken here (drawnow limitrate). |
 | [`progressFinish(B, message)`](#datasetbrowserprogressfinish) | End the run: the bar full, "done in ...", Cancel off, Busy false. |
@@ -214,12 +239,14 @@ R = B.compute();
 | [`restore(B, file)`](#datasetbrowserrestore) | Take the ticks, filter, settings, results and Runs from a result file (default ResultFile). |
 | [`T = runDetails(B)`](#datasetbrowserrundetails) | What the last compute, forEach or load did, a row per dataset and kind of data: Dataset, Data, Status, Reason, Seconds. |
 | [`runScript(B, file)`](#datasetbrowserrunscript) | Run a post-processing script (default Script) in the base workspace, with this browser there as B. |
-| [`tf = save(B, file)`](#datasetbrowsersave) | Write the result file (default ResultFile): the state, Results and Runs. TF: written. |
+| [`tf = save(B, file)`](#datasetbrowsersave) | Write the result file (default ResultFile): the state, Results and Runs (Runs only with Caching.SaveResults). TF: written. |
 | [`saveSettings(B, file)`](#datasetbrowsersavesettings) | Write Settings and Definitions to a .json settings file; no FILE: SettingsFile, else a file dialog. |
 | [`saveSettingsAs(B)`](#datasetbrowsersavesettingsas) | Write Settings to a .json settings file picked in a file dialog. |
 | [`scan(B, opts)`](#datasetbrowserscan) | Find the root's datasets: which outputs each has and its tags (no source is loaded). |
 | [`setFilter(B, opts)`](#datasetbrowsersetfilter) | Set some of the filter's terms (datasetFilter's options); the others stay. |
 | [`setListSource(B, key)`](#datasetbrowsersetlistsource) | The dataset whose lines and parameters the form's lists offer (a clicked row). |
+| [`setTags(B, keys, opts)`](#datasetbrowsersettags) | Change datasets' tags from a script: B.setTags(KEYS, Set=, Add=, Remove=). |
+| [`setVariables(B, keys, opts)`](#datasetbrowsersetvariables) | Set or remove datasets' variables from a script: B.setVariables(KEYS, Name=, Value=, ...). |
 | [`w = showDetails(B)`](#datasetbrowsershowdetails) | The Details window: runDetails in a table, errors and skips in red (Details..., the table's right-click menu). |
 | [`showEpochs(B)`](#datasetbrowsershowepochs) | The Epoch Diagram window (EpochDiagram): how the settings cut one dataset into epochs. |
 | [`showGroupCounts(B)`](#datasetbrowsershowgroupcounts) | The Epochs per group window (EpochGroupCounts): one dataset's epochs counted by group. |
@@ -232,6 +259,7 @@ R = B.compute();
 | [`tickShown(B)`](#datasetbrowsertickshown) | Tick the datasets shown, untick those the filter hides. |
 | [`untickAll(B)`](#datasetbrowseruntickall) | Untick every dataset, shown or hidden. |
 | [`useDefinition(B, name)`](#datasetbrowserusedefinition) | Definition NAME's event, window and trials into Settings; the other settings stay (a pick in the drop-down). |
+| [`v = viewManifest(B, key)`](#datasetbrowserviewmanifest) | Open a dataset's manifest in a ManifestViewerApp window (the table's right-click menu, File menu). |
 | [`wait(B, opts)`](#datasetbrowserwait) | Block until a Compute from the window finishes, done() is called or the window closes (returns at once when hidden or closed). |
 
 #### Static methods
@@ -247,6 +275,7 @@ R = B.compute();
 | --- | --- | --- |
 | `about(B)` | private | The About dialog (showAbout) with aboutText. |
 | `afterRun(B, t0)` | private | After a compute or forEach: the table's Cached column; the result file when parts were added. |
+| `applyCaching(B, c)` | private | Take the fields of C (some of Caching's): checked, then set (LoadedData, Runs' MaxIds, the menu). |
 | `S = applyControl(~, S, name, v)` | private | S with control NAME's value V put in its field (the other fields as they were). |
 | `applyEnable(B)` | private | Only the blocks matching the kinds of Data are on (and within them what applies); all off while Busy. |
 | `c = beginOwnRun(B)` | private | Mark the strip's run as the browser's own until C is cleared (scan, compute, forEach). |
@@ -256,9 +285,12 @@ R = B.compute();
 | `changed(B, what)` | private |  |
 | `f = checkFilter(in, f)` | private, Static | F with the terms of IN (a struct of setFilter's options) put in, as text. |
 | `closeSequenceDialog(B)` | private |  |
-| `closeWindows(B)` | private | The Event sequence, Epoch Diagram, Epochs per group and Trial rasters windows go. |
+| `closeWindows(B)` | private | The Event sequence, Epoch Diagram, Epochs per group and Trial rasters windows and the tag dialog go (the dialog as canceled). |
 | `colorRows(tbl, cached)` | private, Static | Tint each row by its Cached text: green cached, yellow old, red skipped or error; others plain. |
+| `s = dataStamp(stamp)` | private, Static | A dataset's stamp (outputsStamp) without its manifest's line: what tells whether its data files changed. |
+| `c = defaultCaching()` | private, Static | Caching's defaults but Spikes, Signals and LimitGB (LoadedData's): everything kept, but Raw Data's loads. |
 | `file = defaultFile(root)` | private, Static |  |
+| `gb = defaultLimitGB()` | private, Static | The default memory for loaded data: a quarter of this machine's RAM, among LimitChoicesGB (4 when unknown). |
 | `k = definitionIndex(B, name)` | private |  |
 | `editSequence(B, holder, lineCtl, edgeCtl, done)` | private | The Event sequence window on HOLDER's steps, its lines from one dataset (fillLists). |
 | `D = emptyDatasets()` | private, Static |  |
@@ -267,13 +299,17 @@ R = B.compute();
 | `keys = failedKeys(B)` | private | The keys of the datasets whose last compute failed with the current settings and outputs. |
 | `keep = filterKeep(B, D)` | private |  |
 | `finishRun(B, message, full)` | private | End the strip's run: FULL fills the bar; the time taken; Busy off. |
+| `forgetAll(B)` | private | Drop every kept result (Cache &gt; Forget all computed results). |
 | `tf = headless(B)` | private |  |
 | `I = info(B, keys)` | private |  |
 | `tf = isBundledScript(files)` | private, Static | True for each file in scriptsFolder itself (always listed, never removed). |
 | `tf = isCurrent(B, d)` | private | Definition D's event, window and trials are the settings' (as their cache identity's text). |
+| `keepLoaded(B, r, D)` | private | A new scan's runner R and datasets D: the unchanged datasets' loaded data (and sources) move to R. |
+| `tf = keeps(B, situation)` | private | The runs of SITUATION ("Compute", "RawData", "Scripts") keep the data they load. |
 | `keys = keysOf(B, keys)` | private | Dataset keys of KEYS (keys, names or indices of Datasets); unknown ones raise UnknownDataset once scanned. |
 | `s = lastCommit(folder, file)` | private, Static | "hash date subject" of the last commit that touched FILE (under FOLDER); "unknown" when git cannot tell. |
 | `key = listKey(B)` | private |  |
+| `fn = localFcn(B, situation)` | private | The LocalFcn of a run of SITUATION with Workers: a dataset held here is computed here, and with Here the others while the data fit. |
 | `s = nameOf(B, R)` | private | Result R's default name (R.name, ResultName): tags, event, trials and measure, as one identifier. |
 | `needRunner(B)` | private |  |
 | `f = noFilter()` | private, Static |  |
@@ -283,14 +319,20 @@ R = B.compute();
 | `onCompute(B)` | private | The Compute button: compute (and run the script), then let wait return; the window stays. |
 | `onDefinitionAdd(B)` | private | The + button: a new definition, or the settings under a name typed in the box. |
 | `onDefinitionPick(B, evt)` | private | A name picked from the drop-down is applied; a typed one waits for + (it may be new). |
+| `onDownsampleDone(B, r)` | private | The Downsample signals dialog closed: OK's rates into the settings (R = [], Cancel: nothing changes). |
+| `onEditTagsTicked(B)` | private | The right-click menu's Edit tags (ticked)...: the tag dialog on the ticked datasets. |
+| `onEditVariablesTicked(B)` | private | The right-click menu's Edit variables (ticked)...: the variable dialog on the ticked datasets. |
 | `onFilterControls(B)` | private |  |
 | `onFormEdit(B, name)` | private | Merge one control's value into the settings and check them; undo it when they do not fit. |
-| `onLoadSessions(B, trialsOnly)` | private | The Load whole recordings (Load trials only) button: load (and run the script), then let wait return; the window stays. |
+| `onLoadSessions(B, trialsOnly)` | private | The Raw Data (Trials Only) button: load (and run the script), then let wait return; the window stays. |
 | `onProbePick(B, channels, shanks)` | private | The probe's picks (or All: both blank) into the settings of the data computed; undone when they do not fit. |
 | `onSearchTyping(B, text)` | private | The search as typed (the field itself is left alone while it is being edited). |
+| `onTableClicked(B, evt)` | private | A click on a Tags or Variables cell: the tag (editTags) or variable dialog (editVariables) on that row's dataset alone. |
 | `onTableEdit(B, evt)` | private | A Use tick: the row's dataset (through Idx), whatever the sort. |
 | `onTableSelect(B, evt)` | private |  |
 | `onTableSorted(B, evt)` | private |  |
+| `onTagsDone(B, keys, r)` | private | The tag dialog closed: write the new sets (KEYS(k) gets R.sets{k} where R.applied(k)) and say what was done. |
+| `onVariablesDone(B, keys, r)` | private | The variable dialog closed: write each changed dataset's new set and say what was done. |
 | `onWorkers(B, n)` | private |  |
 | `openHelp(B, page)` | private | Open a wiki page ("" = the front page) in the system browser. |
 | `n = openPoolWorkers()` | private, Static | Workers of the open process pool (0 when none is open or the toolbox is missing). |
@@ -298,13 +340,15 @@ R = B.compute();
 | `file = pickScript(B)` | private | A .m file from a dialog, starting in the folder of the last one added ("" when canceled). |
 | `file = pickScriptFile(B)` | private | A .m file to write (exportScript), named after the result when it is current ("" when canceled). |
 | `pickScriptFrom(B, file)` | private |  |
-| `D = readDatasets(B, r)` | private | One row per dataset of the runner: which outputs it has, its subject, day, tags and outputs' stamp. |
+| `D = readDatasets(B, r)` | private | One row per dataset of the runner: which outputs it has, its subject, day, tags, variables and outputs' stamp. |
 | `p = readPrefs()` | private, Static |  |
 | `readScriptPrefs(B, prefs)` | private | Scripts, Script, ScriptAfterCompute and the folder from the preferences. |
 | `recordFailures(B, kind, keys, T)` | private | Remember which of KEYS failed in compute's run T for data KIND (the Cached column's "error"). |
 | `refreshAll(B)` | private |  |
+| `refreshCacheMenu(B)` | private | The Cache menu's checks and the memory the loaded data take. |
 | `refreshDataNote(B)` | private | For each kind of Data: how many ticked datasets lack it (they are skipped for it). |
 | `refreshDefinitions(B)` | private | The definitions drop-down from Definitions: the one the settings match shown, else "changed". |
+| `refreshDownsample(B)` | private | The Downsample... button: amber, with the rates in its tooltip, while any signal has a rate. |
 | `refreshEpochs(B)` | private | Redraw the Epoch Diagram window, when open, with the settings and the lists' dataset. |
 | `refreshFileMenu(B)` | private | File &gt; Recent settings from RecentSettings (a missing file grayed), and the settings file's label. |
 | `refreshFilterControls(B)` | private |  |
@@ -315,6 +359,7 @@ R = B.compute();
 | `refreshScripts(B)` | private | The post-processing row from Scripts (a missing file marked), Script and ScriptAfterCompute. |
 | `refreshSummary(B)` | private |  |
 | `refreshTable(B)` | private |  |
+| `fn = releaseFcn(B, situation)` | private | The ReleaseFcn of a run of SITUATION: LoadedData keeps what it loaded (or only what it held). |
 | `tf = renormalize(B)` | private | Results of these settings but for normalize: each normalized again in place (nothing computed). |
 | `reportNotComputed(B)` | private | Name the datasets the last run did not compute in the status line (red when one failed). |
 | `R = restoreEpochs(B, R, file)` | private | R.epochs again from the kept parts (save leaves them out of the result, as the parts hold them). |
@@ -326,6 +371,7 @@ R = B.compute();
 | `say(B, msg)` | private | epochMatrix's line per dataset: the status line. |
 | `scanProgress(B, f, m)` | private |  |
 | `d = scriptsFolder()` | private, Static | analysis\browser_scripts: the post-processing scripts that come with the browser. |
+| `keys = selectedRowKeys(B)` | private | The datasets of the rows selected in the table, in its order; none without a window. |
 | `setAfterFrom(B, tf)` | private |  |
 | `setBar(B, f)` | private | The bar: two weighted columns (setRunBar's drawing). |
 | `setBusyUI(B, tf)` | private |  |
@@ -342,11 +388,14 @@ R = B.compute();
 | `styleDetails(tbl, T)` | private, Static | The Details table: errors in red, skipped and no-rows datasets in dark amber. |
 | `s = summaryText(B)` | private | "812 units × 200 bins × 5 groups from 32 of 34 datasets; 1 computed, 33 reused", or why it is out of date. |
 | `switchRoot(B, root)` | private | Take another root: its own result file when ResultFile follows the root. |
+| `takeRuns(B, runs)` | private | RUNS as Runs, keeping as many settings' results per dataset as Caching.Earlier asks. |
 | `takeSettings(B, S)` | private | S (checked) as Settings, with each kind's cache identity and parts' name (epochMatrixSettings with Kind=). |
 | `keys = tickedKeys(B)` | private |  |
 | `tookFile(B, file)` | private | FILE was loaded or saved: SettingsFile, its folder, the top of RecentSettings. |
 | `tf = uiOk(B)` | private |  |
 | `uiRun(B, fcn)` | private | Run a control's action; its error goes to the status line. |
+| `failed = writeTags(B, keys, sets)` | private | Write each dataset's new tag set (KEYS(j) gets SETS{j}) to its manifest; Datasets, the table and loaded sources follow. |
+| `[failed, added] = writeVariables(B, keys, sets, renamed)` | private | Write each dataset's new set (KEYS(j) gets SETS{j}, renames RENAMED{j}) to its manifest; Datasets, the table and loaded sources follow. |
 
 #### Method details
 
@@ -459,6 +508,33 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
   DatasetRuns version are not restored (DatasetRuns:OldVersion): they
   are computed again.
 
+  Caching (the Cache menu; Caching from a script) keeps two things, so
+  that a change of settings reads nothing from disk again:
+    Computed results: each dataset's part (above) is reused while the
+      settings and its outputs are the same (Results: "Reuse computed
+      results"; off, every Compute and forEach computes every dataset
+      again). Earlier: "Keep results of earlier settings" keeps the
+      parts of the last EarlierSettings settings per dataset (DatasetRuns'
+      MaxIds), so switching back (Hit, Miss, then Hit again) computes
+      nothing. SaveResults: "Save computed results in the result
+      file" (off: a smaller file; computed again after a restart).
+    Loaded data (LoadedData, a DatasetCache): what a run reads from
+      disk for a dataset (the spikes file, the sorting, the signals)
+      stays in memory, so the next Compute with another event,
+      window, trial selection, bin or measure reads no file. Spikes,
+      Signals: which data are kept; LimitGB: the most they may take
+      (the datasets used least recently go first); Compute, RawData,
+      Scripts: which runs keep what they load (Compute, Raw Data,
+      forEach; a run that does not still uses the data held). With
+      Workers, Compute and Raw Data compute a dataset whose data are
+      held here, not on a worker; and with Here ("Compute here while
+      the data fit") they load the others here too until LimitGB is
+      reached, so their data stay for the next run (what a worker
+      loads stays on the worker). A new Scan keeps the data of the
+      datasets whose files did not change (a tag edit included);
+      another root, Clear loaded data (clearLoadedData) and closing
+      the window free them.
+
   The progress strip at the bottom is the browser's and a script's:
     B.progressStart("Histograms", Total=nS);
     for si = 1:nS
@@ -485,11 +561,18 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
 
   Methods (each control's action has one)
     scan(B, Root=, NamePattern=)       find the datasets (the Scan button)
+    MSG = openFromDatabase(B, FOLDERS) recordings found in the lab database (their output
+                                       folders): the folder holding them as the root, scanned,
+                                       them ticked (File > Open from database...: LabLocatorDialog)
     setFilter(B, Subjects=, ExcludeSubjects=, Tags=, TagMode=, ExcludeTags=, Search=)
     clearFilter(B); tick(B, KEYS, TF); tickShown(B); untickAll(B)
     sortBy(B, COLUMN, DIRECTION); clearSort(B); setListSource(B, KEY)
     formEdit(B, CONTROL, VALUE)        a form control edited (Ctl.<CONTROL>, or Ctl.Align.<CONTROL>)
     fillLists(B)                       fill the line / parameter lists
+    DLG = editDownsample(B)            the Downsample signals dialog (DownsampleDialog): the rate
+                                       each signal (LFP, MUA, SPIKE, AUX) is brought to, anti-
+                                       aliased, before Compute or Raw Data (Settings.signal.downsample;
+                                       the Downsample... button beside the Data boxes)
     showEpochs(B)                      the Epoch Diagram window (EpochDiagram) of one dataset
     showGroupCounts(B)                 the Epochs per group window (EpochGroupCounts) of one dataset:
                                        a bar per group (Group by) with its epochs, its trials
@@ -505,12 +588,24 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
                  ScriptAfterCompute)
     [D, T] = loadSessions(B, RunScript=false, TrialsOnly=false)   the ticked datasets on their own
                  clock, not cut into epochs, in B.Sessions (sessionData; one per dataset and kind
-                 of data; the Load whole recordings button); TrialsOnly: trials and digital lines,
-                 no spikes or signal (Load trials only)
+                 of data; the Raw Data button); TrialsOnly: trials and digital lines,
+                 no spikes or signal (Trials Only)
     [VALUES, T] = forEach(B, FN, Name=, Id=, Datasets=, Recompute=, SkipIds=)
                  FN(SRC) or FN(SRC, INFO) per dataset, kept in Runs
                  (DatasetRuns.run); Name defaults to "forEach/" + func2str(FN)
-    forget(B, NAME, KEYS); forgetTicked(B)   (nothing ticked: nothing dropped)
+    forget(B, NAME, KEYS); forgetTicked(B)   (nothing ticked: nothing dropped; forget(B): every
+                 computed result, Cache > Forget all computed results)
+    clearLoadedData(B)                 free the data held in memory (Cache > Clear loaded data)
+    DLG = editTags(B, KEYS)            the tag dialog (TagDialog) on datasets (default: the rows
+                                       selected, else the clicked one; a click on a Tags cell,
+                                       the right-click menu); OK writes them to the manifests
+    setTags(B, KEYS, Set=, Add=, Remove=)   the same from a script (writeManifestTags)
+    DLG = editVariables(B, KEYS)       the variable dialog (VariableDialog: a row per dataset, a
+                                       column per variable) on datasets (default: the rows selected,
+                                       else the clicked one; a click on a Variables cell, the
+                                       right-click menu); OK writes them to the manifests, logged
+    setVariables(B, KEYS, Name=, Value=, Label=, Units=, Description=, Remove=)
+                                       the same from a script (writeManifestVariables)
     loadSettings(B, FILE)              (no FILE: a file dialog; File > Load settings)
     saveSettings(B, FILE)              (no FILE: SettingsFile, else a file dialog; File > Save settings)
     saveSettingsAs(B)                  a file dialog (File > Save settings as)
@@ -537,7 +632,7 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
   Post-processing scripts: the "Post-processing script" box under
   Compute lists scripts (Scripts; + adds one, − takes the one shown
   off the list, Edit opens it). With "Run it after each Compute or
-  Load" (ScriptAfterCompute) ticked, Compute and Load whole recordings
+  Load" (ScriptAfterCompute) ticked, Compute and Raw Data
   run the picked one (Script) in the base workspace once the data are
   in, with this browser put there as B (the script reads R = B.Result
   or S = B.Sessions); "Run now" runs it on them as they are. Its
@@ -574,7 +669,7 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
   (and Magnitude is AUX's) when other kinds are ticked. Load whole
   recordings gives an entry per dataset and kind.
 
-  Whole recordings: Load whole recordings (loadSessions) is the browser
+  Whole recordings: Raw Data (loadSessions) is the browser
   as a way in to the data, not a compute. Each ticked dataset's
   spike trains (Data units or detected: the units Compute uses) or
   its whole signal (LFP, MUA, SPIKE, AUX: the channels the Channels
@@ -585,8 +680,9 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
   (sessionData's fields; D.data the kind; pair a dataset's kinds by
   D.key). A dataset that lacks one of the kinds has no entry for it.
   The event window, the measure and normalization are not
-  used. Nothing is cached or saved in the result file; signals are
-  whole (GBs per dataset). Load trials only (TrialsOnly=true) brings
+  used. No result is kept or saved in the result file (the data read
+  are kept in memory only with Caching.RawData); signals are
+  whole (GBs per dataset). Trials Only (TrialsOnly=true) brings
   the same without the spikes or signal: only the trials and the
   digital lines (D.data "trials"), one per dataset.
 
@@ -639,7 +735,7 @@ Source: [analysis/DatasetBrowser.m](https://github.com/dstolz/ephys_analysis/blo
   Workers DatasetRuns:Serial (no process pool: computed here).
   Preferences (AppPrefs group DatasetBrowser, saved on close): Root,
   NamePattern, Position, Sort, SettingsFolder, RecentSettings, Workers,
-  OnTop, Scripts, Script, ScriptAfterCompute, ScriptFolder.
+  OnTop, Scripts, Script, ScriptAfterCompute, ScriptFolder, Caching.
 
   See also epochMatrix, epochMatrixSettings, epochMatrixRaster,
   TrialRaster, DatasetRuns, outputsStamp, datasetFilter,
@@ -736,6 +832,14 @@ clearFilter(B)
 
 Show every dataset.
 
+##### DatasetBrowser.clearLoadedData
+
+```matlab
+clearLoadedData(B)
+```
+
+Free the data held in memory (LoadedData): the next run reads its datasets from disk again.
+
 ##### DatasetBrowser.clearRecent
 
 ```matlab
@@ -758,7 +862,7 @@ The rows in the scan's order again.
 close(B)
 ```
 
-Close the window (its preferences and, when changed, the result file are saved); B stays.
+Close the window (its preferences and, when changed, the result file are saved; the loaded data freed); B stays.
 
 ##### DatasetBrowser.compute
 
@@ -803,6 +907,38 @@ done(B)
 
 Let wait return (a Compute from the window calls it): the state is saved (when it changed) and wait returns; the window stays.
 
+##### DatasetBrowser.editDownsample
+
+```matlab
+dlg = editDownsample(B)
+```
+
+The Downsample signals dialog (DownsampleDialog): the rate each signal is brought to before Compute or Raw Data.
+
+<details><summary>Help text</summary>
+
+```text
+  DLG = B.editDownsample() opens it (the Downsample... button
+  beside the Data boxes) on the settings' signal.downsample: a
+  rate per signal (LFP, MUA, SPIKE, AUX; blank = the rate on
+  file), with each signal's rate on file in the dataset the
+  lists come from (the clicked row's, else the first ticked)
+  once the root is scanned. On OK the rates go into Settings
+  (the form, the Cached column and the summary follow; OnChange
+  gets "settings"), and Compute and Raw Data bring each signal
+  to its rate (resampleSignal: low-pass filtered first, zero
+  phase, flat to 0.38 x the new rate) before anything else. A
+  new rate for one signal keeps the cached parts of the
+  others. Cancel changes nothing. DLG is the DownsampleDialog:
+  setRate, clearRates, ok and cancel drive it as the clicks
+  do. With the dialog open already, that one comes to the
+  front and is returned. Refused while Busy. In a script, set
+  the rates directly (signals left out keep their rate on file):
+    B.Settings = epochMatrixSettings(B.Settings, signal=struct('downsample', struct('LFP', 250)));
+```
+
+</details>
+
 ##### DatasetBrowser.editScript
 
 ```matlab
@@ -810,6 +946,83 @@ editScript(B, file)
 ```
 
 Open a script (default Script) in the MATLAB editor.
+
+##### DatasetBrowser.editTags
+
+```matlab
+dlg = editTags(B, keys)
+```
+
+Edit datasets' tags in the tag dialog (TagDialog); OK writes them to the datasets' manifests.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `B` |  | *(required)* |  |
+| `keys` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  DLG = B.editTags() opens it on the rows selected in the
+  table (click, Shift+click, Ctrl+click: the right-click
+  menu's Edit tags...), else on the clicked row's dataset
+  (else the first ticked, else the first). B.editTags(KEYS)
+  opens it on those datasets (keys, names or indices of
+  Datasets); the menu's Edit tags (ticked)... passes the
+  ticked ones. A click on a Tags cell opens it on that row's
+  dataset alone.
+  One dataset: the dialog edits its set. Several: it adds
+  tags to all of them or removes tags from all of them; a
+  dataset an Add would take past TagSet.MaxTags either cancels
+  the edit or is left out (the dialog's policy, kept for the
+  session). It offers the tags in use on the root's datasets.
+  On OK each new set is written as setTags writes it
+  (writeManifestTags), and the status line says what was
+  done; Cancel writes nothing. DLG is the TagDialog: its
+  methods (pick, addTyped, removeCurrent, setMode, setPolicy,
+  ok, cancel) drive it as the clicks do. With the dialog open
+  already, that one comes to the front and is returned.
+  Hidden with the browser. Refused while Busy.
+```
+
+</details>
+
+##### DatasetBrowser.editVariables
+
+```matlab
+dlg = editVariables(B, keys)
+```
+
+Edit datasets' variables in the variable dialog (VariableDialog); OK writes them to the datasets' manifests.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `B` |  | *(required)* |  |
+| `keys` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  DLG = B.editVariables() opens it on the rows selected in the
+  table (the right-click menu's Edit variables...), else on the
+  clicked row's dataset (else the first ticked, else the
+  first). B.editVariables(KEYS) opens it on those datasets
+  (keys, names or indices of Datasets); the menu's Edit
+  variables (ticked)... passes the ticked ones. A click on a
+  Variables cell opens it on that row's dataset alone.
+  The dialog has a row per dataset and a column per variable,
+  and offers the variables in use on the root's datasets. On
+  OK each changed dataset's set is written to its manifest
+  (writeManifestVariables, which logs every change with the
+  time and the user) and the status line says what was done;
+  Cancel writes nothing. DLG is the VariableDialog: its
+  methods (newVariable, setLabel, setValue, fillColumn, ok,
+  cancel, ...) drive it as the clicks do. With the dialog open
+  already, that one comes to the front and is returned.
+  Hidden with the browser. Refused while Busy.
+```
+
+</details>
 
 ##### DatasetBrowser.exportScript
 
@@ -959,13 +1172,16 @@ The ticked datasets on their own clock, not cut into epochs (sessionData), in B.
   the kinds in Data's order), also kept in B.Sessions; T the
   status of each ticked dataset (DatasetRuns.run's T: a
   dataset without any of the kinds is "skipped"; one without
-  some has no entry for them). Nothing is cached or written to the
-  result file: each call reads the datasets again. Signals are
+  some has no entry for them). No result is kept or written to
+  the result file; the data come from memory when held there
+  (LoadedData), else from disk, and are kept for the next run
+  only with Caching.RawData. Signals are
   whole (GBs per dataset). RunScript=true then runs Script
   (runScript); the Load sessions button passes
   ScriptAfterCompute. TrialsOnly=true reads no spikes or
   signal: only the trials and digital lines (the Load trials
-  only button).
+  only button). A dataset whose behavior file names no
+  subject gets the table's Subject (from the name pattern).
 ```
 
 </details>
@@ -1055,6 +1271,37 @@ The browser whose window is open on ROOT, else DatasetBrowser(ROOT, ...).
     B = DatasetBrowser.open(root, NamePattern=namePattern);
     if isempty(B.Result), B.wait(); end
     R = B.Result;
+```
+
+</details>
+
+##### DatasetBrowser.openFromDatabase
+
+```matlab
+msg = openFromDatabase(B, folders)
+```
+
+Recordings found in the lab database, as the ticked datasets (File &gt; Open from database...).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `B` |  | *(required)* |  |
+| `folders` | `(1,:) string` | `strings(1, 0)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  openFromDatabase(B) opens LabLocatorDialog; the output folders
+  of the recordings picked come back here. MSG =
+  openFromDatabase(B, FOLDERS) takes the output folders FOLDERS
+  (scripts, tests). The root becomes the folder that holds them
+  all (LabLocator.commonFolder: the copy of an output root they
+  are in, or the project root when the outputs are beside the
+  recordings), it is scanned (scan), and those datasets are
+  ticked, every other one unticked. MSG, also on the status
+  line, names a folder the scan did not find as a dataset.
+  Folders with no folder in common change nothing
+  (DatasetBrowser:NoCommonFolder).
 ```
 
 </details>
@@ -1241,7 +1488,7 @@ Run a post-processing script (default Script) in the base workspace, with this b
 tf = save(B, file)
 ```
 
-Write the result file (default ResultFile): the state, Results and Runs. TF: written.
+Write the result file (default ResultFile): the state, Results and Runs (Runs only with Caching.SaveResults). TF: written.
 
 ##### DatasetBrowser.saveSettings
 
@@ -1323,6 +1570,96 @@ setListSource(B, key)
 ```
 
 The dataset whose lines and parameters the form's lists offer (a clicked row).
+
+##### DatasetBrowser.setTags
+
+```matlab
+setTags(B, keys, opts)
+```
+
+Change datasets' tags from a script: B.setTags(KEYS, Set=, Add=, Remove=).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `B` |  | *(required)* |  |
+| `keys` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Set` |  | *(none: absent unless given)* |  |
+| `Add` |  | *(none: absent unless given)* |  |
+| `Remove` |  | *(none: absent unless given)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  KEYS are keys, names or indices of Datasets. Set= is each
+  dataset's whole new set ("" or {} for none), Add= tags added
+  to each set, Remove= tags taken off each; given together:
+  Set, then Add, then Remove. Tags are a string array, a
+  cellstr or text separated by commas ("ofc, cohort-3"),
+  trimmed and lowercased (TagSet). Every new set is checked
+  first, and nothing is written unless all fit: a tag that
+  breaks the rules errors TagSet:Invalid, a set past
+  TagSet.MaxTags TagSet:TooMany (the dataset named).
+  Each set is then written to the dataset's manifest
+  (writeManifestTags: only its "tags" and "updated" change;
+  a dataset without one, but with its recording, gets one).
+  The table, the tag filter's lists and the sources already
+  loaded follow; OnChange gets "tags". A dataset whose manifest
+  cannot be written is named in the error
+  DatasetBrowser:TagsNotWritten, after the others are written.
+  The manifest counts in each dataset's stamp, so the next
+  Scan marks a retagged dataset's parts "old", as after a tag
+  edit in the pipeline app; until then they stay cached.
+```
+
+</details>
+
+##### DatasetBrowser.setVariables
+
+```matlab
+setVariables(B, keys, opts)
+```
+
+Set or remove datasets' variables from a script: B.setVariables(KEYS, Name=, Value=, ...).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `B` |  | *(required)* |  |
+| `keys` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Name` | `string` | `strings(0, 1)` |  |
+| `Value` |  | `[]` |  |
+| `Label` | `string` | `strings(0, 1)` |  |
+| `Units` | `string` | `strings(0, 1)` |  |
+| `Description` | `string` | `strings(0, 1)` |  |
+| `Remove` | `string` | `strings(0, 1)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  KEYS are keys, names or indices of Datasets. Name= and
+  Value= set one variable on each (a number or text), with
+  Label=, Units= and Description= for a new one or to change
+  them; Remove= takes variables off each (applied first). As
+  writeManifestVariables does it: every change is logged in
+  the manifest's variable_history, and a request that changes
+  nothing writes nothing. Every dataset's new set is checked
+  first, and nothing is written unless all are valid
+  (DatasetVariables:BadName, :BadValue, ...). The table and
+  the sources already loaded follow; OnChange gets
+  "variables". A dataset whose manifest cannot be written is
+  named in the error DatasetBrowser:VariablesNotWritten,
+  after the others are written.
+  Example
+    B.setVariables("subjA_260101_120000", Name="probeDepth", Value=1200, ...
+        Label="Probe Depth", Units="µm");
+```
+
+</details>
 
 ##### DatasetBrowser.showDetails
 
@@ -1466,6 +1803,31 @@ useDefinition(B, name)
 ```
 
 Definition NAME's event, window and trials into Settings; the other settings stay (a pick in the drop-down).
+
+##### DatasetBrowser.viewManifest
+
+```matlab
+v = viewManifest(B, key)
+```
+
+Open a dataset's manifest in a ManifestViewerApp window (the table's right-click menu, File menu).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `B` |  | *(required)* |  |
+| `key` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  V = B.viewManifest() opens the clicked row's dataset (else
+  the first ticked, else the first); B.viewManifest(KEY) the
+  dataset with that key. The viewer is read-only. A dataset
+  without a manifest on disk is named in the status line and
+  V is empty. The window stays hidden when the browser is.
+```
+
+</details>
 
 ##### DatasetBrowser.wait
 

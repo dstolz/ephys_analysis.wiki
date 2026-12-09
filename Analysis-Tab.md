@@ -21,7 +21,7 @@ it, validation says so.
   looked for in the Signals / Spikes / Export output folders when those are
   set.
 - **Open in the analysis app** opens the config in
-  [EphysAnalysisApp](Analysis-App), to edit its figures. Save it there,
+  [EphysFigGenApp](Analysis-App), to edit its figures. Save it there,
   then press **Reload** here. With no config chosen, the button opens the
   analysis app on this project's selected datasets, to make one.
 - The summary under the buttons shows what the config holds: its name and
@@ -39,7 +39,7 @@ it, validation says so.
   (`Analysis.Report`): the step writes these whatever the analysis config's
   own Export / Report **Enabled** says. Where they go, their formats and
   file names come from its Export and Report settings, for example
-  `{OutputFolder}\analysis\{Name}_{Plot}.png` and
+  `{OutputRoot}\analysis\{Name}_{Plot}.png` and
   `{OutputRoot}\analysis\analysis_report.html`. With both off, the plots are
   only drawn.
 - The targets table lists one row per dataset and enabled figure

@@ -115,8 +115,6 @@ With `params.py` missing a sample rate, the recording's rate is used with a warn
 
 Warnings: `:LabelCount`, `:TapersK`, `:NonFinite`, `:LargeGrid`, `:SpikeSpanWindow`, `:DoubleFilter`, `:CoarseBins`.
 
-Tested by [`test_ChronuxDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ChronuxDataset.m), which needs neither Chronux nor real recordings.
-
 ## Reference
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/@ChronuxDataset/ChronuxDataset.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@ChronuxDataset/ChronuxDataset.m)

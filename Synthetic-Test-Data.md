@@ -165,6 +165,8 @@ disp(R.units); disp(R.summary)
 
 The recordings hold units of the amplitudes you give (`AmplitudesUV`, default `[40 60 90 140 200]`) firing at `RateHz` (10 Hz) without events, over the generator's background (`NoiseUV`, `SineUV`) and its two artifacts. `ReportFile=` writes the result as JSON, with the code version.
 
+The pipeline's detection settings remove a spike seen on neighboring sites (`Coincidence = "remove"`), which needs each channel's site. Give them as `SitePositions` in `DetectOptions`; otherwise they come from the recording's probe, and a benchmark recording has none, so every copy is kept, as the Spikes step does without a probe. `R.settings.coincidence` says, per seed, which `Coincidence` ran (`applied`) and why it differs from the one asked for (`note`).
+
 ## Running the generated project
 
 ```matlab

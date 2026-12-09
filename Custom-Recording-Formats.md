@@ -180,6 +180,7 @@ The layouts are in [File formats](File-Formats#open-ephys-gui-sessions). What to
 | `Signals.LineNames = ["TTL1=Trough" "TTL4=InTrial" ...]` | Open Ephys lines are only `TTL1`…`TTLn`; name them so `Behavior.TrialLine` and the exports use your names |
 | `Acquisition.OpenEphys.Recordings` | what a session with several recordings (recording stopped and restarted) is: `"concatenate"` (one dataset, end to end; a warning names each wall-clock gap), `"separate"` (one dataset per recording, each in a part folder with an `openephys-part.json` that the scan creates inside the session folder) or `"single"` (refused) |
 | `Acquisition.OpenEphys.RecordNode`, `.Stream` | which Record Node and continuous stream to read when there are several (blank: the only node, or the lowest id; the stream with the most headstage channels) |
+| `Acquisition.OpenEphys.EventStream` | the stream whose TTL events to use when they are not on the continuous stream (Neuropixels data often has them on an NI-DAQ stream), by folder or stream name; blank: the stream's own. Binary format only |
 
 ```matlab
 cfg.Project.NamePattern = OpenEphysReader.DefaultNamePattern;
@@ -241,7 +242,7 @@ The full description is in [EphysDataset: TDT Synapse blocks](https://github.com
 
 A reader knows one on-disk format and returns the universal data struct; nothing above it changes. Subclass `EphysReader` (in `pipeline/@EphysReader`), fill its protected properties and implement the methods below.
 
-`discoverFiles` and `refreshMetadata` fill: `Files`, `NumFiles`, `RecordingFormat` (`"unknown"` means "not a recording"), `AcqDate`, `Fs`, `NumChannels`, `ChannelNames`, `NativeNames`, `ChannelNumbers` (0-based hardware numbers, reported with the sorted units; they must be unique, or run them through `EphysReader.checkChannelNumbers`, which falls back to positions with a warning), `DigInNames`, `DigInNativeNames` (equal to `DigInNames` when the format has no custom names), `Duration` and `PerFile` (at least `name` and `numAmplifierSamples` per entry).
+`discoverFiles` and `refreshMetadata` fill: `Files`, `NumFiles`, `RecordingFormat` (`"unknown"` means "not a recording"), `AcqDate`, `Fs`, `NumChannels`, `ChannelNames`, `NativeNames`, `ChannelNumbers` (0-based hardware numbers, reported with the sorted units; they must be unique, or run them through `EphysReader.checkChannelNumbers`, which falls back to positions with a warning), `DigInNames`, `DigInNativeNames` (equal to `DigInNames` when the format has no custom names), `Duration` and `PerFile` (at least `name` and `numAmplifierSamples` per entry). Two more are filled only when they apply, and the manifest records both: `Gaps`, the jumps of the acquisition clock the rows hide (`file`, `row`, `samples`), and `DroppedChannels`, for a format whose files can hold different channels: the recording's channels are then those every file holds, and each one left out is listed with its `native` and custom `name`, the `file` it changes at and that file's first `row` (as `IntanReader` does for a channel switched off or on in RHX during a recording).
 
 | Member | Must do |
 | --- | --- |

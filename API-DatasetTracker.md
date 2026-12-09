@@ -16,7 +16,6 @@ Source: [pipeline/@DatasetTracker/DatasetTracker.m](https://github.com/dstolz/ep
   - [Kilosort4 runs](#kilosort4-runs)
 - [Methods](#methods)
 - [Static helpers](#static-helpers)
-- [Who uses it](#who-uses-it)
 - [Example](#example)
 - [Error identifiers](#error-identifiers)
 - [Reference](#reference)
@@ -160,18 +159,6 @@ These are public so the other classes reuse one implementation of the scans they
 
 A recording descriptor is therefore recognized before the sidecar test, which is what keeps a `recording.json` out of the probe and sidecar inventories. See [File formats](File-Formats) for each schema.
 
-## Who uses it
-
-| Caller | Uses |
-| --- | --- |
-| `EphysProject.discover`, `DatasetTracker.findRecordings` | the reader registry, so both agree on what a recording is |
-| `EphysDataset.tracker()` | builds a tracker over `outputFolder()`; it does **not** itself call `latestKilosortRun` |
-| `EphysDataset.manifestStruct()` | `kilosortRunAt(kilosortDir())` for the manifest's sorting block, and `probeMeta` for its probe block |
-| `EphysProject.gatherMetadata` | `hasKilosort()` for the `HasKilosort` column |
-| `EphysPipeline.probeStatus` (the probe step and `plan`) | `probeMeta` for the probe's channel count |
-| The GUI's Probe tab | `probeMeta` / `readJson` |
-| The GUI's Review tab | `latestKilosortRun`, when the dataset has no sorted output in its own sorting folder |
-
 ## Example
 
 ```matlab
@@ -192,8 +179,6 @@ ds = dt.recording(1, AutoMetadata=true);
 | `DatasetTracker:NoRecordings` | `recording(...)` on a tracker whose recording inventory is empty |
 | `DatasetTracker:NoSuchRecording` | `recording("name")` found no recording with that `Name` |
 | `DatasetTracker:BadIndex` | an index passed to `recording`, `probeFile`, `binFile` or `kilosortRun` is not a whole number in range |
-
-Tested by [`test_DatasetTracker.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_DatasetTracker.m).
 
 ## Reference
 

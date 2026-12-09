@@ -38,13 +38,14 @@ Each dataset (recording folder) has an **output folder**:
 │                                        (*.tsq + *.tev), or the universal binary format
 │                                        (recording.json + a data file)
 ├─ <Name>_manifest.json                  what the app knows about this dataset (see below)
+├─ <Name>_labdb.json                     the dataset's session in the lab database (only when it is used)
 └─ <Name>_cleanup.json                   what the Clean up tab removed (only after a clean up)
 
 <output folder>/
 ├─ <Name>_behavior.mat                   behavior step: the trials, paired with the recording
 ├─ <Name>_events.mat                     the digital lines, saved so they are not read again
 ├─ <Name>_artifacts.json                 artifacts step: the bad stretches found (a cache)
-├─ <Name>_wcar.mat                       the adaptive weighted common reference (a cache)
+├─ <Name>_ica.mat                        the ICA model, when ICA denoising is on (keep it)
 ├─ <Name>_extract_LFP.mat                signals step: one file per signal type
 ├─ <Name>_extract_MUA.mat                   (or one <Name>_extract.mat when "one file per
 ├─ <Name>_extract_SPIKE.mat                  signal type" is off)
@@ -57,12 +58,11 @@ Each dataset (recording folder) has an **output folder**:
 ├─ <Name>.bin, <Name>.json               sorting step: the copy of the recording the sorter reads,
 │                                        and a note about it
 ├─ kilosort4/                            sorting step: Kilosort4's results (see below)
-├─ si_<sorter>/                          sorting step with a SpikeInterface sorter (same layout)
-└─ analysis/                             the analysis app's figure files
+└─ si_<sorter>/                          sorting step with a SpikeInterface sorter (same layout)
 
 <Output root, else Project root>/
 ├─ pipeline_runs/<runId>_<name>.json     a record of each pipeline run
-└─ analysis/                             the analysis app's report, and more (see below)
+└─ analysis/                             the analysis app's figure files and report (see below)
 
 <Project root>/
 ├─ pipeline_<name>.m                     the config of the last run, as a script
@@ -78,26 +78,28 @@ In the **one dataset per recording** mode for Open Ephys sessions ([Open Ephys s
 | Where in the app | Writes | What it is for |
 | --- | --- | --- |
 | [Copy tab](Copy-Tab) | a session folder per session, with `session_manifest.json` | copies of a recording and its behavior file, checked against the source |
-| [Project tab](Project-Tab) (Scan, tags, associations) | `<Name>_manifest.json` | the dataset's settings and choices; see [The manifest](#the-manifest) |
+| [Project tab](Project-Tab) (Scan, tags, variables, associations) | `<Name>_manifest.json` | the dataset's settings and choices; see [The manifest](#the-manifest) |
 | [Trials tab](Trials-Tab) (**Load**, **Prefetch ticked**) | `<Name>_events.mat` | the digital lines, read once |
 | Trials tab (**Approve pairing**) | `<Name>_manifest.json` | the approved pairing and its cuts |
 | Trials tab (**Write behavior .mat**) or the behavior step | `<Name>_behavior.mat` | [the trials, paired with the recording](#behavior) |
-| [Artifacts tab](Artifacts-Tab) | `<Name>_artifacts.json`, `<Name>_wcar.mat`, the manifest | automatic artifact periods (a cache); the weighted reference's state (a cache); your manual periods, moved bounds and bad channels |
+| [Probe tab](Probe-Tab) | the manifest; probe maps in the probe folder | the probe and the excluded channels, of the active dataset or, with **Apply to ticked datasets**, of the ticked ones; a probe map you import or design |
+| [Artifacts tab](Artifacts-Tab) | `<Name>_artifacts.json`, `<Name>_ica.mat`, the manifest | automatic artifact periods (a cache); the ICA model, when ICA denoising is on; your manual periods, moved bounds and bad channels (**Apply to ticked datasets** gives the ticked datasets the same bad channels) |
 | [Sorting tab](Sorting-Tab) | `<Name>.bin` and `.json`, `kilosort4/` or `si_<sorter>/` | the sorter's input, and [the sorted units](#sorted-units) |
 | [Signals tab](Signals-Tab) | `<Name>_extract_<TYPE>.mat` | [the filtered signals](#derived-signals): LFP, MUA, SPIKE, AUX |
 | [Spikes tab](Spikes-Tab) | `<Name>_spikes.mat` | [spikes found by a threshold](#spikes) |
 | [Export tab](Export-Tab) | `<Name>.nwb`, `<Name>_nwbinspector.json` | [an NWB file](#exports) |
 | [Analysis tab](Analysis-Tab) (a step of the pipeline), or the analysis app | figure files, a report, a run record | [the analysis app's files](#files-of-the-analysis-app) |
 | [Review tab](Review-Tab) | `cluster_notes.tsv`, `quality_metrics.json`, `quality_report.html` in the sort folder | your unit notes; the unit quality numbers (a cache); the **QC report** page |
-| [Visualize tab](Visualize-Tab) | `<Name>_envelope_<what>.dat` | the overview of a signal, so wide views draw quickly (a cache) |
+| [Visualize tab](Visualize-Tab) | `<Name>_envelope_<what>.dat`; `<Name>_<start>s.svg` where you choose | the overview of a signal, so wide views draw quickly (a cache); the view shown, as vectors (**Save view as SVG...**) |
 | [Run tab](Run-and-Flow-Tabs#run) | `pipeline_runs/...json`, `pipeline_<name>.m` | [the record of a run](#provenance-and-run-records) and the config as a script |
 | Run tab (**Copy outputs to**, **Copy files for the analysis app**) | copies of outputs in a folder you choose | [copies for another computer or share](#copies-of-outputs) |
 | [Clean up tab](Clean-Up-Tab) | `<Name>_cleanup.json` | what was removed, and where the raw files can be copied back from. The tab can also remove what a step wrote so you can run it again: for Sorting the sort folders and the `.bin`, for Signals the extract files, for Spikes the spikes file, for Behavior the behavior and events files, for Artifacts the artifact cache, and for Export `<Name>.nwb` and `<Name>_nwbinspector.json` |
 | [Synthetic tab](Synthetic-Tab) and **File → Create synthetic test project...** | recordings, behavior sessions, sorted units, a config | made-up test data |
+| Any step, copy or clean up, while the [lab database](Lab-Database) is on | `<Name>_labdb.json` in the recording folder; a record in this computer's outbox | the dataset's session in the database; what each step read and wrote, sent when the database answers |
 
 ## The manifest
 
-`<Name>_manifest.json` is the one file the pipeline writes into a recording folder. It remembers everything you decided about that one recording, so a rescan, a new config or a script run finds it again:
+`<Name>_manifest.json` is the one file the pipeline writes into a recording folder (with the lab database on, `<Name>_labdb.json` too). It remembers everything you decided about that one recording, so a rescan, a new config or a script run finds it again:
 
 - the probe map and the channels excluded on the Probe tab;
 - the channels left out of the common reference, and the bad channels ([Artifacts tab](Artifacts-Tab));
@@ -105,10 +107,11 @@ In the **one dataset per recording** mode for Open Ephys sessions ([Open Ephys s
 - the sorted-output folder and the behavior session associated with it;
 - the approved trial pairing and its cuts;
 - the dataset's tags ([Dataset tags](Project-Tab#dataset-tags));
+- the dataset's variables, and when each was created, changed, renamed or removed ([Dataset variables](Project-Tab#dataset-variables));
 - how each output was made (the settings and the reference of every step that wrote a file);
 - any fields of your own that a script added ([`addToManifest`](Working-with-Datasets#add-your-own-fields-to-the-manifest)).
 
-Open it in the manifest viewer with **Dataset → View manifest...**. Don't delete it unless you want to lose all of that. The config, by contrast, holds only settings that apply to every dataset.
+It also notes what the scan found, such as Intan channels left out because they were switched off during the recording. Open it in the manifest viewer with **Dataset → View manifest...** (in the analysis app, right-click the Data tab's table; in the dataset browser, **File → Open manifest viewer**). Don't delete it unless you want to lose all of that. The config, by contrast, holds only settings that apply to every dataset.
 
 ## Time and channel conventions
 
@@ -155,11 +158,11 @@ A derived event marked **Include in the original dataset** is also a true/false 
 
 - `status` (`approved` only after your review or [auto approval](Trials-Tab#auto-approval)), `autoApproved`, `trialLine`, `invertedLines`;
 - `Fs`, `nSamples`, `signalFs`;
-- `nTrials`, `nIntervals`, `nPaired`, `cutTrials`, `cutIntervals`;
-- `countMismatch`, `warnings`, `partialIntervals`, `unpairedTrials`, `unpairedIntervals`;
+- `nTrials`, `nIntervals`, `nPaired`, `cutTrials`, `cutIntervals`, `dropIntervals` (single intervals dropped from the middle);
+- `countMismatch`, `timingMismatch` (the first trial whose end disagrees with the behavior session's timestamps, 0 for none), `warnings`, `partialIntervals`, `unpairedTrials`, `unpairedIntervals`;
 - `fingerprint`, `summary`, `conventions`.
 
-The file also holds `conversion`: the behavior file it came from, the dataset's tags and the [provenance](#provenance-and-run-records).
+The file also holds `conversion`: the behavior file it came from, the dataset's tags and variables, and the [provenance](#provenance-and-run-records).
 
 ## Derived signals
 
@@ -170,7 +173,7 @@ The file also holds `conversion`: the behavior file it came from, the dataset's 
 | `Y` | the signal as a table of numbers, `[nSamples x nChannels]`: `Y.LFP`, `Y.MUA`, `Y.SPIKE` in microvolts, or `Y.AUX` in volts. In a per-type file the other fields are empty |
 | `events` | one field per digital line: onset and offset seconds of each interval, with the line's polarity applied |
 | `info` | the channel names, the sample rate and filters of each signal, the common reference used, the bad channels interpolated, and the artifact periods erased before any signal was made |
-| `conversion` | the tool, date, dataset, its tags, the source folder and the [provenance](#provenance-and-run-records) |
+| `conversion` | the tool, date, dataset, its tags and variables, the source folder and the [provenance](#provenance-and-run-records) |
 
 ## Spikes
 
@@ -179,7 +182,7 @@ The file also holds `conversion`: the behavior file it came from, the dataset's 
 | Variable | Contents |
 | --- | --- |
 | `detected` | per channel, the spike times (seconds) and optionally the waveforms (microvolts); the channel numbers and names; the thresholds and counts; what was done about artifacts and about the same spike appearing on neighboring sites |
-| `conversion` | provenance |
+| `conversion` | the dataset, its tags and variables, and the provenance |
 
 Sorted units are not in it: they stay in the sort folder (next section), and everything that uses them reads them from there.
 
@@ -220,7 +223,7 @@ In MATLAB the units come as one struct with one row per unit in each field (`ds.
 
 ## Exports
 
-The Export step writes an NWB 2 file, `<Name>.nwb`: the electrodes on the probe, the signals, the sorted units, the paired trials, the digital lines and the erased artifact periods. It also writes `<Name>_nwbinspector.json`, the findings of the NWB checker. Both need Python ([Export tab](Export-Tab); [Installation](Installation#optional-a-python-for-the-nwb-export)). The exact layout is in [File formats](File-Formats#nwb-export-ephysdatasetexportnwb-the-export-step).
+The Export step writes an NWB 2 file, `<Name>.nwb`: the electrodes on the probe, the signals, the sorted units, the paired trials, the digital lines and the erased artifact periods, with the dataset's tags and variables in its notes. It also writes `<Name>_nwbinspector.json`, the findings of the NWB checker. Both need Python ([Export tab](Export-Tab); [Installation](Installation#optional-a-python-for-the-nwb-export)). The exact layout is in [File formats](File-Formats#nwb-export-ephysdatasetexportnwb-the-export-step).
 
 Data for FieldTrip, Chronux, neuroGLM, mTRF and current source density is not a pipeline output. The [dataset browser](Dataset-Browser-Guide) builds it in MATLAB from the files above, with its post-processing scripts.
 
@@ -230,35 +233,37 @@ The analysis app ([Analysis app guide](Analysis-App-Guide)) reads the pipeline's
 
 | File | Where | What it is |
 | --- | --- | --- |
-| figure files | `<output folder>/analysis/<Name>_<figure id>_<unit>.png` (and `.svg`, `.eps`, `.pdf`, as you tick them) | one file per figure page (a unit, a channel or the dataset) and file type. The folder and the name pattern are on the app's **Export** tab |
+| figure files | `<Output root, else Project root>/analysis/<Name>_<figure id>_<unit>.png` (and `.svg`, `.eps`, `.pdf`, as you tick them), beside the report | one file per figure page (a unit, a channel or the dataset) and file type. The folder and the name pattern are on the app's **Export** tab. A config saved before this was the default keeps its own folder, often `{OutputFolder}\analysis`, each dataset's output folder |
 | report | `<Output root, else Project root>/analysis/analysis_report.html` and/or `.pdf` | all the figures of the ticked datasets with their captions, summary tables and settings in one file. With **One per dataset** ticked, one file per dataset |
 | figures across sessions | `<Output root, else Project root>/analysis/sessions/` | pages for figures that pool several datasets |
 | data behind those figures | `<Output root, else Project root>/analysis/data/all_<figure id>.mat` | written only when the analysis config asks for it (`Export.Data`; the app has no box for it); can be large |
 | run record | `<report folder>/analysis_runs/<runId>_<name>.json` | the settings, code version and results of each analysis run |
 | analysis config | wherever you save it (**File → Save config**) | the figures and settings, as a JSON file |
 | generated script | wherever you save it (**File → Generate script**) | a script that draws the same figures without the app |
+| trial values | wherever you save them (right-click a trial panel: **Export data (CSV)...**) | the per-trial values of the trial panels, one row per trial, as a CSV file |
 | stars and notes | `<output folder>/<Name>_favorites.json`, `<Name>_notes.json` | see [Stars, notes and tags](#stars-notes-and-tags) |
-| plot designs, figure templates | `EphysPlotDesigns` and `EphysFigureTemplates` folders beside MATLAB's preferences folder (or a folder you choose, such as one the lab shares) | the looks and figure layouts you saved, one JSON file each |
+| plot designs, figure templates | `EphysPlotDesigns` and `EphysFigureTemplates` folders beside MATLAB's preferences folder (or a folder you choose, such as one the lab shares) | the looks and figure layouts you saved, and the figures saved as panel types (**Save as panel type...**), one JSON file each |
 
-The only file the analysis app may write beside the pipeline's outputs is the unit quality cache (`quality_metrics.json` in the sort folder), when a figure keeps good units only.
+Besides its stars and notes, the analysis app writes beside the pipeline's outputs only the unit quality cache (`quality_metrics.json` in the sort folder), when a figure keeps good units only, and a dataset's manifest when you edit its variables on the Data tab (only the variables change).
 
 ## Files of the dataset browser
 
 | File | Where | What it is |
 | --- | --- | --- |
-| `DatasetBrowser_results.mat` | the project root you opened | the browser's saved state (ticks, filter, settings), its last result, and each dataset's computed part, so the next **Compute** only does what changed. It can be large. Delete it to start over |
+| `DatasetBrowser_results.mat` | the project root you opened | the browser's saved state (ticks, filter, settings), its last result, and each dataset's computed parts, so the next **Compute** only does what changed. It can be large; with **Cache → Save computed results in the result file** off, the computed parts are left out and it stays small. Delete it to start over |
 | settings file | wherever you save it (**File → Save settings**) | the event, window, trial groups and other choices, as JSON, to reuse or share |
 | compute script | wherever you save it (**File → Export compute script...**) | the shortest script that computes the same result without the window |
 
-See [Dataset browser](Dataset-Browser) for the details.
+The browser also writes a dataset's manifest when you edit its tags or variables there (only those change). See [Dataset browser](Dataset-Browser) for the details.
 
 ## Stars, notes and tags
 
-Three kinds of annotation live next to the data, so they move with it:
+Your annotations live next to the data, so they move with it:
 
 | What | Where | Set in |
 | --- | --- | --- |
-| tags | the dataset's `<Name>_manifest.json` | the pipeline app's Project tab ([Dataset tags](Project-Tab#dataset-tags)) |
+| tags | the dataset's `<Name>_manifest.json` | the pipeline app's Project tab ([Dataset tags](Project-Tab#dataset-tags)), or the dataset browser |
+| variables | the dataset's `<Name>_manifest.json`, with when each changed | the pipeline app's Project tab ([Dataset variables](Project-Tab#dataset-variables)), the analysis app's Data tab, or the dataset browser |
 | stars on a dataset, channels or units | `<Name>_favorites.json` in the output folder (deleted when the last star is cleared) | the analysis app |
 | notes on a dataset, channels or units | `<Name>_notes.json` in the output folder (deleted when the last note is emptied) | the analysis app's notepad |
 | unit notes shared with phy | `cluster_notes.tsv` in the sort folder | the Review tab's **Notes** column, or phy |
@@ -283,8 +288,8 @@ You can delete a cache: it is rebuilt when needed.
 | --- | --- |
 | `<Name>_events.mat` | the raw digital lines, so the Trials tab and the pairing don't read the recording again |
 | `<Name>_artifacts.json` | the automatic artifact periods, reused while the detection settings, the common reference, the excluded channels and the recording files are unchanged. Manual periods and moved edges are applied on top each time, so they need no new detection |
-| `<Name>_wcar.mat` | the adaptive weighted common reference, which takes a pass over the whole recording to work out |
-| `<Name>_envelope_<what>.dat` | the Visualize tab's overview of one signal (`<what>`: `recording`, `recording_car` / `_cmr` / `_wcar`, `bin`, `LFP`, `MUA`, `SPIKE` or `AUX`), built in the background and rebuilt when stale |
+| `<Name>_ica.mat` | the ICA model, fitted once per recording when ICA denoising is on. Keep it with the manifest: the components chosen are numbered by it ([Files on disk](File-Formats#ica-model-name_icamat)). An old `<Name>_wcar.mat`, from the adaptive weighted CAR, since removed, can be deleted |
+| `<Name>_envelope_<what>.dat` | the Visualize tab's overview of one signal (`<what>`: `recording`, `recording` with `_ica`, `_local`, `_car` or `_cmr` as read, `bin`, `LFP`, `MUA`, `SPIKE` or `AUX`), built in the background and rebuilt when stale |
 | `kilosort4/settings.json` | exactly what the sorting run used |
 | `kilosort4/ks4_status.json` | how the run ended: `done`, `error` (with the message and traceback) or `canceled` for a run stopped with **Stop runs...**. A SpikeInterface sorter's run writes `si_status.json`, the same with a few more details |
 | `kilosort4/ks4_exit.txt` | empty; a background run's process has exited. With no `ks4_status.json` beside it, the run failed before Python could report (a missing Python or conda environment, a crash) |
@@ -292,9 +297,10 @@ You can delete a cache: it is rebuilt when needed.
 | `<Name>.bin`, `<Name>.json` | the sorting step's copy of the recording (artifacts erased, the common reference subtracted when one is set) and its note. After sorting, only phy's trace view and the spike waveforms on the Review tab and in the analysis need it; the [Clean up tab](Clean-Up-Tab) removes it |
 | `kilosort4/temp_wh.dat` | Kilosort4's own filtered copy of the recording; the sorted units do not need it, and the Clean up tab removes it |
 | `<Name>_cleanup.json` | written by the [Clean up tab](Clean-Up-Tab) in the recording folder: what it removed, how and where to, and, for raw files, where to copy them back from |
+| `<Name>_labdb.json` | written in the recording folder when the [lab database](Lab-Database) is used: the dataset's session id in the database (the same from every computer), the subject it was assigned to, and when phy was opened and saved on its sort. Not a cache: keep it with the recording |
 | `%LOCALAPPDATA%\ephys_analysis\output_index.mat` | on this computer: what each output file holds, so a scan of a network share opens each file only once. Deleting it only makes the next scan slower |
 
-Don't delete the manifest unless you want to lose the dataset's probe, exclusions, bad channels, manual artifact periods, associations, tags and approved trial cuts.
+Don't delete the manifest unless you want to lose the dataset's probe, exclusions, bad channels, manual artifact periods, associations, tags, variables and approved trial cuts.
 
 ## Copies of outputs
 
@@ -323,7 +329,9 @@ Don't delete the manifest unless you want to lose the dataset's probe, exclusion
 | a config `.json` (default folder `pipeline/pipeline_configs`) | your pipeline settings: **File → Save config** |
 | a generated `.m` script | **File → Generate script** |
 | your probe folder (default `pipeline/probes`) | probe maps (`<probe>.json`), their Kilosort4 settings (`<probe>.ks4.json`) and the channel mapper's chains (`<probe>.chanmap.json`) |
-| MATLAB's preferences | the window position, recent files, table sorts, display choices and other things that belong to you rather than to a project |
+| MATLAB's preferences | the window position, recent files, table sorts, display choices, the filters you saved in the analysis app's **Filter...** window, and other things that belong to you rather than to a project |
 | a synthetic test project | recordings, behavior sessions, `kilosort4/` ground truth, a probe map, `synthetic_pipeline.json` and a `README.txt` |
+| `%LOCALAPPDATA%\caraslabdb\client` (lab database only) | the records waiting to be sent to the [lab database](Lab-Database) (`outbox`), and the checksums and caches behind them; shared with the lab's other toolboxes. The settings are in MATLAB's preferences, the password in your MATLAB vault, never in a file |
+| `.caraslabdb-root.json` at the top of a storage root (lab database only) | the marker written when a root is registered in the Database window, so a folder mapped to the wrong root is refused |
 
 You can delete a cache whenever you like. Never delete a recording folder's manifest by accident, and don't move outputs without their manifest.

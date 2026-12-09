@@ -4,6 +4,7 @@
 - [Installation](Installation)
 - [Platforms](Platforms) · Windows, macOS, Linux
 - [Quick start](Quick-Start) · 15 minutes, no data needed
+- [Lab database](Lab-Database) · optional: record and find files
 
 ---
 
@@ -50,17 +51,19 @@
   - [EphysProject](API-EphysProject)
   - [EphysDataset](API-EphysDataset)
   - [Readers](API-Readers)
-  - [DatasetOutputs](API-DatasetOutputs)
+  - [DatasetOutputs](API-DatasetOutputs) · [SignalFilter](API-SignalFilter)
   - [DatasetTracker](API-DatasetTracker)
   - [OutputTransfer](API-OutputTransfer)
   - [RunLock](API-RunLock)
-  - [CopySchedule](API-CopySchedule)
+  - [CopySchedule](API-CopySchedule) · [SessionPrecompute](API-SessionPrecompute)
+  - [LabBridge](API-LabBridge) · [LabCapture](API-LabCapture) · [LabLocator](API-LabLocator)
   - [TagSet](API-TagSet) · [TagDialog](API-TagDialog)
+  - [DatasetVariables](API-DatasetVariables) · [VariableDialog](API-VariableDialog)
   - [SyntheticDesign](API-SyntheticDesign)
   - [EphysPipelineApp](API-EphysPipelineApp)
   - [ProbeDesignerApp](API-ProbeDesignerApp)
   - [ChannelMapperApp](API-ChannelMapperApp) · [ChannelMap](API-ChannelMap) · [HardwareBank](API-HardwareBank)
-  - [ManifestViewerApp](API-ManifestViewerApp)
+  - [ManifestViewerApp](API-ManifestViewerApp) · [ManifestText](API-ManifestText)
   - [EphysTraceViewer](API-EphysTraceViewer) · [EphysTraceSource](API-EphysTraceSource) · [EphysTraceEnvelope](API-EphysTraceEnvelope)
   - [Functions](API-Functions)
 
@@ -75,12 +78,14 @@
 *Writing scripts*
 - [Analysis scripting](Analysis-Scripting) · start here
 - [Analysis configs](Analysis-Configs)
+- [Command line](Analysis-App-Command-Line) · change figures by typing
 - API
   - [EphysAnalysisConfig](API-EphysAnalysisConfig)
   - [EphysAnalysisRunner](API-EphysAnalysisRunner)
   - [EphysAnalysisScript](API-EphysAnalysisScript)
-  - [EphysAnalysisApp](API-EphysAnalysisApp)
+  - [EphysFigGenApp](API-EphysFigGenApp) · [PlotConsole](API-PlotConsole)
   - [PlotDesign](API-PlotDesign) · [FigureTemplate](API-FigureTemplate)
+  - [TrialDataExport](API-TrialDataExport) · [SignalFilter](API-SignalFilter)
   - [DatasetFavorites](API-DatasetFavorites) · [DatasetNotes](API-DatasetNotes)
   - [Analysis functions](API-Analysis-Functions)
 

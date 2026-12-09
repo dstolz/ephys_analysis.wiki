@@ -69,7 +69,7 @@ only with `IncludeUnpaired=true`, never copies an ambiguous row, and with
 | Stitch selected rows | merges the selected rows (click, then Ctrl- or Shift-click) into one `stitched` session: they must hold exactly one recording folder and at least two ePsych files. See [Stitching](#stitching-epsych-files) |
 | Unstitch | puts the selected stitched rows back as Find sessions paired them |
 | Preview (dry run) | reports what a copy would do, including a free-space check, how much of a partial copy is already there and how much is left to copy; writes nothing |
-| Copy selected | copies the ticked rows **in the background**: the app stays usable, a progress panel opens above the table and the table's **Result** column tracks each row (see [Watching a copy](#watching-a-copy)). The button becomes **Cancel copy**, which stops at once: robocopy is ended, or the SHA-256 being taken stops part way, and the row becomes `canceled`. The file being copied or checksummed is left part way; what has been copied is kept, and **Copy selected** (`resume`) completes it later |
+| Copy selected | copies the ticked rows **in the background**: the app stays usable, a progress panel opens above the table and the table's **Result** column tracks each row (see [Watching a copy](#watching-a-copy)). The button becomes **Cancel copy**, which stops at once: robocopy is ended, or the SHA-256 being taken stops part way, and the row becomes `canceled`. The file being copied or checksummed is left part way; what has been copied is kept, and **Copy selected** (`resume`) completes it later. With steps ticked on the [Precompute for curation](#precompute-for-curation) panel, the copied sessions are then precomputed in the background |
 | After copying, open the copied sessions as the project | after a batch in which no session failed, sets the Project root to the folder holding the copied (and already present) sessions, scans it and makes the first copied session the active dataset (for an Open Ephys session split into one dataset per recording, its first part folder) |
 
 The table lists one row per recording, and one per ePsych file that has no
@@ -98,6 +98,7 @@ never guessed at.
 
 - [Watching a copy](#watching-a-copy)
 - [Stitching ePsych files](#stitching-epsych-files)
+- [Precompute for curation](#precompute-for-curation)
 - [Scheduled copy](#scheduled-copy)
 - [After copying](#after-copying)
 
@@ -235,6 +236,73 @@ copy. A session folder copied earlier with the other pairing (its ePsych file
 unstitched, or stitched when this row is not) fails the row: remove that
 behavior file by hand first.
 
+## Precompute for curation
+
+Curating a new session waits for a few slow things: the digital lines read
+before the Trials tab pairs the trials, the ICA model fitted before the ICA
+components window opens, the artifact detection behind the Artifacts tab's
+**Detect / Preview**, and the envelope the strip under its plot (and the
+Visualize tab's overview) draws. Each is kept in a file next to the dataset's
+outputs and reused while what made it is unchanged, so the **Precompute for
+curation** panel has them done right after a copy, while nobody waits
+([`SessionPrecompute`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/SessionPrecompute.m)):
+
+| Control | Meaning |
+| --- | --- |
+| Trial pairing | read the digital lines once and keep them (`<Name>_events.mat`), for a dataset with an Epsych2 session (or a TDT block's epocs). With `Behavior.AutoApprove` in the config, a pairing whose trial and interval counts match without cuts is approved, as the Trials tab's **Prefetch** does; one that needs a person is left for the Trials tab |
+| ICA fit | with ICA on in the config: the bad channels suggested and the ICA model fitted (`<Name>_ica.mat`). With **Selection** `auto` the suggested components are chosen; with `manual` they are left for the ICA components window |
+| Artifact detection | the automatic detection of the config's Artifacts, Reference and ICA settings, kept in `<Name>_artifacts.json` with its per-channel counts (whether or not the config's automatic detection is on). The reference channels and bad channels are settled first. With ICA on and the components not chosen yet (`manual`), the detection waits: the next precompute of the session detects once they are chosen |
+| Overview envelope | the envelope of the recording as stored (`<Name>_envelope_recording.dat`). With ICA on and the dataset's ICA model there (**ICA fit**), also the envelope of the ICA components' activity (`<Name>_envelope_components.dat`), the lines of the strip that show where ICA is active. It never fits a model itself: without one, the message says the components' activity waits for the ICA model |
+| Config + Browse... | the pipeline config (`.json`) the precompute uses. Use the one you curate with: each file is kept with the settings that made it, and one made with other settings is made again when you curate. Blank: this app's config file (save it first: the precompute reads the file, so unsaved edits do not count) |
+| Time limit (min) | a scheduled run starts no precompute step after this many minutes (default 120, 1 to 720), so it does not hold up the next copies; the step under way finishes, and the next run does what is left. **Copy selected** has no limit |
+| Use process pool | artifact detection on the config's process pool (its Parallel section): faster, but the computer is busier while you curate. Off (default): one chunk at a time |
+| Stop | stops the precompute of the last **Copy selected**. What it has finished is kept; the step under way is dropped |
+
+Nothing is ticked at first; the panel's settings are preferences. With a step
+ticked:
+
+- **Copy selected** precomputes, once the batch is done, every session it
+  copied or found already present that holds a recording, oldest first. It
+  runs in a hidden MATLAB of its own, at below-normal priority, so the app
+  stays free: the panel's second row shows where it is
+  (`Precomputing 2 session(s) in the background (40%): 1 of 2: ...`) and then
+  how it went (`Precompute done at 15:42: 2 dataset(s): 6 computed, 2 ready.`,
+  red when a step failed); its tooltip and the log list what each dataset's
+  steps did. As each dataset is done, the open project's dataset of that
+  recording reads its manifest again, so the bad channels, reference
+  channels, ICA components and approved pairings are the app's too. Sessions
+  copied while a precompute runs go in the next one. The job runs on if the
+  app is closed; its files (settings, state, log) are under
+  `%LOCALAPPDATA%\ephys_analysis\precompute_jobs` and are deleted after a
+  week.
+- **Save schedule** takes the steps, config, time limit and process pool
+  with the other settings: each [scheduled run](#scheduled-copy) then
+  precomputes after copying.
+
+Each step's result is one of `computed` (done now), `ready` (already current:
+only checked, which takes seconds), `skipped` (does not apply: no trial
+source, ICA off, no recording, or a pipeline run is using the dataset),
+`waiting` (artifact detection waits for the ICA components), `failed` or
+`not reached` (the time limit, or **Stop**). A dataset a pipeline run is
+using (its run lock) is left alone, and while the precompute works on a
+dataset it holds that lock.
+
+On the Artifacts tab, a detection kept with the tab's settings is shown at
+once, without reading the recording: when the tab opens, when it shows
+another dataset, and when **Detect / Preview** is pressed (see
+[Artifacts](Artifacts-Tab#artifacts)). The same from a script:
+
+```matlab
+R = SessionPrecompute.run(folders, Config="D:/configs/curate.json");      % in this MATLAB
+R = SessionPrecompute.run(folders, Config=cfg, Steps=["pairing" "envelope"]);
+job = SessionPrecompute.start(folders, Config="D:/configs/curate.json");  % in a hidden MATLAB
+while ~job.Done
+    pause(2);
+    job = SessionPrecompute.poll(job);
+end
+SessionPrecompute.countText(job.Results)     % "2 dataset(s): 6 computed, 2 ready"
+```
+
 ## Scheduled copy
 
 The **Scheduled copy** panel sets up a Windows Task Scheduler task that copies
@@ -282,6 +350,19 @@ log and on the status line:
 | `stitched_by_hand` | a session copied by hand with stitched ePsych files (its `session_manifest.json` says so), also when a later ePsych file starts during the recording: copying its paired row would add a second behavior file to the folder |
 | `skipped` | its source changed within the quiet time, or another copy is writing it at that moment. A later run takes it |
 
+**Precompute.** With steps ticked on the
+[Precompute for curation](#precompute-for-curation) panel when the schedule
+was saved, each run then precomputes the sessions of the days it searched
+that hold a recording and are copied (`copied`, `already_present`,
+`stitched_by_hand`), oldest first, with the config named there (read afresh
+on each run). What is already current is only checked, so a session is
+precomputed in full once and then costs seconds; one left by the time limit,
+or waiting for ICA components chosen by hand, is done by a later run. A
+precompute that fails, or cannot start (its config is not there), does not
+fail the run: the status line adds `Precompute: 2 dataset(s): 6 computed,
+2 ready.` (or why it did not run), and its tooltip what each dataset's steps
+did.
+
 **Two copies never write one session.** Every copy batch in flight (from the
 app, a script or a scheduled run) keeps a job folder under
 `%LOCALAPPDATA%\ephys_analysis\copy_jobs`, and a batch skips a session that
@@ -304,6 +385,9 @@ script:
 sch = CopySchedule;                        % this Windows user's schedule
 s = CopySchedule.defaults();               % roots, pairing, EveryMin=60, LookBackDays=3, QuietMin=15, ...
 s.Subjects = ["SUBJ-ID-1255" "SUBJ-ID-13*"];   % or "*": every subject
+s.Precompute = ["pairing" "ica" "artifacts" "envelope"];   % optional: after copying
+s.PrecomputeConfig = "D:/configs/curate.json";              % needed with Precompute
+s.PrecomputeMaxMin = 120;                  % no step started after 120 min
 sch.save(s);                               % write the settings, create the task
 st = sch.status();                         % next run, last run, problems
 sch.startNow();                            % a run now, in the background
@@ -323,6 +407,6 @@ preprocessed session while the source still holds every file with the same
 size, and the clean-up record says where to copy it back from. Copying it
 again with **If it exists** = `resume` copies only the missing files.
 
-The tab's settings (the subjects, roots, pairing and copy options, not the
-dates) are preferences. The scheduled copy keeps its own settings file, which
+The tab's settings (the subjects, roots, pairing and copy options and the
+Precompute panel, not the dates) are preferences. The scheduled copy keeps its own settings file, which
 its task reads.

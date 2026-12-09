@@ -1,6 +1,6 @@
 A pipeline config holds every setting of every step, which steps are enabled, the project root and output root, the dataset selection, the dataset-name pattern, the reader options, the common reference and where to copy the outputs. It is a MATLAB value object (`EphysPipelineConfig`) that round-trips through JSON exactly, and it is the only thing the GUI, the headless runner and generated scripts share.
 
-Per-recording state (probe, excluded channels, channels left out of the common reference, bad channels, tags, manual artifact periods and hand-moved artifact bounds, sorted-output folder, Epsych2 session, approved trial cuts) is **not** in the config. It lives in each dataset's manifest.
+Per-recording state (probe, excluded channels, channels left out of the common reference, bad channels, tags, dataset variables, manual artifact periods and hand-moved artifact bounds, sorted-output folder, Epsych2 session, approved trial cuts) is **not** in the config. It lives in each dataset's manifest ([Working with datasets](Working-with-Datasets#the-manifest)).
 
 <!-- toc -->
 **Contents**
@@ -90,11 +90,13 @@ issues = cfg.validate(CheckPaths=false);    % skip file/folder existence checks
 - `Project`, `Acquisition`, `Parallel`, `Probe` and `Reference` are always checked, and so are `Artifacts.Fill`, `NoiseBandHz` and `NoiseSeed` (the fill applies to the manual periods too), `Sorting.Quality` and `Behavior.DerivedEvents`. A step's section is otherwise checked only when that step is enabled, except that `Signals.LabelField` and `Signals.LineNames` are also checked when Behavior is on, because they name the trial line. `Transfer` and `AnalysisCopy` are checked when they are on.
 - Severity `"error"` stops `run()`; `"warning"` does not. The `Step` column of the table names the section: `project`, `acquisition`, `parallel`, `probe`, `reference`, `behavior`, `artifacts`, `sorting`, `signals`, `spikes`, `export`, `analysis`, `transfer`, `analysiscopy`.
 - Project: the root must exist (error); no output root, or `Selection = "list"` with no datasets, are warnings; the name pattern must parse (error), and a `TokenColumns` entry that is not in it is a warning; `NewDatasetTags` that are not valid tags, or more than 12, are warnings.
+- Acquisition: `OpenEphys.Recordings` is `"concatenate"`, `"separate"` or `"single"`, `OpenEphys.RecordNode` is blank or digits, `OpenEphys.EventStream` is text, and `TDT.GainToMicrovolts` is `NaN` or positive (errors).
 - Probe: `DefaultProbeFile` and each rule's probe file must exist, and `RuleSubjects` and `RuleProbes` need one entry each per rule (errors).
-- Reference: `Mode` is `"none"`, `"car"`, `"cmr"` or `"wcar"`, and `0 <= BadLow < BadHigh` (errors). With `"wcar"`, each `WCAR_*` field must lie in its range ([below](#the-common-reference-reference)).
+- Reference: `Mode` is `"none"`, `"car"` or `"cmr"`, and `0 <= BadLow < BadHigh` (errors). `"wcar"`, the adaptive weighted CAR, was removed: a config that still says it is an error that says so.
 - Behavior: with the step on, no search folders is a warning, `MaxStartOffsetMin` must be positive, and `PairTrials` needs a `TrialLine`. Every derived event is checked whether or not the step is on: a valid, unique name that is neither `Trial` nor the trial line, a `Line`, `Combine` of `"all"` or `"any"`, and at least one condition that parses (errors); derived events without `PairTrials` are a warning.
-- Artifacts: with detection on, `Method` must be known, `Threshold` positive and `MinChannels` at least 1 (errors); a `"microvolts"` or `"commonmode"` threshold below 50 µV is a warning, because a robust-SD multiplier read as microvolts sits inside the noise.
+- Artifacts: with detection on, `Method` must be known, `Threshold` and `CommonModeThreshold` positive and `MinChannels` at least 1 (errors); a `"microvolts"` or `"commonmode"` threshold below 50 µV is a warning, because a robust-SD multiplier read as microvolts sits inside the noise.
 - Sorting: `Sorter` must be `"kilosort4"` or the name of a SpikeInterface sorter (an identifier), `PythonExe` is required, `MaxConcurrent` must be a whole number of at least 1, and each of `Devices` a torch device (`cpu`, `mps`, `cuda` or `cuda:N`); all are errors otherwise. With a SpikeInterface sorter, its `SIParams` must be blank or a JSON object (error), the Kilosort4 checks below do not apply, and any `Devices` are a warning (they are Kilosort4's). With Kilosort4, `KS4.nt` must be a positive odd integer and `KS4.shank_spacing` 0 or more (errors). Warnings: more `Devices` than `MaxConcurrent` (the extra devices stay idle), several `Devices` with blocking runs (only the first is used), `Devices` next to a `torch_device` in `KS4ExtraJSON` (`Devices` wins), and two or more background runs at once (`MaxConcurrent` ≥ 2) with no more than one device listed: they all go on one GPU (that device, else the `torch_device` of `KS4ExtraJSON`, else Kilosort4's first GPU) and together can run out of its memory. A single device of `cpu` raises no warning.
+- Signals: the section must turn into `deriveSignals` options (`signalOptions`: a signal ticked, channel and notch lists that parse, valid bands and suffix), `MatVersion` is `"-v7.3"` or `"-v7"`, and with `LineNoise.Enabled` each `LineNoise` field must lie in its range (errors).
 - Spikes: `ThresholdScope` is `"chunk"` or `"recording"`, `ArtifactMode` `"reject"`, `"erase"` or `"none"`, `Coincidence` `"remove"`, `"tag"` or `"none"` (with a positive `CoincidenceRadiusUm` and a `CoincidenceJitterMs` of 0 or more).
 - Export: at least one format, and each must be one of `EphysPipelineConfig.ExportFormats`. The `nwb` format needs a Python (`Export.NWB.PythonExe`, else `Sorting.PythonExe`), a valid `NWB.Sex` (`F`, `M`, `U`, `O`), `NWB.Age` (an ISO 8601 duration such as `P90D`), `NWB.TimeZone` (an IANA name) and `NWB.SessionStartTime` (`yyyy-MM-dd HH:mm:ss`); it warns while `Species`, `Sex` or `Age` is not set, which nwbinspector reports.
 - Analysis: `ConfigFile` is required, and (with `CheckPaths`) must be an analysis config that loads; its own `validate()` issues, its `Source` aside, come back as rows of step `analysis` (`Field` such as `Figures.unit_card.window`). Writing neither the figures nor the report is a warning.
@@ -124,7 +126,7 @@ cfg.Project.AutoTag       = true;
 cfg.Project.NewDatasetTags = ["pilot" "2-shank"];   % given once, to each dataset found with no manifest yet
 ```
 
-A scan (`EphysProject.refresh(NewTags=...)`, which `EphysPipeline` calls for you) gives these tags to each dataset whose first manifest it writes. Tags are metadata: no step reads them, and the [dataset browser](Dataset-Browser-Scripting) and the analysis app filter on them. To tag existing datasets from a script, see [Working with datasets](Working-with-Datasets#tags).
+A scan (`EphysProject.refresh(NewTags=...)`, which `EphysPipeline` calls for you) gives these tags to each dataset whose first manifest it writes. Tags are metadata: no step reads them, and the [dataset browser](Dataset-Browser-Scripting) and the analysis app filter on them. To tag existing datasets from a script, see [Working with datasets](Working-with-Datasets#tags). Dataset variables (a probe depth, a dose) have no config field: they are recorded on each dataset ([Working with datasets](Working-with-Datasets#dataset-variables)).
 
 ## Reader options (`Acquisition`)
 
@@ -134,6 +136,7 @@ The `Acquisition` section holds the reader options. It is pushed to every datase
 cfg.Acquisition.OpenEphys.Recordings = "separate";   % one dataset per recording of a session
 cfg.Acquisition.OpenEphys.RecordNode = "101";         % "" = the only node (the lowest id when several)
 cfg.Acquisition.OpenEphys.Stream     = "";            % "" = the stream with the most headstage channels
+cfg.Acquisition.OpenEphys.EventStream = "";           % "" = that stream's own TTL events; else the stream that has them
 cfg.Project.NamePattern = OpenEphysReader.DefaultNamePattern;   % "{SubjectID}_{Date:yyyy-MM-dd}_{Time:HH-mm-ss}*"
 ```
 
@@ -175,15 +178,15 @@ The behavior step makes them from the paired trials, so they need `Behavior.Pair
 The `Reference` section sets one common reference for every step that reads the recording. It is subtracted once, sample by sample, as each step reads: artifact detection, the sorting `.bin` (Kilosort4's own `do_CAR`, or a SpikeInterface sorter's own reference, is then turned off, so the recording is never referenced twice), threshold spike detection, and the derived signals ticked for it (`Signals.LFP_Reference` false, `MUA_Reference` and `SPIKE_Reference` true by default: the reference would take out the LFP every channel shares).
 
 ```matlab
-cfg.Reference.Mode    = "cmr";   % "none" (default) | "car" (mean) | "cmr" (median) | "wcar" (adaptive weighted CAR)
+cfg.Reference.Mode    = "cmr";   % "none" (default) | "car" (mean) | "cmr" (median)
 cfg.Reference.BadLow  = 0.3;     % channels whose noise floor is below 0.3 x the median ...
 cfg.Reference.BadHigh = 2;       % ... or above 2 x are suggested to stay out of the reference
 cfg.Signals.LFP_Reference = true;   % subtract it from the LFP too
 ```
 
-`"wcar"` is the adaptive weighted common average reference of Khorasani et al. (2019): each channel minus its own Kalman-tracked share of the mean. Its parameters are the `WCAR_*` fields of the section (`WCAR_Order` 1 to 16, `WCAR_Alpha1k` in (0, 1], `WCAR_DriftPerSec` > 0, `WCAR_Q` `NaN` for automatic or > 0, `WCAR_HighpassHz` ≥ 0 and `WCAR_Estimate` `"prior"` or `"posterior"`). Its state is worked out once per recording, in one pass before the first step that streams it, and kept in `<Name>_wcar.mat`.
+With `Reference.Local` on, each dataset's local reference (a channel per shank or probe, kept in its manifest) is subtracted first, then the common reference over the locally referenced channels. The adaptive weighted CAR (`"wcar"`) was removed: a config saved with it loads with its `WCAR_*` fields dropped, and its `Mode` `"wcar"` must be changed to `"none"`, `"car"` or `"cmr"`. Outputs made with CAR, CMR or no reference stay current.
 
-The reference is taken over every channel except a dataset's `ExcludeChannels`, its [bad channels](#leaving-out-bad-channels) in force and its `ReferenceExclude` (saved in the manifest as `reference_exclude`). A dataset whose list was never set takes the noise-floor suggestion (`ds.suggestReferenceExclude`) the first time a referenced read starts. The datasets carry the section in their `ArtifactConfig` (`Reference`, `ReferenceBadLow`, `ReferenceBadHigh`, `ReferenceWCAR`; `artifactConfig(cfg.Artifacts, cfg.Reference)`). See [Working with datasets](Working-with-Datasets#common-reference).
+The reference is taken over every channel except a dataset's `ExcludeChannels`, its [bad channels](#leaving-out-bad-channels) in force and its `ReferenceExclude` (saved in the manifest as `reference_exclude`). A dataset whose list was never set takes the noise-floor suggestion (`ds.suggestReferenceExclude`) the first time a referenced read starts. The datasets carry the section in their `ArtifactConfig` (`Reference`, `ReferenceBadLow`, `ReferenceBadHigh`, `LocalReference`; `artifactConfig(cfg.Artifacts, cfg.Reference, cfg.ICA)`). See [Working with datasets](Working-with-Datasets#common-reference).
 
 ### Leaving out bad channels
 
@@ -214,11 +217,10 @@ The config also builds the name-value options its steps pass to `EphysDataset` m
 
 | Static | Returns |
 | --- | --- |
-| `artifactConfig(cfg.Artifacts, cfg.Reference)` | the `ArtifactConfig` struct for a dataset: the detector and fill settings, `ExcludeBadChannels`, and the common reference (`Mode`, `BadLow`, `BadHigh` as `Reference`, `ReferenceBadLow`, `ReferenceBadHigh`, and the `WCAR_*` fields as `ReferenceWCAR`) |
-| `wcarOptions(cfg.Reference)` | the `WCAR_*` fields as the options of the weighted CAR |
+| `artifactConfig(cfg.Artifacts, cfg.Reference, cfg.ICA)` | the `ArtifactConfig` struct for a dataset: the detector and fill settings, `ExcludeBadChannels`, the common reference (`Mode`, `BadLow`, `BadHigh` as `Reference`, `ReferenceBadLow`, `ReferenceBadHigh`, and `Local` as `LocalReference`) and, with the ICA section, its ICA settings as `ICA` |
 | `detectOptions(cfg.Spikes, cfg.Parallel)` | `detectSpikes` options, `ThresholdScope` and `Coincidence` among them (with the parallel options when a `Parallel` section is given) |
 | `spikeChannels(cfg.Spikes, ds)` | the channel list for one dataset, less its bad channels |
-| `signalOptions(cfg.Signals, ExcludeChannels=, BadChannels=, NumChannels=)` | `deriveSignals` options, with the manifest exclusions, the bad channels, the line names and `referenceSignals` (the ticked signals whose `<TYPE>_Reference` is on) applied |
+| `signalOptions(cfg.Signals, ExcludeChannels=, BadChannels=, NumChannels=)` | `deriveSignals` options, with the manifest exclusions, the bad channels, the line names, `referenceSignals` (the ticked signals whose `<TYPE>_Reference` is on) and, with `LineNoise.Enabled`, `lineNoise` applied |
 | `exportOptions(cfg.Export, "nwb")` | the options of `exportNWB`: the shared ones (`Signals`, `Units`, `UnitQuality`, `Events`, `Groups`, `Overwrite`), and `Trials`, `Inspect`, `PythonExe`, `CondaEnv` and `Metadata` (the rest of `Export.NWB`); the caller adds the dataset's probe |
 | `parallelOptions(cfg.Parallel)` | `UseParallel` / `MaxWorkers` |
 | `ks4Settings(cfg.Sorting)` | the Kilosort4 settings struct (blank and `Inf` fields left out, `KS4ExtraJSON` merged last) |
@@ -362,6 +364,7 @@ Defaults as a new config holds them (`EphysPipelineConfig.defaults(section)` is 
 | `OpenEphys.Recordings` | `"concatenate"` | "concatenate" \| "separate" \| "single": several recordings in one session |
 | `OpenEphys.RecordNode` | `""` | Record Node id ("" = the only one; the lowest id when several) |
 | `OpenEphys.Stream` | `""` | continuous stream ("" = the one with the most headstage channels) |
+| `OpenEphys.EventStream` | `""` | the stream whose TTL events to use when they are on another stream than the continuous data (Neuropixels data often has them on an NI-DAQ stream), by folder or stream name; "" = the stream's own. Binary format only |
 | `TDT.Stream` | `""` | stream store read as the amplifier channels ("" = the most channels, then the highest rate) |
 | `TDT.GainToMicrovolts` | `NaN` | microvolts per stored unit (NaN = 1e6 for float streams, which TDT stores in volts) |
 
@@ -386,15 +389,13 @@ Defaults as a new config holds them (`EphysPipelineConfig.defaults(section)` is 
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `Mode` | `"none"` | "none" \| "car" \| "cmr" \| "wcar": subtracted once from each step's read of the recording |
+| `Mode` | `"none"` | "none" \| "car" \| "cmr": subtracted once from each step's read of the recording |
 | `BadLow` | `0.3` | suggested out of the reference (and marked bad) below this x median noise |
 | `BadHigh` | `2` | ... and above this |
-| `WCAR_Order` | `1` | "wcar": weights per channel, the CAR and its previous Order-1 samples (an integer, 1 to 16) |
-| `WCAR_Alpha1k` | `1` | state transition at 1 kHz, in (0, 1]; 1 = random walk |
-| `WCAR_DriftPerSec` | `1` | process variance per second (larger adapts faster) |
-| `WCAR_Q` | `NaN` | observation variance in µV²; NaN = automatic |
-| `WCAR_HighpassHz` | `0.5` | high-pass of the estimation inputs; 0 = none |
-| `WCAR_Estimate` | `"prior"` | "prior" \| "posterior" weights subtracted |
+| `Local` | `false` | subtract each dataset's local reference (a channel per shank or probe, its manifest) before `Mode` |
+| `LocalAutoAssign` | `false` | a dataset without a local reference takes its probe's default (on Scan, and as a run starts) |
+| `LocalDefaultProbes` | `[]` | the probe files that have a default local reference (matched by file name) |
+| `LocalDefaultMaps` | `[]` | each one's map, on the probe's channels: `"17: 1-16; 40: 33-48"` |
 
 ### `Behavior`
 
@@ -440,6 +441,8 @@ One entry per new line; `EphysPipelineConfig.defaults("DerivedEvent")` holds the
 | `FilterType` | `"highpass"` |  |
 | `FilterCutoff` | `300` | [lo hi] for a band-pass |
 | `FilterOrder` | `4` |  |
+| `CommonModeUnreferenced` | `true` | under a common reference, also flag the samples where the unreferenced recording's mean across the channels exceeds `CommonModeThreshold` (the reference removes a broad artifact only from the signals that take it) |
+| `CommonModeThreshold` | `1500` | µV: that test's threshold |
 | `Fill` | `"noise"` | erase artifacts with noise or zeros: "noise" \| "zero" |
 | `NoiseBandHz` | `300` | band the noise level is measured in (0 = broadband) |
 | `NoiseSeed` | `0` | RNG seed for the fill (NaN = a new draw each run) |
@@ -460,7 +463,7 @@ One entry per new line; `EphysPipelineConfig.defaults("DerivedEvent")` holds the
 | `MaxConcurrent` | `1` | background runs at once; the rest wait for a free slot |
 | `Devices` | `string.empty(1,0)` | Kilosort4's torch devices, shared out ("cuda:0" "cuda:1"); none = Kilosort4's choice |
 | `DryRun` | `false` |  |
-| `SkipExisting` | `false` | skip datasets that already have results |
+| `SkipExisting` | `true` | skip datasets that already have results (a re-sort takes hours and sets the curation aside); off to sort again |
 | `BinDir` | `""` | folder the sorting .bin is written to, apart from the other outputs; "" = each dataset's output folder |
 | `KS4` | struct | one typed field per Kilosort4 parameter |
 | `KS4ExtraJSON` | `""` |  |
@@ -477,12 +480,13 @@ One entry per new line; `EphysPipelineConfig.defaults("DerivedEvent")` holds the
 | `SeparateFiles` | `true` | one &lt;Name&gt;&lt;Suffix&gt;_&lt;TYPE&gt;.mat per signal type |
 | `MatVersion` | `"-v7.3"` |  |
 | `Overwrite` | `false` |  |
+| `OverwriteStale` | `false` | with `Overwrite` off, still write again a file made with other options than these (the plan says `exists: stale`); scripts and config files only |
 | `LFP` | `true` |  |
 | `MUA` | `false` |  |
 | `SPIKE` | `false` |  |
 | `AUX` | `false` | aux (accelerometer) inputs, when recorded |
 | `BlankArtifacts` | `true` | erase the artifact periods before deriving; recorded in every file |
-| `LFP_Reference` | `false` | subtract the common reference (the Reference section, the weighted CAR too) from the LFP |
+| `LFP_Reference` | `false` | subtract the common reference (the Reference section) from the LFP |
 | `MUA_Reference` | `true` | ... from the MUA |
 | `SPIKE_Reference` | `true` | ... from the SPIKE band |
 | `LFP_Fs` | `1000` |  |
@@ -508,6 +512,16 @@ One entry per new line; `EphysPipelineConfig.defaults("DerivedEvent")` holds the
 | `BadList` | `""` |  |
 | `ChannelRemap` | `""` |  |
 | `ExcludeHandling` | `"none"` | "none" \| "drop" \| "interpolate" (manifest exclusions) |
+| `LineNoise.Enabled` | `false` | remove mains interference from the amplifier data before the reference, so from every signal ([`removeLineNoise`](API-Functions#removelinenoise); the artifact periods are left out of its fits; reported in the extract's `info.lineNoise`) |
+| `LineNoise.Hz` | `60` | the line frequency (50 in Europe) |
+| `LineNoise.Harmonics` | `1:3` | 1 = `Hz` itself |
+| `LineNoise.WindowSec` | `2` | the fit window |
+| `LineNoise.MaxDeviationHz` | `0.25` | how far the line may be from `Hz` |
+| `LineNoise.Tracking` | `"window"` | "window" (a frequency per window) \| "global" (one for the whole recording) \| "fixed" (`Hz` exactly) |
+| `LineNoise.SmoothWindows` | `5` | odd: running median of the window frequencies |
+| `LineNoise.PerChannel` | `false` | one frequency for all channels; true: each channel's own |
+| `LineNoise.Gate` | `"soft"` | "soft" \| "hard" \| "none" |
+| `LineNoise.MinSNR` | `6` | dB: the "hard" gate's threshold |
 
 ### `Spikes`
 
@@ -523,7 +537,7 @@ The Spikes step writes threshold detections only; sorted units stay in the sorti
 | `ThresholdMethod` | `"mad"` | "mad" \| "std" \| "rms" \| "percentile" \| "absolute" |
 | `Threshold` | `NaN` | NaN = detectSpikes' default for the method |
 | `ThresholdScope` | `"chunk"` | noise per "chunk" \| over the whole "recording" (a first pass) |
-| `Align` | `"trough"` |  |
+| `Align` | `"auto"` | the sample a spike is timed and cut at: "auto" (the extremum `Polarity` looks for) \| "trough" \| "peak" \| "extremum" \| "none" (the threshold crossing) |
 | `AlignWindowMs` | `1` |  |
 | `MinPeriodMs` | `1` |  |
 | `MaxAmplitudeUV` | `Inf` |  |
@@ -536,13 +550,14 @@ The Spikes step writes threshold detections only; sorted units stay in the sorti
 | `EdgeHandling` | `"nan"` |  |
 | `Channels` | `"all"` | "all" \| "excludeManifest" \| "list" |
 | `ChannelList` | `""` |  |
-| `ArtifactMode` | `"reject"` | artifact periods: "reject" the events in them \| "erase" them before detection \| "none" |
+| `ArtifactMode` | `"erase"` | artifact periods: "erase" them before detection \| "reject" the events in them \| "none" |
 | `MaxChunkSamples` | `NaN` |  |
 | `EdgePadMs` | `NaN` |  |
 | `OutputDir` | `""` |  |
 | `Suffix` | `"_spikes"` |  |
 | `MatVersion` | `"-v7.3"` |  |
 | `Overwrite` | `false` |  |
+| `OverwriteStale` | `false` | as for Signals |
 
 ### `Export`
 
@@ -560,6 +575,7 @@ The Export step writes one NWB 2 file per dataset, `<Name>.nwb`, through Python 
 | `NWB` | struct (see below) | metadata and the Python that writes the file |
 | `OutputDir` | `""` |  |
 | `Overwrite` | `false` |  |
+| `OverwriteStale` | `false` | as for Signals |
 
 ### `Analysis`
 

@@ -71,6 +71,8 @@ flowchart TD
 | [`DatasetTracker`](API-DatasetTracker) | handle | a read-only inventory of a folder: recordings, probes, `.bin` files, sort runs (Kilosort4 and SpikeInterface) |
 | [`OutputTransfer`](API-OutputTransfer) | handle | copying or moving a run's outputs to another folder in the background; what the config's `Transfer` section drives |
 | [`TagSet`](API-TagSet) | static | the rules for dataset tags: what a tag is, adding, removing, filtering |
+| [`DatasetVariables`](API-DatasetVariables) | static | the rules for dataset variables, values you record on a dataset (a probe depth, a dose): names, values, the history, the `var_<name>` table columns ([Working with datasets](Working-with-Datasets#dataset-variables)) |
+| [`SignalFilter`](API-SignalFilter) | static | a filter of a continuous signal (EEG bands, line-noise notches, your saved filters), as the analysis app applies it; `DatasetOutputs.prepared` reads a signal through one ([Loading outputs](Loading-Outputs#signals-at-a-lower-rate-or-filtered)) |
 | [`EphysPipelineScript`](API-EphysPipelineScript) | static | generating scripts from a config |
 | [`SyntheticDesign`](API-SyntheticDesign) | value | designing synthetic recordings and projects to test a pipeline without a rig ([Synthetic test data](Synthetic-Test-Data)) |
 | [`CopySchedule`](API-CopySchedule) | value | copying new sessions from a source to local disk at an interval, as a Windows scheduled task |
@@ -147,8 +149,9 @@ See [Working with datasets](Working-with-Datasets).
 | Kind of setting | Lives in | Reached from code by |
 | --- | --- | --- |
 | Step settings, enabled steps, project root and output root, dataset selection, name pattern, reader options (`Acquisition`), the common reference (`Reference`), the default probe and the probe rules, digital-line names, derived events, tags for new datasets, where to copy the outputs (`Transfer`) | the **config** (`.json`) | `EphysPipelineConfig` |
-| Per-recording state: probe map, excluded channels, channels left out of the common reference, bad channels, tags, manual artifact periods and hand-moved artifact bounds, sorted-output folder, Epsych2 session, approved trial cuts, and a record of how each output was made | each dataset's **manifest** (`<Name>_manifest.json`, in the recording folder) | `EphysDataset` properties (`ProbeFile`, `ExcludeChannels`, `ReferenceExclude`, `BadChannels`, `Tags`, `ManualArtifacts`, `SortingDir`, `BehaviorFile`, `TrialPairing`, `Processing`); restored by `EphysProject.refresh` |
-| GUI-only preferences | the apps' preference store (`AppPrefs`: MATLAB preferences by default) | not used by scripts |
+| Per-recording state: probe map, excluded channels, channels left out of the common reference, bad channels, tags, dataset variables, manual artifact periods and hand-moved artifact bounds, sorted-output folder, Epsych2 session, approved trial cuts, and a record of how each output was made | each dataset's **manifest** (`<Name>_manifest.json`, in the recording folder) | `EphysDataset` properties (`ProbeFile`, `ExcludeChannels`, `ReferenceExclude`, `BadChannels`, `Tags`, `Variables` (set with `setVariables`), `ManualArtifacts`, `SortingDir`, `BehaviorFile`, `TrialPairing`, `Processing`); restored by `EphysProject.refresh` |
+| GUI preferences | the apps' preference store (`AppPrefs`: MATLAB preferences by default) | not used by scripts, but for the signal filters you saved in the apps (`SignalFilter.saved()`) |
+| The [lab database](Lab-Database) (optional): server, login, storage roots | this computer's database settings (the CarasLabDB client's, shared by the lab's toolboxes) | `labclient.Settings.load()`; see [Lab database](Lab-Database) |
 
 A script that builds an `EphysProject` (directly or through `EphysPipeline`) and calls `refresh()` sees the same per-recording state as the GUI.
 
@@ -179,7 +182,7 @@ All times are **recording-relative**: the first sample of the first file is `t =
 
 **Dataset keys.** A dataset is named by its **key**: its folder relative to the project root, with forward slashes (`SUBJ-ID-1255/SUBJ-ID-1255_260908_103949`). Folder names alone need not be unique. Configs select datasets by key, and `EphysProject.datasetKeys()` lists them.
 
-**Files.** Source recordings are never modified. The pipeline writes into a recording folder only its manifest and, for Open Ephys sessions in `"separate"` mode, the part folders (Clean up adds its `<Name>_cleanup.json` record there). `toBin` refuses a `.bin` path that is one of the recording's own files, which is why a universal-format recording whose data file is `<Name>.bin` is sorted from `<Name>_ks4.bin`. `.mat` outputs are written to `~<name>.partial.mat` (an NWB file to `~<name>.partial.nwb`) and renamed only after a clean save, so an interrupted run leaves no complete-looking file.
+**Files.** Source recordings are never modified. The pipeline writes into a recording folder only its manifest and, for Open Ephys sessions in `"separate"` mode, the part folders (Clean up adds its `<Name>_cleanup.json` record there, and the lab database, when it is used, `<Name>_labdb.json`, the session's id). `toBin` refuses a `.bin` path that is one of the recording's own files, which is why a universal-format recording whose data file is `<Name>.bin` is sorted from `<Name>_ks4.bin`. `.mat` outputs are written to `~<name>.partial.mat` (an NWB file to `~<name>.partial.nwb`) and renamed only after a clean save, so an interrupted run leaves no complete-looking file.
 
 **Provenance.** Every output records the code that wrote it (the release, the git commit and whether the checkout had uncommitted changes), MATLAB, host and user (`ephysProvenance`); one written in a pipeline run also records the config and the run's id. `.mat` outputs keep it as the `provenance` field of their `conversion` or `export` struct, JSON outputs as an object ([File formats](File-Formats#provenance)). The manifest's `processing` block adds every option each output was made with.
 
@@ -205,6 +208,7 @@ Tags are the easiest way to keep a script's choice of datasets readable and repe
 % label: a dataset's tags live in its manifest
 ds.Tags = TagSet.add(ds.Tags, "ofc");
 ds.writeManifest();
+writeManifestTags("S:\outputs\subjA_260101_120000", ["ofc" "cohort-3"]);   % or straight into a manifest, no dataset object needed
 
 % tag every recording a scan finds for the first time (saved with the config)
 cfg.Project.AutoTag = true;
@@ -221,7 +225,9 @@ R = B.compute();
 R.rows.Tags                                    % each row's dataset's tags, ";"-joined
 ```
 
-`datasetFilter` is the filter all three tools use (subjects, tags with *any* / *all*, excluded tags, a text search), for any list of datasets. The tags also reach the analysis module (`src.tags`, the reports' headers and tables, `populationAnalysis`' tables) and the NWB file. More: [Working with datasets](Working-with-Datasets#tags), [Pipeline configs](Pipeline-Configs#tags-for-new-datasets), [`TagSet`](API-TagSet).
+`datasetFilter` is the filter all three tools use (subjects and excluded subjects, tags with *any* / *all*, excluded tags, a text search), for any list of datasets. The tags also reach the analysis module (`src.tags`, the reports' headers and tables, `populationAnalysis`' tables), the `conversion` struct of the Signals, Spikes and Behavior files, and the NWB file. More: [Working with datasets](Working-with-Datasets#tags), [Pipeline configs](Pipeline-Configs#tags-for-new-datasets), [`TagSet`](API-TagSet).
+
+Where a tag says *which group* a recording is in, a **dataset variable** says *how much*: a probe depth, a dose, a cohort number. Variables are recorded the same way (`writeManifestVariables(ds, Name="probeDepth", Value=1200, Units="µm")`, or **Variables...** in the apps), and every output and table carries them beside the tags (a `var_probeDepth` column in `gatherMetadata`, `R.rows` and the analysis tables). See [Dataset variables](Working-with-Datasets#dataset-variables).
 
 ## Where to go next
 
@@ -229,7 +235,7 @@ R.rows.Tags                                    % each row's dataset's tags, ";"-
 | --- | --- |
 | Build, edit and validate configs; every field and its default | [Pipeline configs](Pipeline-Configs) |
 | Run pipelines, batch over subjects, handle progress and errors, copy the outputs | [Running pipelines from scripts](Running-Pipelines-from-Scripts) |
-| Read recordings, detect spikes, sort, set bad channels and tags from a script | [Working with datasets](Working-with-Datasets) |
+| Read recordings, detect spikes, sort, set bad channels, tags and variables from a script | [Working with datasets](Working-with-Datasets) |
 | Load what the pipeline wrote; unit tables; trial-aligned analysis | [Loading outputs](Loading-Outputs) |
 | Epsych2 sessions, trial pairing, derived events | [Behavior and trial pairing](Behavior-and-Trial-Pairing) |
 | One trial-aligned result over many datasets; handing data to Chronux, FieldTrip, NeuroGLM, mTRF or a CSD estimate | [Dataset browser scripting](Dataset-Browser-Scripting), [Analysis toolbox exports](Analysis-Toolbox-Exports) |
@@ -237,3 +243,4 @@ R.rows.Tags                                    % each row's dataset's tags, ";"-
 | Test data without a rig | [Synthetic test data](Synthetic-Test-Data) |
 | Figures and reports from the outputs | [Analysis scripting](Analysis-Scripting), [Analysis configs](Analysis-Configs) |
 | What works on macOS and Linux | [Platforms](Platforms) |
+| Record every step's files in the lab's database, and find files that moved | [Lab database](Lab-Database) |

@@ -78,6 +78,14 @@ dataset whose name does not match `Project.NamePattern`, is read with
   folder or a `kilosort4` folder (the folder itself, else its `kilosort4`
   subfolder); one that is not among the dataset's sorts is added to
   **Sort** as **other**. **Open folder in explorer**, **Open in phy** (green, **Open in phy (curated)**, for a sort curated in phy).
+- **Phy command** (below them): the command both tabs' **Open in phy**
+  run; preference `PhyCmd`, not part of the config. Blank = the `phy`
+  executable of the `phy` conda env, found in the conda install that holds
+  the Sorting tab's Python exe, the one `CONDA_EXE` names, or
+  `%LOCALAPPDATA%\miniconda3`, `%USERPROFILE%\miniconda3` or
+  `%USERPROFILE%\anaconda3`; else `conda run -n phy phy`. phy is started in
+  the sorted-output folder with `pushd` and delayed expansion, so a folder
+  whose path holds `&` or spaces, or a UNC folder, works.
 - **Summary** (beside the Datasets table; it scrolls): the dataset key and label form (or the folder and why labels
   are short), the sorter and where the groups come from (curated in phy,
   Kilosort4's `KSLabel`, or a SpikeInterface sort's `SILabel`: good / mua by
@@ -161,6 +169,14 @@ dataset whose name does not match `Project.NamePattern`, is read with
   - When the `.bin` is not there (a Clean up removed it, or its disk is not
     connected), the unit's template is drawn in its place. The subtitle says
     so, and the status bar names the file.
+- **Plot in new figure** (under the units table): draws the selected units
+  in a new MATLAB figure, each on its own shank, side by side. Pick more than
+  one row with Ctrl+click or Shift+click; they are drawn left to right in
+  the order the table shows them. With no row selected, it draws the unit
+  the plots focus on. Each unit is drawn as **Unit on its shank** draws it:
+  every channel on its shank, with the Spikes, count, Mean and band set
+  above that plot. Save or export the figure with its own File menu or
+  toolbar.
 
 ![The units table scrolled to Notes](images/app-review-notes.png)
 

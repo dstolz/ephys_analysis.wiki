@@ -1,4 +1,4 @@
-`RunLock` keeps a small lock file next to a dataset's outputs while a session works on it, so a second session (another MATLAB on this machine, or another machine on the same share) does not write the same files at the same time. The pipeline takes a **run** lock (`<Name>_run.lock.json`) on every selected dataset for the whole run, and the sorters take a **sort** lock (`<Name>_sort.lock.json`) before they write the `.bin`. A lock whose session is gone (its process ended, or its heartbeat stopped) is stale and is replaced. A script that writes a dataset's outputs itself can ask first:
+`RunLock` keeps a small lock file next to a dataset's outputs while a session works on it, so a second session (another MATLAB on this machine, or another machine on the same share) does not write the same files at the same time. The pipeline takes a **run** lock (`<Name>_run.lock.json`) on every selected dataset for the whole of a run that writes outputs (the steps that write skip a dataset another session holds), and the sorters take a **sort** lock (`<Name>_sort.lock.json`) before they write the `.bin`. A lock whose session is gone (its process ended, or its heartbeat stopped) is stale and is replaced. A script that writes a dataset's outputs itself can ask first:
 
 ```matlab
 [held, info] = RunLock.heldElsewhere(ds);
@@ -28,6 +28,7 @@ end
   - [RunLock.describe](#runlockdescribe)
   - [RunLock.file](#runlockfile)
   - [RunLock.heldElsewhere](#runlockheldelsewhere)
+  - [RunLock.pidAlive](#runlockpidalive)
   - [RunLock.read](#runlockread)
   - [RunLock.release](#runlockrelease)
   - [RunLock.releaseEnded](#runlockreleaseended)
@@ -59,6 +60,7 @@ end
 | [`s = describe(info)`](#runlockdescribe) | "in use by another session (HOST, since T): WHAT" for the lock INFO. |
 | [`f = file(d, kind)`](#runlockfile) | The lock file of dataset D for KIND ("run" or "sort"). |
 | [`[held, info] = heldElsewhere(d, kinds)`](#runlockheldelsewhere) | Whether another process holds a live lock on dataset D. |
+| [`tf = pidAlive(pid)`](#runlockpidalive) | Whether process PID exists on this machine. |
 | [`info = read(d, kind)`](#runlockread) | The lock of dataset D for KIND as a struct, [] when there is none or it is unreadable. |
 | [`release(d, kind)`](#runlockrelease) | Delete this process's lock of KIND on D (another process's is left). |
 | [`releaseEnded(d)`](#runlockreleaseended) | Delete D's sort lock when the run it records has ended, whoever took it. |
@@ -75,7 +77,6 @@ end
 | `tf = isLive(info)` | private, Static | Whether the lock INFO of another process is still held (see the class help). |
 | `tf = isOurs(info)` | private, Static |  |
 | `a = logAge(statusFile)` | private, Static | Seconds since the log beside STATUSFILE was last written, Inf without one. |
-| `tf = pidAlive(pid)` | private, Static | Whether process PID exists on this machine. |
 | `put(d, info)` | private, Static |  |
 
 #### Method details
@@ -194,6 +195,24 @@ Whether another process holds a live lock on dataset D.
   [HELD, INFO] = RunLock.heldElsewhere(D) looks at both kinds
   (KINDS restricts it). INFO is the first live lock of another
   process (see describe), [] when HELD is false.
+```
+
+</details>
+
+##### RunLock.pidAlive
+
+```matlab
+tf = pidAlive(pid)
+```
+
+Whether process PID exists on this machine.
+
+<details><summary>Help text</summary>
+
+```text
+  RunLock.pidAlive(PID) is false for NaN or 0. A lock's holder is
+  checked with it, and so is the hidden MATLAB of a precompute
+  job (SessionPrecompute.poll).
 ```
 
 </details>

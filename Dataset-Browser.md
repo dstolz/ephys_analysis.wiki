@@ -8,10 +8,11 @@
   - [The filter](#the-filter)
   - [The table](#the-table)
   - [The settings form](#the-settings-form)
+  - [Downsampling the signals](#downsampling-the-signals)
   - [Shanks and channels](#shanks-and-channels)
   - [Event & trial definitions](#event--trial-definitions)
   - [Compute](#compute)
-  - [Load whole recordings](#load-whole-recordings)
+  - [Raw Data](#raw-data)
   - [The post-processing script](#the-post-processing-script)
   - [The progress strip](#the-progress-strip)
   - [When a dataset gives nothing](#when-a-dataset-gives-nothing)
@@ -45,8 +46,9 @@ B = DatasetBrowser(root, Scan=false);     % only read the result file: B.Result,
 | `Scan` | `false`: only restore the result file, without touching the share |
 | `Workers` | the process workers **Compute** and `forEach` use ([Workers](#workers)). Default: all workers of a process pool already open, else the last one set, else 0 |
 
-While the window opens, a small startup window (the name, version and a progress
-bar) shows the steps: the window is built hidden, the last session restored and
+While the window opens, a small startup window (the name, the version with the
+commit's date and time, whether a newer version is on GitHub, and a progress bar;
+[`AppSplash`](App-Overview#launching)) shows the steps above all other windows: the window is built hidden, the last session restored and
 the root scanned, then the browser appears. `Splash=false` starts without it
 (the default with `Visible=false` and under `-batch`).
 
@@ -60,7 +62,7 @@ ticks what the filter shows. A root that cannot be reached raises
 # The window
 
 The window (1380 x 860 pixels, its position remembered) has a **File** menu,
-a **Help** menu and four rows.
+a **Cache** menu, a **Help** menu and four rows.
 
 The **File** menu holds the [settings files](Dataset-Browser-Scripting#settings):
 
@@ -72,6 +74,27 @@ The **File** menu holds the [settings files](Dataset-Browser-Scripting#settings)
 | **Save settings as...** | writes the settings to a file picked in a dialog (`B.saveSettingsAs()`) |
 | **Export compute script...** | writes a script that computes these settings on the ticked datasets without the window ([Export a script](Dataset-Browser-Scripting#export-a-script); `B.exportScript()`) |
 | **Close** | closes the window, as its close button does |
+
+The **Cache** menu says what is kept between runs, so a change of settings
+reads and computes as little as it can ([Caching](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetBrowser.md#caching); `B.Caching`,
+preference `Caching`). Each item with a check mark is on or off; all are on
+but **Keep data loaded by Raw Data**:
+
+| Item | When on | `B.Caching` field |
+| --- | --- | --- |
+| **Reuse computed results** | a dataset whose results for these settings are kept is not computed again. Off: every **Compute** (and `forEach`) computes every ticked dataset again | `Results` |
+| **Keep results of earlier settings** | each dataset keeps the results of its last 5 settings, so going back (Hit, Miss, then Hit again) computes nothing. Off: only the last settings' results are kept | `Earlier` |
+| **Save computed results in the result file** | the results go into the [result file](Dataset-Browser-Scripting#the-cache-and-the-result-file), so they are there after a restart. Off: a smaller file, and the results are computed again after a restart | `SaveResults` |
+| **Keep loaded spike data in memory** | the spike times and units read from disk stay in memory | `Spikes` |
+| **Keep loaded signals in memory** | the LFP, MUA, SPIKE and AUX signals read from disk stay in memory (up to GBs per dataset) | `Signals` |
+| **Memory for loaded data** | a submenu: 1, 2, 4, 8, 16, 32 or 64 GB, the most the loaded data may take (default: a quarter of the computer's memory) | `LimitGB` |
+| **Keep data loaded by Compute** | **Compute** keeps what it reads | `Compute` |
+| **Keep data loaded by Raw Data** | **Raw Data** and **Trials Only** keep what they read (off by default: `B.Sessions` holds those data already) | `RawData` |
+| **Keep data loaded by scripts (forEach)** | a script's `B.forEach` keeps what it reads | `Scripts` |
+| **Compute here while the data fit (not on workers)** | with [Workers](#workers), **Compute** and **Raw Data** read the datasets here until the memory is full, so the data stay for the next run | `Here` |
+| **Loaded: 1.2 GB in 12 datasets** | (grayed) what the loaded data take now | |
+| **Clear loaded data** | frees that memory; the next run reads from disk (`B.clearLoadedData()`) | |
+| **Forget all computed results** | drops every dataset's kept results, for every setting (`B.forget()`) | |
 
 The **Help** menu:
 
@@ -117,20 +140,104 @@ The line above the table reads *showing 12 of 34 (3 ticked hidden) · 9 ticked*.
 ## The table
 
 Click a header to sort; the sort is remembered (preference `Sort`). The
-right-click menu has **Clear sort**, **Forget cached (ticked)** and **Details
-of the last run...** (a one-line hint under the table says so). Clicking a
-row makes it the dataset the form's lists are read from.
+right-click menu has **Open manifest viewer**, **Edit tags...**, **Edit tags
+(ticked)...**, **Clear sort**, **Forget cached (ticked)** and **Details of the
+last run...** (a one-line hint under the table says so). Clicking a row makes
+it the dataset the form's lists are read from; clicking its **Tags** cell
+edits its tags ([Editing tags](#editing-tags)).
+**Open manifest viewer** (also **File → Open manifest viewer**) shows that
+dataset's manifest in a `ManifestViewerApp` window; `B.viewManifest(KEY)` does
+the same for the dataset with that key and returns the viewer. A dataset
+without a manifest on disk is named in the status line.
 
 | Column | Shows |
 | --- | --- |
 | **Use** | tick to include the dataset in **Compute**; the only column you can edit |
 | **Name**, **Key** | the dataset's name and its project key |
 | **Subject**, **Date** | from `subjectAndDate`, the same function and inputs `epochMatrix` uses, so the table and `R.rows` agree: the subject from the name pattern; the date is the acquisition date (the day the recording started) when known, else the date in the name |
-| **Session** | each subject's datasets numbered 1, 2, ... by date; datasets on the same day share a number |
-| **Tags** | the manifest's tags |
+| **Tags** | the manifest's tags; click the cell to edit them |
 | **Units**, **Detected**, **Behavior** | a check mark when the sorting, the spikes file or the behavior file exists |
 | **Signals** | the derived signals the dataset has (`LFP`, `MUA`, `SPIKE`, `AUX`) |
 | **Cached** | the dataset's part for the current **Data** and settings: `✓ 62 units` (kept and current; the units, or for signals the channels, the dataset adds to the result: one matrix row each, so `✓ 8 channels` for signals), `skipped: no sorted units` (nothing to compute, with the reason; kept so), `error` (the last **Compute** failed on it with these settings and outputs: tried again next time), `old` (kept, but either the settings or the stamp of the dataset's output files differ: computed again next time), or blank. A `skipped` or `error` cell is in red text; **Details...** has the whole message. With several kinds of **Data** ticked: `✓ 62 units, 32 LFP` once every kind is kept and current (a kind the dataset lacks reads `AUX skipped`), `old` when one kind is, `skipped: <reason>` when all are, else blank. The whole row is tinted to match: pale green (cached), pale yellow (`old`), pale red (`skipped` or `error`), none (blank) |
+
+### Editing tags
+
+The browser edits the tags it filters by, so a group can be tagged where it
+is picked. The tag window is the pipeline app's (`TagDialog`):
+
+| To tag | Do this |
+| --- | --- |
+| one dataset | click its **Tags** cell: the window shows its tags; pick from the tags in use or type new ones (`cohort-3, pilot`), **OK** |
+| several | select their rows (click, Shift+click, Ctrl+click), right-click the table: **Edit tags...**; then **Add to all** or **Remove from all** |
+| the ticked datasets | right-click the table: **Edit tags (ticked)...** (filter, **Tick shown only**, then tag them all) |
+
+**OK** writes each new set into the dataset's manifest (`<Name>_manifest.json`,
+the one the Tags column reads; for outputs copied to another disk, the copy
+beside them) with [`writeManifestTags`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#dataset-manifest):
+only the manifest's `tags` and `updated` change, and no recording is needed.
+The table, the tag filter's lists and the sources already loaded follow at
+once, and the status line says what was done (*Tagged 3 datasets: added
+cohort-3.*). **Cancel** writes nothing. A dataset an **Add** would take past 12
+tags either cancels the whole edit or is left out, as the window's policy
+says (kept for the session). The pipeline app, open on the same datasets,
+reads the new tags back the next time it writes their manifests.
+
+`B.editTags(KEYS)` opens the window on those datasets and returns it (no
+`KEYS`: the rows selected, else the clicked row's dataset); its methods
+(`pick`, `addTyped`, `setMode`, `setPolicy`, `ok`, `cancel`) drive it as the
+clicks do. From a script, `B.setTags(KEYS, Set=, Add=, Remove=)` changes them
+without a window:
+
+```matlab
+B.setFilter(Search="SUBJ-ID-1255");
+B.setTags(B.Shown, Add="cohort-3");               % add to each
+B.setTags("SUBJ-ID-1255_260101", Remove="pilot");  % by key or name
+B.setTags(B.Selected, Set=["ofc" "perceptual_training"]);   % the whole set
+```
+
+`Set` (the whole set; `""` for none), then `Add`, then `Remove`; tags are a
+string array, a cellstr or text separated by commas. Every new set is checked
+first and nothing is written unless all fit (`TagSet:Invalid`,
+`TagSet:TooMany`, the dataset named); a manifest that cannot be written is
+named in `DatasetBrowser:TagsNotWritten` after the others are written.
+`OnChange` gets `"tags"`.
+
+A tag edit changes the manifest, which counts in each dataset's stamp
+(`outputsStamp`): until the next **Scan** the retagged datasets stay cached;
+after it their parts read `old` and **Compute** works them out again, as after
+a tag edit in the pipeline app (from the [loaded data](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetBrowser.md#loaded-data), which a
+tag edit keeps). **Compute** takes the new tags into `R.rows`
+and `R.name` at once.
+
+### Editing variables
+
+A dataset's [variables](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#variables) (a probe depth, a dose)
+show in the **Variables** column. A click on a cell opens the variable
+window (`VariableDialog`) on that dataset; right-click the table, **Edit
+variables...** for the rows selected (else the clicked one) or **Edit
+variables (ticked)...**. The window has a row per dataset and a column per
+variable (see the [pipeline app](Project-Tab#dataset-variables));
+**OK** writes each changed dataset's set to its manifest
+(`writeManifestVariables`), the table and the sources loaded follow, and the
+status line says what changed. Only the latest values are kept; the
+manifest notes when each variable changed. Every row of `R.rows` carries its
+dataset's values, a `var_<name>` column each.
+
+`B.editVariables(KEYS)` opens the window and returns it; its methods
+(`newVariable`, `setLabel`, `setValue`, `fillColumn`, `ok`, `cancel`, ...)
+drive it as the clicks do. From a script:
+
+```matlab
+B.setVariables(B.Shown, Name="probeDepth", Value=1200, Label="Probe Depth", Units="µm");
+B.setVariables("SUBJ-ID-1255_260101", Name="probeDepth", Value=1350);   % by key or name
+B.setVariables(B.Selected, Remove="probeDepth");
+```
+
+A request that changes nothing writes nothing; a bad name or value errors
+before anything is written (`DatasetVariables:BadName`, `:BadValue`); a
+manifest that cannot be written is named in
+`DatasetBrowser:VariablesNotWritten`. `OnChange` gets `"variables"`. As a
+tag edit, a variable edit changes the manifest and so each dataset's stamp.
 
 ## The settings form
 
@@ -152,19 +259,20 @@ mode and its stop event.
 | Control | Sets |
 | --- | --- |
 | **Data** | `data`: a box per kind, `units`, `detected`, `LFP`, `MUA`, `SPIKE` and `AUX`; tick one or more ([Several kinds of data](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetBrowser.md#several-kinds-of-data)). Only the blocks of the **Measure** tab that apply are on |
-| **Event** tab: **Event reference** | `ref`: **Line**, **Edge**, **Which** and **n**, **Scope**, **Offset (s)**, **Length (s)**, **Time range (s)**, **Shift by** and its unit, and **Sequence** |
-| **Event** tab: **Sequence** **Edit...** | `ref.sequence` and `ref.alignStep` in the *Event sequence* window: any number of steps, each *followed by* or *not followed by* a line's onset or offset (its **n**, **Within (s)**, **Min / Max length (s)**), and **Align to** the start or any *followed by* step (aligned to the start, the steps are conditions only). For example *Trial offset then Trough onset*: the first Trough onset after each trial ends. **Apply** checks the steps |
+| **Data**: **Downsample...** | `signal.downsample`: a rate per signal in the *Downsample signals* window (also `B.editDownsample()`); see [Downsampling the signals](#downsampling-the-signals). Amber while any signal has a rate |
+| **Event** tab: **Event reference** | `ref`: **Line**, **Edge**, **Which** and **n**, **Scope**, **Offset (s)**, **Length (s)**, **Stitch gaps (s)** and **Refractory** (`stitchGapSec`, `refractorySec`: [stitching and the refractory period](Analysis-Configs#stitching-and-the-refractory-period)), **Time range (s)**, **Shift by** and its unit, and **Sequence** |
+| **Event** tab: **Sequence** **Edit...** | `ref.sequence` and `ref.alignStep` in the *Event sequence* window: any number of steps, each *followed by* or *not followed by* a line's onset or offset (its **n**, **Within (s)**, **Min / Max length (s)**, **Stitch gaps (s)**, **Refractory (s)**), and **Align to** the start or any *followed by* step (aligned to the start, the steps are conditions only). For example *Trial offset then Trough onset*: the first Trough onset after each trial ends. **Apply** checks the steps |
 | **Event** tab: **Epoch window** | `window`: **Pre (s)**, **Post (s)**, seconds from the event (a negative **Pre** is before it; a hint under the two says so) |
 | **Event** tab: **Epoch Diagram** | opens the *How the epochs are cut* window (`EpochDiagram`, also `B.showEpochs()`) for the dataset the lists come from: the lines, each event picked, the sequence, the windows and the trials kept or dropped. It is redrawn on every settings edit and row click until closed, and closes with the browser |
 | **Trials** tab | `selection`: **Filter** (an expression over the trial columns, e.g. `Depth > 0 & ~FA`; **?** lists the columns, words and functions), **Response**, **Pairing** (`pairingFlags`), **Group by** and **and** (one or two trial parameters), **Order**, **Max groups**, **Artifacts** (`excludeArtifacts`, at least `minArtifactSec`) |
 | **Trials** tab: **Epochs per group** | opens the *Epochs per group* window (`EpochGroupCounts`, also `B.showGroupCounts()`) for the dataset the lists come from: see [Epochs per group](#epochs-per-group). It is redrawn on every settings edit and row click until closed, and closes with the browser |
 | **Measure** tab: **Normalize**, **Baseline (s)**, scope | `normalize`: `method`, `baseline` and `scope` (*per row* or *per group*); see [Normalization](Dataset-Browser-Scripting#normalization). A change normalizes the result again in place and computes nothing. Off for measure `auroc` (unless a signal is ticked too); **Baseline (s)** only for the methods that use it |
 | **Channels** tab | **Shanks** and **Channels**: `units.shanks` and `units.channels` for `units` and `detected`, `signal.shanks` and `signal.channels` for a signal (blank = all; both with several kinds), also picked by clicking the probe; see [Shanks and channels](#shanks-and-channels) |
-| **Measure** tab: **Spikes** block | **Merge neighboring sites** (`units.merge.enabled`, `detected` only), **Measure**, **Bin (ms)** (`binSec`, in seconds, in a script), **auROC baseline (s)** (with measure `auroc`) |
+| **Measure** tab: **Spikes** block | **Merge neighboring sites** (`units.merge.enabled`, `detected` only), **Measure**, **Bin (ms)** (`binSec`, in seconds, in a script), **auROC baseline (s)** (with measure `auroc`), **Unit classes** (`units.classes`, `units` only: a box each for `su`, `mua`, `uns` and `noise`, `EphysAnalysisConfig.UnitClasses`; tick `su` alone for single units only; none ticked, or all, is every class, `[]`. A class the settings hold that has no box, such as `other`, is named beside the boxes and kept when a box is ticked or unticked; detected channels are all `det` and have no classes) |
 | **Measure** tab: **Signals** block | **Baseline (s)**, **Statistic**, **Detrend**, **Rectify**, **Magnitude (AUX)** |
 | Above **Compute**: **Keep single trials, not just averages** | `keepEpochs`: the result also keeps every epoch before the average ([Each epoch](Dataset-Browser-Scripting#each-epoch-repochs)), which `B.showRasters` draws ([Trial rasters](Dataset-Browser-Scripting#trial-rasters)). Every kind of **Data** |
 
-The form does not show every field (the unit classes and tests, the auROC
+The form does not show every field (the unit quality and response tests, the auROC
 section, the selection's explicit trial rows, and an interval length or time
 range of a stop event). Load a settings file or assign `B.Settings` for
 those; an edit in the form keeps them.
@@ -228,13 +336,60 @@ them together, with one event, window, trial selection and normalization:
   that no ticked dataset has stops the compute with `epochMatrix:NoData`, its
   kind named (*SPIKE: ...*), and leaves `B.Results` as it was; the kinds
   computed before it stay cached.
-- **Load whole recordings** gives an entry per dataset and kind (see
-  [Load whole recordings](#load-whole-recordings)).
+- **Raw Data** gives an entry per dataset and kind (see
+  [Raw Data](#raw-data)).
 - The **Measure** tab's **Spikes** block applies to `units` and `detected`,
   its **Signals** block to the signals.
 - The [Channels tab](#shanks-and-channels) is one pick for every probe kind.
   `AUX`, which has no probe, keeps all its columns, and **Magnitude (AUX)**
   applies to `AUX` only.
+
+## Downsampling the signals
+
+**Downsample...**, at the end of the **Data** row, opens the *Downsample
+signals* window ([`DownsampleDialog.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/DownsampleDialog.m)). It
+has a row per signal, `LFP`, `MUA`, `SPIKE` and `AUX`, each with its own rate:
+
+| Column | Shows |
+| --- | --- |
+| **Signal** | the signal; bold when its **Data** box is ticked, *(not ticked)* otherwise |
+| **On file** | its rate on file in the dataset the lists come from (the clicked row's, else the first ticked); *—* when that dataset lacks it or the root is not scanned |
+| **Downsample to (Hz)** | the rate to bring it to; blank keeps the rate on file. A rate at or above the one on file changes nothing |
+| **Passes unchanged** | the band that comes through: 0 to 0.38 × the new rate. When the rates on file and the one typed have no small ratio, the rate actually reached is named too |
+
+**OK** puts the rates in the settings (`signal.downsample`, a field per
+signal, `[]` = the rate on file) and turns the button amber; its tooltip and
+the status line list them (*LFP 250 Hz, MUA 500 Hz*). **Rates on file** blanks
+every field, **Cancel** changes nothing, and a field that is not a rate keeps
+the window open with the reason. From a script, set the rates in the
+settings; signals left out keep their rate on file:
+
+```matlab
+B.Settings = epochMatrixSettings(B.Settings, signal=struct('downsample', struct('LFP', 250, 'AUX', 100)));
+```
+
+**Compute** and **Raw Data** bring each signal to its rate before anything
+else is done with it (the baseline, detrend, rectify, magnitude, the epochs):
+`resampleSignal` ([source](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/resampleSignal.m)) resamples the
+channels used with the Signal Processing Toolbox's `resample`. Its
+anti-aliasing filter is a linear-phase FIR low-pass (a Kaiser window, n = 10,
+β = 8) with its delay taken out, so nothing shifts in time, and the signal
+is mirrored past both ends so the first and last samples are not pulled
+toward zero. Against the new rate *f*: content up to 0.38 *f* passes within
+0.1%, the response is −3 dB at 0.475 *f* and −6 dB at the new Nyquist
+frequency *f*/2, and everything above 0.62 *f* is at least 60 dB down. So the
+band from 0 to 0.38 *f* is flat and free of aliases: pick a rate at least 2.6
+times the highest frequency you study (an LFP studied up to 100 Hz: 260 Hz or
+more). Mind a band-passed signal: a `SPIKE` signal of 300–5000 Hz needs
+13 kHz or more.
+
+The rate is part of that signal's cache identity, and only that signal's: a
+new `MUA` rate keeps the cached `LFP` parts, and a signal with no rate keeps
+the parts computed before. The summary names a signal result's rate (*LFP: 16
+channels × 176 samples (250 Hz) × 3 groups ...*), and every dataset's parts
+are at the same rate when their rates on file are the same (datasets at
+different rates on file stop the assembly with `epochMatrix:TimeBase`, as
+they would without downsampling).
 
 ## Shanks and channels
 
@@ -322,9 +477,9 @@ each starting with its kind, when several are ticked). When the settings or
 ticks changed since the result, it begins *Out of date:* and says what
 differs.
 
-## Load whole recordings
+## Raw Data
 
-**Load whole recordings**, beside **Compute**, computes nothing: it uses the
+**Raw Data**, beside **Compute**, computes nothing: it uses the
 browser as a way in to the data. Each ticked dataset comes on its own clock,
 not cut into epochs, into `B.Sessions` for your script to use as it likes
 (`B.loadSessions()` from a script). What comes depends on **Data**, each
@@ -333,14 +488,16 @@ kind ticked:
 - **units**, **detected**: the spike times of the units **Compute** would use
   (classes, shanks, channels, merge, quality and response filters).
 - **LFP**, **MUA**, **SPIKE**, **AUX**: the whole signal, of the channels the
-  [Channels tab](#shanks-and-channels) keeps. A MUA at 2 kHz × 64 channels ×
-  1 h is about 1.8 GB, and every ticked dataset is held at once.
+  [Channels tab](#shanks-and-channels) keeps, at the rate
+  [Downsample...](#downsampling-the-signals) sets for it (else its rate on
+  file). A MUA at 2 kHz × 64 channels × 1 h is about 1.8 GB (0.45 GB at
+  500 Hz), and every ticked dataset is held at once.
 
 Every dataset also brings every trial and every digital line. The **Trials**
 tab's selection marks the trials (`kept`, `group`, `groups`) but drops none.
 The event, the window, the measure and normalization are not used.
 
-**Load trials only**, beside it, brings the same without the spikes or the
+**Trials Only**, beside it, brings the same without the spikes or the
 signal: only the trials and the digital lines, whatever **Data** is (`data` is
 `"trials"`; `spikes`, `units`, `signal` and `channels` are empty). From a
 script: `B.loadSessions(TrialsOnly=true)`.
@@ -350,16 +507,17 @@ script: `B.loadSessions(TrialsOnly=true)`.
 kinds by `key`), made by [`sessionData.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/sessionData.m). A
 dataset that lacks one of the kinds ticked (no sort, no such signal) has no
 entry for it; the strip's message counts each kind (*12 session(s) loaded in
-B.Sessions (units 12, LFP 11), ...*). **Load trials only** gives one entry per
+B.Sessions (units 12, LFP 11), ...*). **Trials Only** gives one entry per
 dataset.
 
 | Field | Holds |
 | --- | --- |
-| `key`, `name`, `folder`, `subject`, `startTime`, `tags` | which dataset |
+| `key`, `name`, `folder`, `subject`, `startTime`, `tags` | which dataset. `subject` is the behavior file's, else the table's Subject (from the name pattern) |
 | `fs`, `durationSec` | the recording's rate and length |
-| `data` | the entry's kind of **Data**; `"trials"` from **Load trials only** |
+| `data` | the entry's kind of **Data**; `"trials"` from **Trials Only** |
 | `spikes`, `units` | `{nUnits x 1}` spike times, s, on the continuous clock, and one row per unit (`selectUnits`' table); `{}` and `table()` for a signal |
-| `signal`, `signalFs`, `channels` | `[nSamples x nChannels]` single (µV; AUX: V), row `k` at `(k-1)/signalFs`, its rate and one row per column (`selectChannels`' table); `[]`, `NaN` and `table()` for spikes |
+| `signal`, `signalFs`, `channels` | `[nSamples x nChannels]` single (µV; AUX: V), row `k` at `(k-1)/signalFs`, its rate (the **Downsample...** rate when one is set below the rate on file) and one row per column (`selectChannels`' table); `[]`, `NaN` and `table()` for spikes |
+| `signalFsFile` | the signal's rate on file: `signalFs` unless downsampled; `NaN` for spikes |
 | `events` | line → `[k x 2]` `[t_on t_off]` s on the digital clock (polarity applied, derived events included) |
 | `eventsContinuous` | the same on the continuous clock |
 | `toContinuous` | a function moving any digital-clock time (a trial column) to the continuous clock |
@@ -379,7 +537,7 @@ raw trial times.
 
 ```matlab
 B = DatasetBrowser.open(root);
-B.wait();                       % tick, then Load whole recordings
+B.wait();                       % tick, then Raw Data
 for D = B.Sessions.'
     on = D.toContinuous(D.trials.TrialOnset(D.kept));
     % ... D.spikes{u} against on, D.events.Lick, ...
@@ -396,8 +554,10 @@ for U = S([S.data] == "units").'
 end
 ```
 
-Nothing is cached or written to the result file: each press reads the
-datasets again (on the [workers](#workers) when set). A dataset without the
+No result is kept or written to the result file. The data come from memory
+when a **Compute** left them there ([Loaded data](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetBrowser.md#loaded-data)), else from
+disk (on the [workers](#workers) when set), and stay in memory for the next
+run only with **Cache > Keep data loaded by Raw Data**. A dataset without the
 data asked for (no sort, no spikes file, no such signal; with several kinds,
 none of them) is skipped; the strip's message counts them. `[D, T] = B.loadSessions()` also returns each
 ticked dataset's status. Like **Compute**, the button lets `wait` return and
@@ -415,7 +575,7 @@ plots) are in the workspace as soon as a compute finishes:
 | **+** | adds a `.m` file picked in a dialog to the list and picks it (`B.addScript()`, or `B.addScript(file)`) |
 | **−** | takes the script shown off the list; the file stays (`B.removeScript()`) |
 | **Edit** | opens the script in the MATLAB editor (`B.editScript()`) |
-| **Run it after each Compute or Load** | **Compute** and **Load whole recordings** run the script once the data are in (`B.ScriptAfterCompute`) |
+| **Run it after each Compute or Load** | **Compute** and **Raw Data** run the script once the data are in (`B.ScriptAfterCompute`) |
 | **Run now** | runs the script on the result or the sessions as they are (`B.runScript()`); off before either |
 
 The script runs in the base workspace, as `run` runs it, with the browser put
@@ -433,9 +593,9 @@ these (`removeScript` raises `DatasetBrowser:BundledScript`). **+** and **−**
 add and remove scripts from anywhere else; only those are kept in the
 `Scripts` preference. The folder holds
 [`S_DatasetBrowserBasicOutput.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/browser_scripts/S_DatasetBrowserBasicOutput.m):
-it keeps the `su` units (or every channel of a signal), sorts them by session
+it keeps the `su` units (or every channel of a signal), sorts them by date
 and the groups by label, and leaves `R`, `units_`, `data_`, `groupLabels_`,
-`groupTexts_`, `cmap`, `nS`, `nU`, `nB`, `nG` and a summary of `R` in the
+`groupTexts_`, `cmap`, `nU`, `nB`, `nG` and a summary of `R` in the
 workspace. It also holds
 [`S_DatasetBrowserToFieldTrip.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/browser_scripts/S_DatasetBrowserToFieldTrip.m),
 which turns a signal into FieldTrip raw structures (`ft_datatype_raw`) and
@@ -511,11 +671,11 @@ places:
 
 - its **Cached** cell reads `skipped: no sorted units` (nothing to compute) or
   `error` (the computation failed), in red;
-- when a **Compute**, `forEach` or **Load whole recordings** ends, the status
+- when a **Compute**, `forEach` or **Raw Data** ends, the status
   line names them: *"2 not computed: recA (no sorted units), recB (error: ...)."*
   (the first three, then *and N more*; red when one failed). The summary adds
   *", 2 not computed (Details...)"*;
-- **Details...** (beside **Load trials only**, and **Details of the last run...**
+- **Details...** (beside **Trials Only**, and **Details of the last run...**
   in the table's right-click menu) opens a window with a row per dataset and
   kind of **Data** the last run covered: **Dataset**, **Data**, **Status**
   (`error`, `skipped`, `no rows`, `done`, `cached`), **Reason** (the whole
@@ -543,6 +703,15 @@ as when computed here. Datasets already cached are not sent. Without the
 toolbox, or when no pool can be started, the datasets are computed here with
 the warning `DatasetRuns:Serial`.
 
+What a worker reads stays on the worker, not in this MATLAB's
+[loaded data](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetBrowser.md#loaded-data). So **Compute** and **Raw Data** compute a dataset
+whose data are held here, here (no file read), and send only the others; with
+**Cache > Compute here while the data fit**, they read the others here too
+until the memory for loaded data is full, so the next run finds them in
+memory. The first **Compute** then takes about as long as with no workers,
+and the next ones read nothing. `forEach` keeps its workers: a script's own
+work may need them.
+
 Each worker holds one dataset in memory (its spikes, or its signal for LFP,
 MUA, SPIKE and AUX), so the number that fits depends on the machine's memory
 and the size of the recordings. A `forEach` function, and whatever it
@@ -567,6 +736,7 @@ Saved on close under the `AppPrefs` group `DatasetBrowser`:
 | `Scripts`, `Script` | the [post-processing scripts](#the-post-processing-script) listed and the one picked (the scripts of `analysis/browser_scripts`, always, then those added with **+**) |
 | `ScriptAfterCompute` | **Run it after each Compute or Load** |
 | `ScriptFolder` | the folder of the last script added (where **+** opens) |
+| `Caching` | the **Cache** menu: what is kept between runs ([Caching](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetBrowser.md#caching)) |
 
 # Errors and warnings
 
@@ -576,7 +746,7 @@ Saved on close under the `AppPrefs` group `DatasetBrowser`:
 | `DatasetBrowser:NotScanned` | a method needs the scan's datasets and there are none |
 | `DatasetBrowser:NoneTicked` | `compute` or `loadSessions` with no dataset ticked |
 | `DatasetBrowser:UnknownDataset` | a key, name or index that is no scanned dataset |
-| `DatasetBrowser:BadValue` | a form control that does not exist, or a typed number or range (`1:4`) that does not parse |
+| `DatasetBrowser:BadValue` | a form control that does not exist, a typed number or range (`1:4`) that does not parse, or a `Caching` field it has not or a value that does not fit |
 | `DatasetBrowser:BadFilter` | a filter option that does not fit |
 | `DatasetBrowser:NoFile` | a settings file was asked for and none was passed |
 | `DatasetBrowser:NoDefinition` | `useDefinition` or `removeDefinition` with a name that is no definition |

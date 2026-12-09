@@ -107,8 +107,11 @@ holds the exclusions of the active dataset, written to its manifest when the
 field is committed (Enter, or a click elsewhere). The list is parsed
 strictly: text that does not parse changes nothing, an alert says why and
 the field shows the list in force again. Channels beyond the dataset's
-channel count are dropped, and the status bar says so. How exclusions reach
-each step:
+channel count are dropped, and the status bar says so. **Apply to ticked
+datasets** gives every dataset ticked in the Project table the field's list,
+in place of its own, and writes their manifests; with none ticked it asks you
+to tick some. A click on it commits the field first, so the active dataset
+takes the list too. How exclusions reach each step:
 
 | Step | Excluded channels |
 | --- | --- |

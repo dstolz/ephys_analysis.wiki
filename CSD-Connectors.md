@@ -17,7 +17,7 @@ shared builders that arrange the browser's data along the probe:
 | Builder | Input | Gives |
 | --- | --- | --- |
 | [`epochMatrixCSD`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/epochMatrixCSD.m) | `B.Result` of a signal with *Keep single trials* | the evoked potential of each group per shank profile, plus every epoch |
-| [`sessionDataCSD`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/sessionDataCSD.m) | `B.Sessions` of a signal (*Load whole recordings*) | the whole signal per shank profile and, with `Window=`, the kept trials cut and averaged per group |
+| [`sessionDataCSD`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/sessionDataCSD.m) | `B.Sessions` of a signal (*Raw Data*) | the whole signal per shank profile and, with `Window=`, the kept trials cut and averaged per group |
 
 Underneath, [`laminarColumns`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/laminarColumns.m) turns a channel
 table (`R.rows`, `D.channels`, `selectChannels`' META) into the profiles.
@@ -58,7 +58,8 @@ The builders then give, per profile, `pots` `[nChan x nTime x nGroups]` in V
 (the result's unit, uV as a rule, scaled), channels top down, the group's
 epochs averaged as `R.data` is (`signal.statistic`); `epochs`
 `[nChan x nTime x nEpochs]` for single trials; `t`, `fs`, `groupLabels`,
-`nEpochs` and a `cfg`. The whole-session builder also keeps `signal`
+`nEpochs` and a `cfg` (with the dataset's recorded `variables`, a struct of
+values: `cfg.variables.probeDepth`). The whole-session builder also keeps `signal`
 `[nChan x nSamples]`, the `artifacts` and the `events`, and cuts the kept
 trials with `mTRFExport.trials` (a trial off the signal or touching an erased
 period is dropped) around `Align` (`TrialOnset` by default, a column of the

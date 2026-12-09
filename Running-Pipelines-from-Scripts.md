@@ -32,7 +32,7 @@ pipe = EphysPipeline(cfg, Project=P);               % reuse a project you alread
 pipe = EphysPipeline(cfg, Project=P, Refresh=false) % ... and skip the refresh
 ```
 
-Construction scans `Project.Root` (every sub-folder, or only one level with `Project.Recursive = false`, using the `Acquisition` reader options), pushes the config's shared settings onto every dataset (Python, the sorter (`Sorting.Sorter`, whose run folder is the dataset's sorted output), where the sorting `.bin` goes (`Sorting.BinDir`), the artifact settings and the common reference of the `Reference` section, trial-pairing and line-naming settings, the reader options, the output folder, the name pattern and the dataset key), works out the selected datasets and refreshes them (headers and manifests; with `Project.AutoTag` on, a dataset found for the first time also takes `Project.NewDatasetTags`). It never touches per-recording state from the manifest: probe, excluded channels, bad channels, tags already set, manual artifact periods, sorted-output folder or behavior file. Assigning `pipe.Config = cfg2` redoes the push and the selection, but not the scan: a changed `Acquisition` section can change which folders are datasets (Open Ephys recording modes), so build a new pipeline after changing it.
+Construction scans `Project.Root` (every sub-folder, or only one level with `Project.Recursive = false`, using the `Acquisition` reader options), pushes the config's shared settings onto every dataset (Python, the sorter (`Sorting.Sorter`, whose run folder is the dataset's sorted output), where the sorting `.bin` goes (`Sorting.BinDir`), the artifact settings and the common reference of the `Reference` section, trial-pairing and line-naming settings, the reader options, the output folder, the name pattern and the dataset key), works out the selected datasets and refreshes them (headers and manifests; with `Project.AutoTag` on, a dataset found for the first time also takes `Project.NewDatasetTags`). It never touches per-recording state from the manifest: probe, excluded channels, bad channels, tags already set, dataset variables, manual artifact periods, sorted-output folder or behavior file. Assigning `pipe.Config = cfg2` redoes the push and the selection, but not the scan: a changed `Acquisition` section can change which folders are datasets (Open Ephys recording modes), so build a new pipeline after changing it.
 
 | Property | Contents |
 | --- | --- |
@@ -45,7 +45,8 @@ Construction scans `Project.Root` (every sub-folder, or only one level with `Pro
 | `QueueFcn` | when set, background runs are not started by the sorting step but handed over prepared, as `QueueFcn(d, res)` ([below](#batch-recipes)) |
 | `SortingWaiting` | how many datasets the sorting step has still to start |
 | `RunRecordFile`, `ScriptFile` | the run record and the pipeline script the last `run()` wrote (`""` when none; [below](#run-records-and-the-saved-script)) |
-| `Transfer`, `TransferFcn`, `TransferWait` | the `OutputTransfer` copying the last run's outputs, a function called with it as it is made, and whether `run()` waits for it ([below](#copying-the-outputs-elsewhere)) |
+| `Transfer`, `TransferFcn`, `TransferWait`, `TransferTimeout` | the `OutputTransfer` copying the last run's outputs, a function called with it as it is made, whether `run()` waits for it, and for how long at most (86400 s) ([below](#copying-the-outputs-elsewhere)) |
+| `LockedDatasets` | the datasets whose run lock the running `run()` holds ([below](#planning)); empty outside `run()` |
 | `ProgressFcn`, `LogFcn`, `CancelRequested` | progress, logging and cancellation |
 
 ## Planning
@@ -57,6 +58,10 @@ blocking = T(startsWith(T.Status, ["error" "duplicate"]), :);
 ```
 
 `plan` writes nothing and returns `Step`, `Dataset`, `Key`, `Output`, `Status`, `Note`. Any row whose status starts with `error` or `duplicate` stops `run` with `EphysPipeline:PlanInvalid`; a config with validation errors stops it earlier with `EphysPipeline:ConfigInvalid`. `T = pipe.checkRun()` makes these same checks (validate, log the warnings, plan, raise either error) and returns the plan. The statuses are listed on the [Run tab](Run-and-Flow-Tabs#the-plan) page.
+
+A Signals, Spikes or Export output that exists is `exists: up to date` when it was made with the options the config holds now, and `exists: stale (options changed)` when the config, or what the step reads of the dataset (the reference, the channels left out, the artifact periods, the probe), changed since. Either is kept unless `Overwrite` is on, and `OverwriteStale` writes a stale one again ([Pipeline configs](Pipeline-Configs#signals)). A sort that exists is kept while `Sorting.SkipExisting` is on (the default), stale or not.
+
+**Two sessions on one dataset.** A run holds a lock on each selected dataset while it writes (`<Name>_run.lock.json` in its output folder; a sort holds `<Name>_sort.lock.json`). The steps that write skip a dataset another MATLAB or another machine is working on, with the reason, and the plan lists it as `skip: in use by another session`. `pipe.inUse(d)` says why a dataset cannot be written now (`""` when it can); [`RunLock`](API-RunLock) has the rest.
 
 ## Running
 
@@ -141,7 +146,7 @@ pipe.ProgressFcn = @(evt) assert(~myStopFlag(), "stop");   % any error stops the
 
 Every file a run writes records how it was made: the code version (the release, the git commit and whether the checkout had uncommitted changes), MATLAB, host, user, the config and the run's id (`pipe.provenance()`, made by `ephysProvenance`). The `.mat` outputs keep it in their `conversion` or `export` struct, the JSON ones (the `.bin` sidecar, `settings.json`) as an object ([File formats](File-Formats#provenance)). A step method called on its own records the config but no run id. Each dataset's manifest also keeps the options every output was made with (its `processing` block, `ds.Processing`), written after each output.
 
-When a `run()` ends, finished, canceled or failed (not a dry run), it writes a run record, `<OutputRoot or Root>/pipeline_runs/<runId>_<name>.json`: the steps, the datasets (with their tags), the config, the code and machine, and every `Results` row ([File formats](File-Formats#run-records)). `pipe.RunRecordFile` names it, and the log ends with `Run record: <file>`. A record that cannot be written is only a warning (`EphysPipeline:RunRecord`).
+When a `run()` ends, finished, canceled or failed (not a dry run), it writes a run record, `<OutputRoot or Root>/pipeline_runs/<runId>_<name>.json`: the steps, the datasets (with their tags and their variables' values), the config, the code and machine, and every `Results` row ([File formats](File-Formats#run-records)). `pipe.RunRecordFile` names it, and the log ends with `Run record: <file>`. A record that cannot be written is only a warning (`EphysPipeline:RunRecord`).
 
 With `Project.SaveScript` on (the default), a run first saves the config's [standalone script](#generated-scripts) as `<Root>/pipeline_<name>.m` (`pipe.ScriptFile`), so the project holds what the run used even when the config was never saved to a file. Its header names the run. Each run replaces the script the previous run saved, so copy it to keep your edits; a file of that name that no run saved is left alone (warning `EphysPipeline:ScriptExists`). `pipe.writeScript()` saves it outside a run.
 
@@ -150,6 +155,8 @@ R   = pipe.run();
 rec = readJsonFile(pipe.RunRecordFile);            % what the run did: rec.outcome, rec.steps, rec.results, rec.datasets, ...
 cfg = EphysPipelineConfig.fromStruct(rec.config);  % the config it used
 ```
+
+**The lab database.** With the optional [lab database](Lab-Database) turned on on this computer, each step that writes files also records what it read and wrote, as it writes, in a local outbox; a step that fails is recorded as failed. Nothing is sent while the run goes; at its end the run sends what it can for up to 10 s (the log says `Lab database: N record(s) sent, ...`) and the rest goes later. The run record's `labEvents` lists the records the run wrote. With the database off, or out of reach, a run is exactly as before.
 
 ## Copying the outputs elsewhere
 
@@ -164,7 +171,7 @@ R = EphysPipeline(cfg).run();               % waits for the copies at the end (T
 R(R.Step == "transfer", :)                  % one row per dataset: Output is its folder at the destination
 ```
 
-What is copied is the output of each `done` row (and each `skipped` one whose output is already there): the behavior file, the artifact cache, the sort folder (never the `.bin`), the signals, the spikes file, the NWB file and the analysis figures and per-dataset reports; each dataset's manifest goes last. A background sort is copied once it has finished. A file keeps its path below the dataset's output folder. With `IfExists = "version"` (the default) a destination folder that already holds something is left as it is and the new copy goes to `<key>_v2`, `_v3`, ...; a dataset's version folder still reads as that dataset (`EphysProject`, `DatasetOutputs`). `Method = "move"` removes the copied files here once the run is over (the manifest stays), and a sort folder that was moved becomes the dataset's sorting folder, so the units are read at the destination from then on. Each copy is checked against its source (size and time; `Verify = "hash"` adds a SHA-256).
+What is copied is the output of each `done` row (and each `skipped` one whose output is already there): the behavior file, the artifact cache, the sort folder (never the `.bin`), the signals, the spikes file, the NWB file and the analysis figures and per-dataset reports; each dataset's manifest goes last. A background sort is copied once it has finished. A file keeps its path below the dataset's output folder. With `IfExists = "version"` (the default) a destination folder that already holds something is left as it is and the new copy goes to `<key>_v2`, `_v3`, ...; a dataset's version folder still reads as that dataset (`EphysProject`, `DatasetOutputs`). `Method = "move"` removes the copied files here once the run is over (the manifest stays), and a sort folder that was moved becomes the dataset's sorting folder, so the units are read at the destination from then on. Each copy is checked against its source (size and time; `Verify = "hash"` adds a SHA-256). With the [lab database](Lab-Database) on, each copy is recorded as a copy of the step's file, and a move always checks by SHA-256 and removes a source only once its copy is recorded.
 
 Set `pipe.TransferWait = false` to let `run()` return while the copies go on, and follow them with `pipe.Transfer.progress()`, `pipe.Transfer.poll()` and `pipe.Transfer.wait()`. A script that calls the step methods one by one copies what they wrote with `pipe.transferOutputs()` at the end. `OutputTransfer` also works on its own, for any files:
 
@@ -181,7 +188,7 @@ Every method and property is in [API: OutputTransfer](API-OutputTransfer).
 
 ## The Analysis step
 
-The last step runs an [analysis config](Analysis-Configs) over the selected datasets: it draws the config's figures for each dataset and writes the report. The repository's `analysis` folder must be on the path (`addpath_nogit` adds it).
+The last step runs an [analysis config](Analysis-Configs) over the selected datasets: it draws the config's figures for each dataset and writes the report. The file is read when the step runs, so what the [analysis app](Analysis-App) (`EphysFigGenApp`) saved last is what runs. The repository's `analysis` folder must be on the path (`addpath_nogit` adds it).
 
 ```matlab
 cfg.Analysis.Enabled    = true;
@@ -215,7 +222,7 @@ end
 writetable(allResults, "D:\EPHYS\run_log.csv");
 ```
 
-**Tag the datasets of a run.** Tags are metadata for filtering in the apps and the dataset browser. Give every new dataset a tag as it is found, or tag the selection after the scan:
+**Tag the datasets of a run.** Tags are metadata for filtering in the apps and the dataset browser. Give every new dataset a tag as it is found, or tag the selection after the scan; a [dataset variable](Working-with-Datasets#dataset-variables) records a value of your own the same way:
 
 ```matlab
 cfg.Project.AutoTag = true;  cfg.Project.NewDatasetTags = "2025-cohort";   % datasets found for the first time
@@ -223,6 +230,7 @@ pipe = EphysPipeline(cfg);
 for d = pipe.Project.Datasets(pipe.DatasetIdx)
     d.Tags = TagSet.add(d.Tags, "preprocessed");
     d.writeManifest();
+    writeManifestVariables(d, Name="cohort", Value=3);   % beside the tags, in every output written after
 end
 ```
 
@@ -282,7 +290,7 @@ txt = EphysPipelineScript.standalone(cfg, File="run_1255_standalone.m");
 | **compact** | loads the JSON config, builds an `EphysPipeline`, calls `checkRun()` (a config error or a blocking plan row stops the script) and prints the plan, then one `pipe.<step>()` call per step (disabled steps commented out), with override hints, and `pipe.transferOutputs()` at the end | you want a runnable record of a run and keep the config file next to it |
 | **standalone** | every parameter written out as MATLAB literals, in `%%` sections; builds the project (with the config's `Recursive` and reader options), selects datasets by key, pushes the artifact settings with the common reference and the trial settings onto them, and calls `EphysDataset` methods directly (the probe rules through `EphysPipeline.assignProbeRules` when `Probe.AutoAssign` is on; the behavior step's matching, trial pairing and auto-approval as `checkBehavior` does them; `runKilosort` or, with a SpikeInterface sorter, `runSpikeInterface`, with background runs going `Sorting.MaxConcurrent` at a time over `Sorting.Devices` with `Launch=false`, `waitForSortingSlot` and `launchSorting`; the `exportNWB` call, on inputs read once per dataset; the Analysis step's config carried as its JSON and run with `EphysAnalysisRunner`; an `OutputTransfer` section at the end when `Transfer` is on). Apart from a few static helpers (the probe rules, a moved sort folder) it never calls `EphysPipeline`, and the config JSON is embedded in the header comment | you want to see exactly what a run does, or a starting point to edit |
 
-Both produce the same output files. Things to know about the standalone form: it still calls `EphysPipelineConfig` helpers to turn settings into method options; it leaves out the runner's plan checks and its cache of artifact detections, so each step that needs the automatic detection runs it again; and its outputs record the code version but not the config or a run id.
+Both produce the same output files. Things to know about the standalone form: it still calls `EphysPipelineConfig` helpers to turn settings into method options; it leaves out the runner's plan checks and its cache of artifact detections, so each step that needs the automatic detection runs it again; Signals, Spikes and Export keep or write again an output by the runner's rule (`Overwrite`, `OverwriteStale`) and record the same options hash, so a script run and a pipeline run judge each other's files as up to date or stale; and its outputs record the code version but not the config or a run id.
 
 ## A complete script
 

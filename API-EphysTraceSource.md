@@ -8,7 +8,7 @@ src = EphysTraceSource.signal(file, "LFP");
 X   = src.read(0, 30000);                    % the first 30000 rows
 ```
 
-**Source:** [`pipeline/EphysTraceSource.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceSource.m). Tested by [`test_EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysTraceViewer.m).
+**Source:** [`pipeline/EphysTraceSource.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceSource.m)
 
 ## Reference
 
@@ -24,10 +24,12 @@ X   = src.read(0, 30000);                    % the first 30000 rows
 - [Non-public methods](#non-public-methods)
 - [Method details](#method-details)
   - [EphysTraceSource.EphysTraceSource](#ephystracesourceephystracesource)
+  - [EphysTraceSource.appliedICA](#ephystracesourceappliedica)
   - [EphysTraceSource.appliedReference](#ephystracesourceappliedreference)
   - [EphysTraceSource.binFile](#ephystracesourcebinfile)
   - [EphysTraceSource.binMinMax](#ephystracesourcebinminmax)
   - [EphysTraceSource.clearCache](#ephystracesourceclearcache)
+  - [EphysTraceSource.components](#ephystracesourcecomponents)
   - [EphysTraceSource.forDataset](#ephystracesourcefordataset)
   - [EphysTraceSource.key](#ephystracesourcekey)
   - [EphysTraceSource.read](#ephystracesourceread)
@@ -43,8 +45,8 @@ X   = src.read(0, 30000);                    % the first 30000 rows
 
 | Property | Type / default | Attributes | Description |
 | --- | --- | --- | --- |
-| `Kind` | `(1,1) string` = `""` | SetAccess=private | "recording" \| "bin" \| "signal" |
-| `Name` | `(1,1) string` = `""` | SetAccess=private | "Recording", "Sorting .bin", "LFP", ... |
+| `Kind` | `(1,1) string` = `""` | SetAccess=private | "recording" \| "bin" \| "signal" \| "components" |
+| `Name` | `(1,1) string` = `""` | SetAccess=private | "Recording", "Sorting .bin", "LFP", "ICA components", ... |
 | `Note` | `(1,1) string` = `""` | SetAccess=private | what the signal is, in words |
 | `File` | `(1,1) string` = `""` | SetAccess=private | the file read ("" for the recording) |
 | `Fs` | `(1,1) double` = `NaN` | SetAccess=private | sample rate (Hz) |
@@ -56,6 +58,7 @@ X   = src.read(0, 30000);                    % the first 30000 rows
 | `Dataset` | = `[]` | SetAccess=private | the EphysDataset it belongs to ([] = a bare file) |
 | `Reference` | `(1,1) string {mustBeMember(Reference, ["pipeline" "none"])}` = `"pipeline"` |  | Recording only: |
 | `ChunkCacheBytes` | `(1,1) double` = `1.5e9` |  | Recording chunks kept in memory for readers without random access (bytes). |
+| `ReadValues` | `(1,1) double {mustBePositive}` = `2^23` |  | Components only: the most recording samples x channels one read of the recording takes; a longer read() is made of such pieces, so the memory it uses stays bounded whatever few components it returns. |
 | `Duration` |  | Dependent | NumSamples / Fs (s) |
 | `Bin` | = `struct()` | Access=private | dtype, bytes, scale, offset |
 | `H5Path` | `(1,1) string` = `""` | Access=private | dataset inside a -v7.3 extract |
@@ -64,6 +67,7 @@ X   = src.read(0, 30000);                    % the first 30000 rows
 | `Plan` | = `[]` | Access=private | streamPlan (readers without random access) |
 | `PlanStarts` | = `[]` | Access=private | first row of each chunk |
 | `Chunks` | = `struct('index', {}, 'key', {}, 'X', {})` | Access=private | most recent last |
+| `Model` | = `[]` | Access=private | components: key, nFitted, channels, mean and W (single) |
 
 #### Constructor
 
@@ -75,7 +79,8 @@ X   = src.read(0, 30000);                    % the first 30000 rows
 
 | Method | Description |
 | --- | --- |
-| [`[mode, ch, wcar] = appliedReference(obj)`](#ephystracesourceappliedreference) | The common reference read() subtracts: "car" \| "cmr" \| "wcar" over channels CH, or "none". |
+| [`[h, nRemoved] = appliedICA(obj)`](#ephystracesourceappliedica) | What decides the ICA projection read() takes out: a hash H, and the number of components removed. |
+| [`[mode, ch, local] = appliedReference(obj)`](#ephystracesourceappliedreference) | The common reference read() subtracts: "car" \| "cmr" over channels CH, or "none". |
 | [`clearCache(obj)`](#ephystracesourceclearcache) | Let go of the recording chunks and a loaded -v7 signal. |
 | [`k = key(obj)`](#ephystracesourcekey) | Text that changes whenever what read() returns may change. |
 | [`X = read(obj, r0, n)`](#ephystracesourceread) | Rows R0 .. R0+N-1 (0-based) of every channel, [n x NumChannels] single. |
@@ -89,6 +94,7 @@ X   = src.read(0, 30000);                    % the first 30000 rows
 | --- | --- |
 | [`src = binFile(target)`](#ephystracesourcebinfile) | The int16 .bin the Sorting step wrote, or any toBin .bin. |
 | [`[mn, mx] = binMinMax(X, b)`](#ephystracesourcebinminmax) | Min and max of every B rows of X (the last bin may be short). |
+| [`src = components(ds, st)`](#ephystracesourcecomponents) | The activity of each component of the ICA model ST of dataset DS, one column each. |
 | [`[S, skipped] = forDataset(ds, opts)`](#ephystracesourcefordataset) | Every source a dataset has: recording, .bin, signals. |
 | [`src = recording(ds, opts)`](#ephystracesourcerecording) | The dataset's recording, read through its reader. |
 | [`src = signal(file, type, opts)`](#ephystracesourcesignal) | Derived signal TYPE ("LFP" \| "MUA" \| "SPIKE" \| "AUX") of an extract file. |
@@ -100,6 +106,7 @@ X   = src.read(0, 30000);                    % the first 30000 rows
 | `C = chunk(obj, i)` | private | I of the stream plan as single, from memory when it was read lately. |
 | `X = readBin(obj, r0, n)` | private | Read in the stored type and convert once: several times faster |
 | `raw = readBinRaw(obj, r0, n)` | private | Rows r0 .. r0+n-1 of the .bin as stored, [nChan x n]. |
+| `X = readComponents(obj, r0, n)` | private | The components' activity over rows r0 .. r0+n-1: the recording |
 | `X = readRecording(obj, r0, n)` | private |  |
 | `X = readSignal(obj, r0, n)` | private |  |
 
@@ -133,8 +140,9 @@ Source: [pipeline/EphysTraceSource.m](https://github.com/dstolz/ephys_analysis/b
                  random access (every current reader), else the
                  streamPlan chunks holding the window, the last ones
                  kept in memory.
-                 Reference "pipeline" reads it with the dataset's common
-                 reference (as every step reads it), "none" as stored.
+                 Reference "pipeline" reads it with the dataset's ICA
+                 denoising and common reference (as every step reads
+                 it), "none" as stored (no ICA either).
     "bin"        the int16 .bin (EphysDataset.toBin): channel-major
                  samples, read with fread, microvolts = (raw - offset) /
                  scale from its JSON sidecar. It is what Kilosort4
@@ -143,24 +151,38 @@ Source: [pipeline/EphysTraceSource.m](https://github.com/dstolz/ephys_analysis/b
     "signal"     Y.<TYPE> of an extract file (EphysDataset.toMat). A
                  -v7.3 file is HDF5 and its rows are read with h5read;
                  a -v7 file is loaded once and kept.
+    "components" the activity of each component of an ICA model
+                 (EphysDataset.prepareICA's state), one column per
+                 component: the recording as stored (readWindowUV,
+                 Reference=false: no ICA, no reference), its fitted
+                 channels less the model's mean, times U.' .* g with
+                 g = sqrt(mean(A.^2, 1)). Column k is then component
+                 k's contribution to the fitted channels in
+                 microvolts, as its RMS across them, signed. A long
+                 read is taken in pieces of at most ReadValues
+                 samples x recording channels. The strip under the
+                 app's Artifacts plot draws where they are active from
+                 its envelope; the Visualize tab does not list it
+                 (forDataset leaves it out).
 
   Row k (1-based) of every kind is at (k-1)/Fs seconds on the
   recording's clock, as sorted spike times and the artifact periods.
   RecordingChannels gives the recording channel (1-based) each column
   holds, so probe layouts and the peak channels of sorted units apply
-  to any kind (NaN for AUX inputs).
+  to any kind (NaN for AUX inputs and ICA components).
 
   Sources are built with the static constructors:
 
-    S   = EphysTraceSource.forDataset(ds)    every kind the dataset has
+    S   = EphysTraceSource.forDataset(ds)    every kind the dataset has (not the components)
     src = EphysTraceSource.recording(ds)
     src = EphysTraceSource.binFile(ds)       or binFile(file) for any .bin
     src = EphysTraceSource.signal(file, "LFP")
+    src = EphysTraceSource.components(ds)    or components(ds, st) for the model ST
 
   Nothing is ever written, and no file is held open between reads.
   stamp() says what read() depends on (the files with their sizes and
-  times, the reference), so a cache of it - the min / max envelope of
-  EphysTraceEnvelope - knows when it is out of date.
+  times, the reference, the ICA model), so a cache of it - the min /
+  max envelope of EphysTraceEnvelope - knows when it is out of date.
 
   See also EphysTraceViewer, EphysTraceEnvelope, EphysDataset.readWindowUV,
   EphysDataset.toBin, EphysDataset.toMat, DatasetOutputs.
@@ -168,13 +190,62 @@ Source: [pipeline/EphysTraceSource.m](https://github.com/dstolz/ephys_analysis/b
 
 </details>
 
+##### EphysTraceSource.appliedICA
+
+```matlab
+[h, nRemoved] = appliedICA(obj)
+```
+
+What decides the ICA projection read() takes out: a hash H, and the number of components removed.
+
+<details><summary>Help text</summary>
+
+```text
+  H is "" (and NREMOVED 0) unless the recording is read
+  "pipeline", its dataset has ICA on and a component is
+  removed (EphysDataset.icaHash not "") or may be (ICA.Selection
+  "auto", a dataset never chosen for: ICARemove empty,
+  ICARemoveSource "" and ICAModelKey "", which the first read
+  suggests for); the other kinds carry the recording as stored
+  or already denoised in their samples. Otherwise H hashes
+  icaHash (the model the choice was made on and ICARemove),
+  ICARemoveSource, the ICA options that decide the model
+  (EphysDataset.icaModelOptions, as the model's fingerprint
+  takes them) and the channels fitted (all but
+  excludedChannels), and while the first read is still to
+  suggest, ICA.LineHz and the Suggest_* rules too (the rules
+  pick from the measures a model fitted at that read takes at
+  LineHz). That is what decides the model and the choice, so a
+  fit option or channel change changes H at once, before
+  read() fits again and settles the choice
+  (EphysDataset.prepareICA). What keeps the model and the
+  choice does not change H: ICA.MaxIterations, Device,
+  Selection (it is "auto" whenever the first read suggests),
+  a Tolerance equal to the method's own, and LineHz and the
+  rules once a choice is made. The fit is deterministic, so
+  the same H means the same projection, and a cache keyed on
+  it (key, stamp; the stamp also has the files' times) is not
+  served after the model or the choice changes. (A suggested
+  choice whose model a fit option replaced is suggested again
+  at the next read, under the rules then in force, which H
+  does not hold; that read settles the new choice, and H
+  changes with it.) Nothing is fitted, read or written here: a
+  key is built on every redraw. NREMOVED is numel(ICARemove):
+  0 with H not "" while the first read is still to suggest
+  them.
+
+  See also appliedReference, EphysDataset.icaHash, EphysDataset.prepareICA.
+```
+
+</details>
+
 ##### EphysTraceSource.appliedReference
 
 ```matlab
-[mode, ch, wcar] = appliedReference(obj)
+[mode, ch, local] = appliedReference(obj)
 ```
 
-The common reference read() subtracts: "car" \| "cmr" \| "wcar" over channels CH, or "none".
+The common reference read() subtracts: "car" \| "cmr" over channels CH, or "none".
 
 <details><summary>Help text</summary>
 
@@ -182,9 +253,9 @@ The common reference read() subtracts: "car" \| "cmr" \| "wcar" over channels CH
   The recording read "pipeline" takes the dataset's own
   (ArtifactConfig.Reference over referenceChannels, as every
   step reads it); the other kinds carry theirs in their
-  samples, so read() subtracts none. WCAR is the weighted
-  CAR's options (ArtifactConfig.ReferenceWCAR) for "wcar",
-  else [].
+  samples, so read() subtracts none. LOCAL is the dataset's
+  LocalReferenceMap while ArtifactConfig.LocalReference is on
+  (subtracted first, EphysDataset.applyLocalReference), else [].
 ```
 
 </details>
@@ -223,6 +294,38 @@ clearCache(obj)
 
 Let go of the recording chunks and a loaded -v7 signal.
 
+##### EphysTraceSource.components
+
+```matlab
+src = components(ds, st)
+```
+
+The activity of each component of the ICA model ST of dataset DS, one column each.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ds` | `(1,1) EphysDataset` | *(required)* |  |
+| `st` |  | `ds.ICAState` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  SRC = EphysTraceSource.components(DS) takes DS.ICAState;
+  components(DS, ST) the model ST (EphysDataset.prepareICA's
+  state: U [nComp x nFitted], A [nFitted x nComp], mean [1 x
+  nFitted], channels, the recording channels of U's columns,
+  and key), e.g. the one the ICA components window shows.
+  Column k ("IC<k>", microvolts) is component k's contribution
+  to the fitted channels as its RMS across them, signed: the
+  recording as stored less the mean, times U.' .* g, g =
+  sqrt(mean(A.^2, 1)). Nothing is fitted or read here. Error
+  EphysTraceSource:NoRandomAccess when DS's reader cannot read
+  a window of the recording, EphysTraceSource:NoModel when ST
+  is not such a model of DS's channels.
+```
+
+</details>
+
 ##### EphysTraceSource.forDataset
 
 ```matlab
@@ -245,8 +348,9 @@ Every source a dataset has: recording, .bin, signals.
   S = EphysTraceSource.forDataset(DS) returns a 1 x k array, the
   recording first when its files can be read, then the .bin
   (DS.BinFile) when it exists, then the extract's LFP, MUA,
-  SPIKE and AUX (DatasetOutputs.signalFile). A source that
-  cannot be opened is left out: SKIPPED says why, one string
+  SPIKE and AUX (DatasetOutputs.signalFile). Not the ICA
+  components (components): they are not a signal to view. A
+  source that cannot be opened is left out: SKIPPED says why, one string
   each, or without that output a warning does
   (EphysTraceSource:Skipped). Outputs=OUT reuses a
   DatasetOutputs of DS instead of scanning again.
@@ -351,8 +455,10 @@ What read() returns depends on, for a cache of it (EphysTraceEnvelope).
 ```text
   The kind, the files read (name, bytes, modified time in whole
   seconds), the rate, rows and columns, and the reference
-  subtracted (appliedReference) or the .bin's type, scale and
-  offset. A file written again changes it.
+  subtracted (appliedReference, the local one included) and the
+  ICA components removed (appliedICA) or the .bin's type, scale and
+  offset, or for the components the recording's files and the
+  model's key. A file written again changes it.
 ```
 
 </details>
@@ -372,7 +478,15 @@ True when read() can run on a thread of backgroundPool.
   .bin read with fopen / fread, which threads support. A
   signal is not: a -v7.3 extract is read with h5read, which
   they do not support, and a -v7 one is held in memory (a copy
-  for each thread would be as large).
+  for each thread would be as large). Not the recording read
+  "pipeline" while its ICA model and choice are not settled
+  (appliedICA not "" and ICAState not the model of ICAModelKey):
+  a thread works on a copy of the dataset, so each would fit
+  the model again and settle the choice on its copy only. The
+  components are (they read the recording as the recording
+  read "none" does, through a reader with random access: no
+  ICA is applied and nothing is fitted; the model is the
+  source's own).
 ```
 
 </details>

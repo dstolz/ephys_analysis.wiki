@@ -5,7 +5,8 @@
 Any signal of the active dataset, with its spikes over it, read a window at a
 time. Nothing on disk is changed: the artifact periods are only shaded here
 (the manual ones are marked on the [Artifacts](Artifacts-Tab#artifacts) tab's plot;
-**Mark manual periods** opens it on the stretch shown here).
+**Mark manual periods** opens it on the stretch shown here, with its Manual
+periods window).
 
 The tab loads the active dataset when it opens, and again whenever the active
 dataset changes while it is open (`onPlotVisualization`). It finds what the
@@ -22,10 +23,10 @@ datasets.
 | --- | --- |
 | Show | the continuous signal drawn, from the files this dataset has: *Recording* (as every step reads it), *Sorting .bin* (what Kilosort4 sorted: artifact periods filled, the common reference subtracted when one was on, from its JSON sidecar), *LFP* / *MUA* / *SPIKE* / *AUX* (the extract files), or *None (spikes only)*. The line under it says what the signal is (its band, its reference, the periods erased). The kind shown is kept from one dataset to the next |
 | Channels, Lanes | recording channels to draw (`all`, or e.g. `1:16`, `1 3 5`; for a signal whose columns were kept or reordered, its columns are matched to recording channels through its `importOptions`); lanes shown at once |
-| Reference | the recording only: *As the pipeline (Artifacts tab)* (the config's common reference, `Reference.Mode`, over its good channels, as every step reads the recording) / *None (as recorded)* / *Common average (mean)* / *Common median* across the channels shown, taken on the recording as stored, so one reference at most is ever applied. The other signals carry their own |
+| Reference | the recording only: *As the pipeline (Artifacts tab)* (the config's common reference, `Reference.Mode`, over its good channels, as every step reads the recording, and with ICA denoising on the dataset's chosen components taken out first, before it) / *None (as recorded)* (as stored: no ICA either) / *Common average (mean)* / *Common median* across the channels shown, taken on the recording as stored, so one reference at most is ever applied. The other signals carry their own |
 | High-pass / Low-pass, Filter order | a display filter on any signal (`filterContinuous`, zero phase); blank = off, both = band-pass. Each window is read with a margin so the filter settles. A new filter or reference rescales the traces |
 | Remove offset | center each lane on its median in the window drawn |
-| Sorted units | ticks or waveforms, one color per unit (twelve colors, in probe order); *Units*: all but noise / good + MUA / good only, by phy's labels (else Kilosort4's) |
+| Sorted units | ticks or waveforms, one color per unit (twelve colors, in probe order); *Units*: all but noise / good + MUA / good only, by phy's labels (else Kilosort4's); **Waveforms on every channel of the unit**: with *Waveforms* on *Their channel's lane*, each spike is recolored, in its unit's color, on every channel of the unit's footprint (below), not only on its peak channel |
 | Detected spikes | ticks or waveforms, one color per channel |
 | Draw on | *Their channel's lane* (a unit on its peak channel) or *Lanes of their own* (a raster lane per unit / channel after the traces). With *None* they always get their own lanes |
 | Events: Draw, Lines | the digital-input events: *Over the traces* (a solid line at each onset, a dotted one at each offset, across the lanes), *Above the traces (TTL)* (each line as a TTL trace in a 16-pixel row of its own above the top lane), *Both* or *Off*; *Lines* picks the lines drawn (at first every line with an event). **Read events** reads them from the recording when nothing else has them, see below |
@@ -34,10 +35,28 @@ datasets.
 | Order by probe | lanes by shank, top of the shank first, with a dotted line between shanks (`channelLayout` on the dataset's probe, else the config's default probe); the units' and channels' own lanes follow the same order |
 | Traces | trace color: a solid color (black, blue, red, green, magenta, orange, gray), **By shank** (needs a probe), or **By depth** (position on the probe, top first) / **By channel** (lane order) in the Colors colormap |
 | Shade artifact periods | orange (detected) and purple (manual), see below |
+| Save view as SVG... | saves what the plot shows as an SVG of vectors, see below |
 
 The display settings are kept between sessions (the `VizOptions`
 preference), all but the dataset, **Start**, **Spacing** and the event
 **Lines**.
+
+**ICA denoising.** With ICA on, the *Recording* drawn *As the pipeline* has the
+dataset's chosen components taken out of every window first, before the
+reference, as every step reads it; *None (as recorded)* is the recording as
+stored, with no ICA. The ICA model is worked out first, once, under a progress
+dialog (it can take minutes). For a dataset whose components were never
+reviewed, with *By hand* (a run would stop on it), the traces are drawn
+without ICA denoising: an alert says so, the status bar notes it, the
+Reference box reads *As the pipeline, but WITHOUT ICA (not reviewed)* and the
+line under the plot says *NOT ICA denoised: its ICA components were not reviewed
+(ICA components... on the Artifacts tab)*, and the Artifacts tab's viewer says
+*NOT ICA denoised (components not reviewed)*, for as long as that lasts. Pick
+the components in **ICA components...** and the view follows. With
+*Automatically*, the first read fits the model and the rules pick the
+components. If that fit replaces the model an open **ICA components...**
+window shows (an ICA setting changed since it opened), the window is closed,
+its unsaved ticks dropped, and the status bar says so.
 
 ![The same window as a heatmap, high-passed](images/app-visualize-heatmap.png)
 
@@ -61,7 +80,7 @@ signal's envelope (below).
 every channel over blocks of samples, at block sizes growing 4 times level by
 level, down to a level of at most 4096 blocks. It is cached next to the
 dataset's outputs, one file per signal (`<Name>_envelope_<what>.dat`: the
-recording as stored or with the common reference, the `.bin`, each derived
+recording as stored, with the common reference or with ICA denoising, the `.bin`, each derived
 signal; [file-formats.md](File-Formats#signal-envelope-name_envelope_whatdat)),
 and built the first time the tab shows the signal, in the background: a span of
 the recording or `.bin` at a time on a thread of MATLAB's `backgroundPool`, a
@@ -74,18 +93,28 @@ signal or dataset stops the build (its partial file is deleted), and so does
 closing the app; the next time the signal is shown the build starts again. Once
 built, a view wider than one full-rate read is drawn from the coarsest level
 with a block per pixel column or less (the status line says "drawn from the
-envelope"), and the overview strip shows the signal. The envelope holds the
+envelope"), and the overview strip shows the signal. The Artifacts tab's strip
+under its plot draws the recording as stored from the same file
+(`<Name>_envelope_recording.dat`), and builds it there when it is missing; its
+ICA lines come from a second file, `<Name>_envelope_components.dat` (*Where ICA
+is active*, under [Artifacts](Artifacts-Tab#artifacts)). The strip is an [`EphysTraceOverview`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceOverview.m) on both
+tabs. The envelope holds the
 samples as stored, so a view wider than one read needs the display filter off
 and the reference *As the pipeline* or *None*; with either set, the view stays
 within one read and the status line says why. The cache is used only while its
 fingerprint matches: the files read (sizes and modified times), the rows,
-channels and rate, the reference and its channels, the `.bin`'s scale, and the
-block sizes. A `.bin` or extract written again is noticed within a second and
+channels and rate, the reference and its channels, the ICA components taken out
+*As the pipeline* (the choice, the ICA settings that decide the model, and the
+channels fitted; not **Fit on**, **Max iterations** or, once components are
+chosen, the suggestion rules, which keep the model and the choice), the
+`.bin`'s scale, and the block sizes ([format](File-Formats#signal-envelope-name_envelope_whatdat)). A `.bin` or extract written again is noticed within a second and
 its envelope built again; a stale file is never shown. For 2 h of 64 channels at
 30 kHz the file is about 140 MB (level 1: blocks of 1,024 samples; 2^24 blocks ×
 channels at most, so no file passes about 170 MB), and its build reads the
 recording once. The files are display caches: the [Clean up](Clean-Up-Tab#clean-up) tab
-removes them (**Visualize's envelopes**, ticked by default), and an envelope the
+removes them (**Visualize's envelopes**, ticked by default; it lists the
+Artifacts tab's *min / max envelope of the ICA components' activity* with the
+others), and an envelope the
 tab is showing whose file goes is noticed within a second and built again when
 the tab next draws.
 
@@ -123,7 +152,25 @@ snippet spans about 2 ms, so its shape shows only zoomed in (about 20 pixels
 in a 0.1 s window on a 1,000-pixel plot); in a wider window it is a vertical
 stroke as tall as the spike.
 With more than 4,000 spikes in view, or on a trace below 10 kHz, waveforms fall
-back to ticks and the status line says so.
+back to ticks and the status line says so. A unit's *footprint* is its peak
+channel and every other sorted channel where its template's peak to peak is at
+least 25% of the peak channel's (`EphysTraceViewer.unitLayer`, from every
+channel's template, `readSortedUnits(FullTemplates=true)`; the full templates
+are let go once the footprints are worked out). Ticks stay on the peak
+channel.
+
+**Save view as SVG.** **Save view as SVG...** asks where (the folder used last,
+else the dataset's output folder; `<Name>_<start>s.svg`) and writes the window
+and lanes shown as vectors, for a figure (`EphysTraceViewer.exportSVG`): the
+traces, one path per lane; each unit's or detected channel's spikes as one path
+of its own, in its color, on top of the traces (ticks or waveforms, as drawn,
+on every footprint lane when that is on); the event lines over the traces and
+the TTL rows above them; the dotted lines between shanks, the scale bar, the
+lane names and the time axis. Every path is cut at the window's edges. The
+shaded artifact periods, the overview strip and the ticks' halo are left out;
+a heatmap is saved as an image. From a script, `fig = v.exportFigure()` draws
+the same into an invisible figure (`exportgraphics` it to another format;
+delete it when done).
 
 **Events.** The events come from the Signals step's extract (lines named and
 their polarity applied as when the step ran), else from the dataset's events
@@ -187,7 +234,8 @@ data. Purple = manual periods. The artifact status line counts both and says whe
 erases the manual periods: in the `.bin`, and in the signals too while the
 Signals tab's *Erase the artifact periods first* is ticked. **Mark manual
 periods (Artifacts tab)** opens the Artifacts tab's plot on the stretch shown
-here (from its start, at most 10 s; *Go to (s)* there) with **Mark artifacts**
-on, where the periods are added, removed and cleared; with a plot of another
-dataset than the active one it just opens the tab. Manual periods are written to
+here (from its start, at most 10 s; *Go to (s)* there) and its Manual periods
+window with **Mark artifacts** on, where the periods are added, removed and
+cleared; with a plot of another dataset than the active one it just opens the
+tab and the window. Manual periods are written to
 the dataset's manifest, so they survive a rescan and a restart.

@@ -1,6 +1,6 @@
 `EphysAnalysisScript` writes MATLAB scripts that reproduce an [analysis config](API-EphysAnalysisConfig)'s run, in the same two forms [`EphysPipelineScript`](API-EphysPipelineScript) writes for pipeline configs, plus one for a single previewed figure. It is a static class: nothing to construct. The analysis app's **File → Generate script** calls `compact` and `standalone`, and its Figures tab's **Export code** button calls `preview`.
 
-**Source:** [`analysis/@EphysAnalysisScript/EphysAnalysisScript.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/%40EphysAnalysisScript/EphysAnalysisScript.m). Using the scripts is covered on [Analysis scripting](Analysis-Scripting).
+**Source:** [`analysis/@EphysAnalysisScript/EphysAnalysisScript.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/%40EphysAnalysisScript/EphysAnalysisScript.m). Using the scripts is covered on [Analysis scripting](Analysis-Scripting#generated-scripts).
 
 ```matlab
 txt = EphysAnalysisScript.compact(cfg, ConfigFile="D:\EPHYS\am.json", File="run_am.m");
@@ -23,24 +23,22 @@ Each returns the script text and writes the file when `File=` is given.
 
 | | `compact` | `standalone` | `preview` |
 | --- | --- | --- | --- |
-| Shape | loads the saved JSON config, builds an [`EphysAnalysisRunner`](API-EphysAnalysisRunner), prints `plan()`, then `run()` | every setting written out as MATLAB literals: the datasets, then one fully resolved spec per enabled figure (`ref`, `window` and `selection` expanded from `Defaults`), the export and report options | one figure for one observation, as the Figures tab previews it: the dataset, the figure's spec, the observation, the data in the preview's epochs as plain variables, then the compute and `renderFigure` into a figure window |
+| Shape | loads the saved JSON config, builds an [`EphysAnalysisRunner`](API-EphysAnalysisRunner), prints `plan()`, then `run()` | every setting written out as MATLAB literals: the datasets, then one fully resolved spec per enabled figure (`ref`, `window` and `selection` expanded from `Defaults`), the export and report options | one figure for one observation, as the Figures tab previews it: the dataset, the figure's spec, the observation, the data in the preview's epochs as plain variables (read at the config's downsampled rate and through its signal filter, when it sets them), then the compute and `renderFigure` into a figure window |
 | Needs the config file | yes, keep it next to the script | no | no |
 | Mentions the runner | yes | never | never |
 | Calls | `EphysAnalysisRunner` | per dataset and figure, the calls the runner makes: `loadAnalysisSource`, `figureSkipReason`, `figureObservations`, then per observation `figureCompute`, `newExportFigure`, `renderFigure`, `exportFigure`, `reportImage` / `reportPdfPage`, and the report entry with `figureCaption`; figures with a shared (`"batch"`) y range are measured first, probe figures are one page per dataset, and a "Session figures" block follows ([API: Analysis functions](API-Analysis-Functions)) | `figureCompute` (`figureSessionCompute` or `figureProbeCompute` for those figures) and `renderFigure` |
 
-Because the standalone script never uses the runner, it documents exactly what a run does. The test suite runs both scripts into separate roots, checks they pass `checkcode`, and compares the figures they write pixel for pixel.
-
-Literals are rendered with `EphysPipelineScript.literal` / `structLiteral` (struct arrays too, such as a figure's remembered `aesthetics` rules), and `write(file, txt)` delegates to `EphysPipelineScript.write`.
+Because the standalone script never uses the runner, it documents exactly what a run does, and it draws the same figures.
 
 ## Error identifiers
 
 | Identifier | Raised when |
 | --- | --- |
 | `EphysAnalysisScript:NoConfigFile` | `compact` was called without `ConfigFile=` on a config that has never been saved |
+| `EphysAnalysisScript:NoFigure` | `preview` with an id the config has no figure of |
+| `EphysAnalysisScript:NoDataset` | `preview` without `Datasets=` |
 
-`EphysPipelineScript:CannotWrite` and `EphysPipelineScript:Literal` can also surface, from the shared helpers.
-
-Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_EphysAnalysisRunner.m) (script equivalence).
+`EphysPipelineScript:CannotWrite` and `EphysPipelineScript:Literal` can also surface, from the helpers shared with the pipeline's scripts.
 
 ## Reference
 
@@ -66,7 +64,7 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | Method | Access | Description |
 | --- | --- | --- |
 | `L = chunkedLiteral(name, txt)` | private, Static | NAME = one long string, written as short pieces joined. |
-| `L = dataLines(spec, across)` | private, Static | The preview script's data section: the dataset's events, trials and spike trains, each cut into the figure's epochs. |
+| `L = dataLines(spec, across, S)` | private, Static | The preview script's data section: the dataset's events, trials and spike trains, each cut into the figure's epochs. |
 | `L = figureLines(id, k, doExport, doReport, withImages, withPages, batch)` | private, Static | One figure on one dataset, a page per observation, as EphysAnalysisRunner.runDataset draws it. |
 | `test = observationTest(obs, across)` | private, Static | The condition on obsT that finds the observation OBS again: its unit id, column or kind, and trial group. |
 | `L = probeFigureLines(id, k, doExport, doReport, withImages, withPages)` | private, Static | One probe figure on one dataset, one page of tiles, as EphysAnalysisRunner.runDataset draws it. |
@@ -208,7 +206,11 @@ Script that draws one figure for one observation, as the analysis app's preview 
   epochSpikes), each line's onsets and offsets in each epoch
   (onsets, offsets: epochEvents) and, for a figure of channels,
   its signal cut into the epochs (signalIn, signalTime,
-  channels, fs), then figureCompute and renderFigure into a
+  channels, fs; at the rate its layers read it, when the
+  config's Source.Downsample brings that signal lower:
+  selectChannels' Rate; through the config's
+  Source.SignalFilter for that signal, when one is on:
+  selectChannels' Filter, the filter written out), then figureCompute and renderFigure into a
   figure() window of Size= px in the design Design= ("" = the
   user's design when the script runs).
   A figure across sessions (sessions.enabled) is drawn over the

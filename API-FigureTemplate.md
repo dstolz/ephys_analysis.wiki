@@ -1,10 +1,11 @@
-`FigureTemplate` is a static class that keeps a figure's settings under a name, to give to other figures: everything a `Figures` entry of an analysis config holds except its id, title and whether it is enabled. A template is a JSON file in your templates folder (beside your plot designs; `setFolder` points it at a shared one). Applying one copies its settings once, with no link afterwards. The analysis app's Figures tab applies and saves them; a script uses the methods below. See [Figure templates](Analysis-Scripting#figure-templates).
+`FigureTemplate` is a static class that keeps a figure's settings under a name, to give to other figures: everything a `Figures` entry of an analysis config holds except its id, title and whether it is enabled. A template is a JSON file in your templates folder (beside your plot designs; `setFolder` points it at a shared one). Applying one copies its settings once, with no link afterwards. A template saved as a panel type (`fromFigure(..., Panel=true)`, the app's **Save as panel type...**) is also offered by the **New panel** window, which places all its panels as one block, as it does the built-in *Raster over PSTH*. The analysis app's Figures tab applies and saves them; a script uses the methods below. See [Figure templates](Analysis-Scripting#figure-templates).
 
 ```matlab
 t = FigureTemplate.fromFigure(cfg.Figures(2), Description="raster over PSTH");
 FigureTemplate.save(t, "Unit card");                              % <templates folder>/Unit card.json
 t = FigureTemplate.load("Unit card");
 cfg = cfg.addFigure(FigureTemplate.figureOf(t), Id="card_2");     % as a new figure
+T = FigureTemplate.panelTypes();                                  % the figures New panel offers as panel types
 ```
 
 ## Reference
@@ -29,6 +30,8 @@ cfg = cfg.addFigure(FigureTemplate.figureOf(t), Id="card_2");     % as a new fig
   - [FigureTemplate.list](#figuretemplatelist)
   - [FigureTemplate.load](#figuretemplateload)
   - [FigureTemplate.normalize](#figuretemplatenormalize)
+  - [FigureTemplate.panelFigure](#figuretemplatepanelfigure)
+  - [FigureTemplate.panelTypes](#figuretemplatepaneltypes)
   - [FigureTemplate.read](#figuretemplateread)
   - [FigureTemplate.remove](#figuretemplateremove)
   - [FigureTemplate.save](#figuretemplatesave)
@@ -63,14 +66,16 @@ cfg = cfg.addFigure(FigureTemplate.figureOf(t), Id="card_2");     % as a new fig
 | [`f = folder()`](#figuretemplatefolder) | Your templates folder. |
 | [`t = fromFigure(fig, opts)`](#figuretemplatefromfigure) | Figure FIG (a Figures entry) as a template: every setting but its id, title and enabled. |
 | [`[name, t] = import(file, opts)`](#figuretemplateimport) | Copy template FILE into your templates folder; NAME is what it is called there. |
-| [`T = list()`](#figuretemplatelist) | Your templates, by name: Name, Description, Summary, Saved, File, Problem. |
+| [`[T, F] = list()`](#figuretemplatelist) | Your templates, by name: Name, Description, Summary, Saved, File, Problem, Panel. |
 | [`t = load(name)`](#figuretemplateload) | Your template NAME (any case), or the template in file NAME (a .json path). |
 | [`t = normalize(s, where)`](#figuretemplatenormalize) | A template from a struct (a decoded file); FigureTemplate:Bad names WHERE. |
+| [`[fig, label] = panelFigure(key)`](#figuretemplatepanelfigure) | The figure panel type KEY gives (a panelTypes Key): to place with EphysAnalysisConfig.placeBlock. |
+| [`T = panelTypes(opts)`](#figuretemplatepaneltypes) | The figures the New panel window offers as panel types: the built-in ones, then yours. |
 | [`t = read(file)`](#figuretemplateread) | The template in FILE, named by the file name. |
 | [`remove(name)`](#figuretemplateremove) | Delete your template NAME (its file). |
 | [`file = save(t, name, opts)`](#figuretemplatesave) | Write template T into your templates folder as NAME (the file NAME.json). |
 | [`setFolder(f)`](#figuretemplatesetfolder) | Keep your templates in folder F ("" = the default); e.g. one the lab shares. |
-| [`s = summary(fig)`](#figuretemplatesummary) | A figure's shape in a line: "2 x 1: raster, psth; observes units". |
+| [`s = summary(fig)`](#figuretemplatesummary) | A figure's shape in a line: "2 panels: raster, psth; observes units". |
 | [`s = toStruct(t)`](#figuretemplatetostruct) | Template T as its file holds it (the current Version; the figure without its identity). |
 
 #### Non-public methods
@@ -98,9 +103,9 @@ Source: [analysis/FigureTemplate.m](https://github.com/dstolz/ephys_analysis/blo
 ```text
   A template is everything a figure is set to in the config -- what it
   observes, its event reference, epoch window and trial selection, its
-  page size, the grid with every panel (type, place, options, own
-  alignment, layers, text note, overlays, waveform), the spacing, the
-  Appearance, the looks remembered from the preview and the Sessions
+  page size, every panel (type, place on the page, options, own
+  alignment, layers, text note, overlays, waveform), what the
+  panels' boxes mean and their padding (layout), the Style, the looks remembered from the preview and the Sessions
   settings -- but what makes a figure that figure: its id (and
   whether the id is automatic), its title and whether it is enabled.
   An event reference, window or selection the figure takes from the
@@ -108,7 +113,7 @@ Source: [analysis/FigureTemplate.m](https://github.com/dstolz/ephys_analysis/blo
   to takes them from its own config's Defaults.
 
   Applying a template copies its settings into a figure once
-  (EphysAnalysisApp.onApplyTemplate). There is no link: a template
+  (EphysFigGenApp.onApplyTemplate). There is no link: a template
   changed later reaches a figure only when it is applied again, so
   apply it to all the figures that should follow it at once.
 
@@ -117,10 +122,22 @@ Source: [analysis/FigureTemplate.m](https://github.com/dstolz/ephys_analysis/blo
   (PlotDesign), in the same way. Export writes one anywhere, Import
   copies one into your folder (a colleague's, say).
 
+  Panel types
+  A template saved as a panel type (its panel flag true: fromFigure
+  Panel=true, the app's Save as panel type...) is also a building
+  block of new figures: the New panel window lists it beside the
+  built-in panel types, and picking it places all its panels, as one
+  block in its own arrangement (a raster flush over its PSTH stays
+  so), in the page's free space or beside the selected panel
+  (EphysAnalysisConfig.placeBlock).
+  As with applying a template, the panels are copied: they are
+  ordinary panels of the new figure from then on. panelTypes lists
+  them, the built-in "Raster over PSTH" first.
+
   Making and keeping
-    t = FigureTemplate.fromFigure(FIG)   a figure (a Figures entry) as a template
+    t = FigureTemplate.fromFigure(FIG)   a figure (a Figures entry) as a template (Panel=true: a panel type too)
     f = FigureTemplate.save(t, NAME)     into your folder (Overwrite=true to replace)
-    T = FigureTemplate.list()            Name, Description, Summary, Saved, File, Problem
+    T = FigureTemplate.list()            Name, Description, Summary, Saved, File, Problem, Panel
     t = FigureTemplate.load(NAME)        one of yours by name (any case), or a file
     FigureTemplate.remove(NAME)          delete one of yours
     n = FigureTemplate.import(FILE)      copy a template file into your folder
@@ -129,17 +146,22 @@ Source: [analysis/FigureTemplate.m](https://github.com/dstolz/ephys_analysis/blo
   Using
     fig = FigureTemplate.figureOf(t)     the figure to apply (no id: automatic)
     I = FigureTemplate.check(t, D)       the config's checks of its figure (validate)
-    s = FigureTemplate.summary(FIG)      "2 x 1: raster, psth; observes units"
+    s = FigureTemplate.summary(FIG)      "2 panels: raster, psth; observes units"
+    T = FigureTemplate.panelTypes()      the figures New panel offers as panel types (Key, Label, Figure, ...)
+    [fig, label] = FigureTemplate.panelFigure(KEY)   one of them, to place (EphysAnalysisConfig.placeBlock)
 
   A template struct has: name, description, saved (when it was made
   from a figure, "yyyy-MM-dd HH:mm"), from (the id of that figure),
-  version (of its file), figure (the figure, normalized: its id "",
-  autoId true, title "", enabled true), notes (what reading it
-  reported, a string row) and file ("" until saved).
+  version (of its file), panel (true: a panel type too), figure (the
+  figure, normalized: its id "", autoId true, title "", enabled
+  true), notes (what reading it reported, a string row) and file (""
+  until saved).
 
   The file:
     {"schema": "ephys-figure-template", "version": 1, "name": ...,
-     "description": ..., "saved": ..., "from": ..., "figure": {...}}
+     "description": ..., "saved": ..., "from": ..., "panel": false,
+     "figure": {...}}
+  ("panel" left out reads as false.)
   "figure" is a Figures entry of an analysis config as Save config
   writes it (Inf and NaN as strings), without id, autoId, title and
   enabled (left out when read, if a file holds them).
@@ -153,13 +175,16 @@ Source: [analysis/FigureTemplate.m](https://github.com/dstolz/ephys_analysis/blo
   version -- does not stop it: the field is dropped and named in the
   template's notes (the app shows them). Only a file that is not a
   template, or a value the config itself would refuse, is an error
-  (FigureTemplate:Bad). save writes the current Version.
+  (FigureTemplate:Bad), and so is a template of the old shape, whose
+  figure has a grid (panels in its cells, not placed on the page):
+  it is not migrated; make it again from a figure. save writes the
+  current Version.
 
   Errors: FigureTemplate:Bad (not a template), FigureTemplate:Unknown
   (no such template), FigureTemplate:BadName (not a file name),
   FigureTemplate:Exists (one of yours has the name; Overwrite=true).
 
-  See also EphysAnalysisApp, copyFigureSettings, PlotDesign,
+  See also EphysFigGenApp, copyFigureSettings, PlotDesign,
   EphysAnalysisConfig.normalizeFigure, EphysAnalysisConfig.figureTemplates.
 ```
 
@@ -256,13 +281,15 @@ Figure FIG (a Figures entry) as a template: every setting but its id, title and 
 | `Name` | `(1,1) string` | `""` |  |
 | `Description` | `(1,1) string` | `""` |  |
 | `From` | `(1,1) string` | `string(missing)` |  |
+| `Panel` | `(1,1) logical` | `false` |  |
 
 <details><summary>Help text</summary>
 
 ```text
   Name= and Description= fill those fields; From= the figure's
-  id by default. The figure is normalized (normalizeFigure),
-  so a partial figure struct is fine.
+  id by default; Panel=true makes it a panel type too (the
+  New panel window lists it). The figure is normalized
+  (normalizeFigure), so a partial figure struct is fine.
 ```
 
 </details>
@@ -297,17 +324,19 @@ Copy template FILE into your templates folder; NAME is what it is called there.
 ##### FigureTemplate.list
 
 ```matlab
-T = list()
+[T, F] = list()
 ```
 
-Your templates, by name: Name, Description, Summary, Saved, File, Problem.
+Your templates, by name: Name, Description, Summary, Saved, File, Problem, Panel.
 
 <details><summary>Help text</summary>
 
 ```text
   Summary is summary(figure); Problem is "" for a template that
   reads cleanly, else the reason it cannot be read or the notes
-  reading it gave (it can still be applied then).
+  reading it gave (it can still be applied then). Panel: it is
+  a panel type too. F (a cell, one per row) holds each
+  template's figure ([] for one that cannot be read).
 ```
 
 </details>
@@ -342,6 +371,62 @@ A template from a struct (a decoded file); FigureTemplate:Bad names WHERE.
 ```text
   What the code does not know is dropped and said in T.notes:
   a newer version, unknown fields of the file or of its figure.
+```
+
+</details>
+
+##### FigureTemplate.panelFigure
+
+```matlab
+[fig, label] = panelFigure(key)
+```
+
+The figure panel type KEY gives (a panelTypes Key): to place with EphysAnalysisConfig.placeBlock.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `key` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  LABEL is its name ("Raster over PSTH", or the template's).
+  A template's name that is not a panel type gives its figure
+  too. Errors: FigureTemplate:Unknown, FigureTemplate:Bad.
+```
+
+</details>
+
+##### FigureTemplate.panelTypes
+
+```matlab
+T = panelTypes(opts)
+```
+
+The figures the New panel window offers as panel types: the built-in ones, then yours.
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Yours` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  T has a row per figure, in the window's order:
+    Key          what panelFigure (and EphysFigGenApp.onNewPanel
+                 Set=) takes: "builtin:<template>" for a built-in
+                 one, else the template's name
+    Label        the name shown on its tile
+    Description  one line ("" when it has none)
+    Summary      summary(its figure): "2 panels: raster, psth; ..."
+    Builtin      true for a built-in one
+    Problem      what reading it reported ("" when it read cleanly)
+    Figure       its figure (a cell; normalized)
+  The built-in one is "Raster over PSTH" (builtin:rasterPsth,
+  EphysAnalysisConfig.figureTemplates): a unit's raster flush
+  above its PSTH. Yours are the templates saved as panel types
+  (list's Panel), by name; one that cannot be read is left out.
+  Yours=false lists the built-in ones alone.
 ```
 
 </details>
@@ -412,12 +497,14 @@ Keep your templates in folder F ("" = the default); e.g. one the lab shares.
 s = summary(fig)
 ```
 
-A figure's shape in a line: "2 x 1: raster, psth; observes units".
+A figure's shape in a line: "2 panels: raster, psth; observes units".
 
 <details><summary>Help text</summary>
 
 ```text
-  With a page size of its own, across sessions or on the probe, it says so.
+  The panels' types in their order ("1 panel: psth"; "no
+  panels"). With a page size of its own, across sessions or
+  on the probe, it says so.
 ```
 
 </details>

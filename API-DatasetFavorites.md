@@ -1,4 +1,4 @@
-`DatasetFavorites` holds a dataset's stars: a plain on / off mark on the dataset, on a channel or on a sorted unit. They are kept in `<Name>_favorites.json` beside the dataset's outputs, so they travel with the data, and every change is written at once. The analysis app sets them (its star columns and Favorites filter); a script reads and sets them here, and `unitSummary`, `populationAnalysis`, session figures and reports carry a `starred` column built from them. A unit's star is recorded with its sort, so a new sort shows none. See [Favorites (stars)](Analysis-Scripting#favorites-stars).
+`DatasetFavorites` holds a dataset's stars: a plain on / off mark on the dataset, on a channel or on a sorted unit. They are kept in `<Name>_favorites.json` beside the dataset's outputs, so they travel with the data, and every change is written at once. The analysis app sets them (its ★ column and the ☆ toggles beside the Dataset and Observation lists) and lists them (**Favorites**); a script reads and sets them here. A figure's **Starred only** (`observe.starred`) draws the starred observations alone, `unitSummary`, `populationAnalysis` and `sessionTable` carry a `starred` column built from them, and the reports mark the starred datasets, channels and units. A unit's star is recorded with its sort, so a new sort shows none. See [Favorites (stars)](Analysis-Scripting#favorites-stars).
 
 ```matlab
 fav = DatasetFavorites(src);           % src: a loadAnalysisSource struct, a DatasetOutputs or an output folder
@@ -188,7 +188,7 @@ Source: [analysis/DatasetFavorites.m](https://github.com/dstolz/ephys_analysis/b
 
   The file's shape: documentation/file-formats.md, "Favorites".
 
-  See also EphysAnalysisApp, loadAnalysisSource, DatasetOutputs,
+  See also EphysFigGenApp, loadAnalysisSource, DatasetOutputs,
   figureObservations, unitSummary.
 
 Constructor:

@@ -178,7 +178,7 @@ Source: [analysis/DatasetNotes.m](https://github.com/dstolz/ephys_analysis/blob/
 
   The file's shape: documentation/file-formats.md, "Notes".
 
-  See also EphysAnalysisApp, NotePad, NoteSearch, DatasetFavorites.
+  See also EphysFigGenApp, NotePad, NoteSearch, DatasetFavorites.
 
 Constructor:
   Read the notes of TARGET (DatasetOutputs, loadAnalysisSource struct or output folder).

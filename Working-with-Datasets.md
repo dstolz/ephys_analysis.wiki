@@ -15,6 +15,7 @@
   - [Derived signals](#derived-signals)
   - [Behavior and trials](#behavior-and-trials)
   - [Tags](#tags)
+  - [Dataset variables](#dataset-variables)
   - [The manifest](#the-manifest)
   - [Add your own fields to the manifest](#add-your-own-fields-to-the-manifest)
   - [Processed files](#processed-files)
@@ -33,10 +34,10 @@ P = EphysProject(root, Recursive=false);      % only root and the folders direct
 P = EphysProject(root, ReaderOptions=cfg.Acquisition);   % Open Ephys recording mode, node, stream; TDT stream
 report = P.refresh();                         % read headers, restore each manifest, rewrite it
 P.NumDatasets
-T = P.gatherMetadata();                       % one table row per dataset (its Tags column joins the tags with ";")
+T = P.gatherMetadata();                       % one table row per dataset: Tags joins the tags with ";", a var_<name> column per variable
 ```
 
-`refresh` is what the GUI's **Scan** does, so a script sees the same state as the app: probe assignments, excluded channels, the channels left out of the common reference, bad channels, tags, manual artifact periods and hand-moved artifact bounds, sorted-output folders, behavior associations and approved trial cuts all come back from the manifests, as recorded, even while a file or folder they name is not there. A dataset with no behavior file also takes the one Epsych2 session file at the top of its own folder (`associateFolderBehavior`), which is where the Copy tab puts it, so copied sessions are associated without any `Behavior.SearchDirs`. `refresh` returns one row per dataset (`Dataset`, `Key`, `Metadata`, `Manifest`, `New`, `Message`) and warns instead of stopping when one fails; `refresh(Datasets=idx)` limits it, and `refresh(NewTags=["pilot"])` gives those tags to each dataset whose first manifest it writes. With `Probe.AutoAssign` on, the app's Scan also applies the probe rules; from a script, `EphysPipeline.assignProbeRules(P.Datasets, subjects, probes)` does (a dataset's own probe is never replaced).
+`refresh` is what the GUI's **Scan** does, so a script sees the same state as the app: probe assignments, excluded channels, the channels left out of the common reference, bad channels, tags, dataset variables, manual artifact periods and hand-moved artifact bounds, sorted-output folders, behavior associations and approved trial cuts all come back from the manifests, as recorded, even while a file or folder they name is not there. A dataset with no behavior file also takes the one Epsych2 session file at the top of its own folder (`associateFolderBehavior`), which is where the Copy tab puts it, so copied sessions are associated without any `Behavior.SearchDirs`. `refresh` returns one row per dataset (`Dataset`, `Key`, `Metadata`, `Manifest`, `New`, `Message`) and warns instead of stopping when one fails; `refresh(Datasets=idx)` limits it, and `refresh(NewTags=["pilot"])` gives those tags to each dataset whose first manifest it writes. With `Probe.AutoAssign` on, the app's Scan also applies the probe rules; from a script, `EphysPipeline.assignProbeRules(P.Datasets, subjects, probes)` does (a dataset's own probe is never replaced).
 
 Recordings are found through the reader registry: folders holding `*.rhd` files (Intan), a `recording.json` (the universal binary format), an Open Ephys GUI session (the folder holding `Record Node <id>`), or a TDT Synapse block (the folder holding a `*.tsq`, or `*.sev` files). The Record Node, experiment and recording folders inside a session, and a TDT tank folder, are never datasets.
 
@@ -61,10 +62,13 @@ ds.RecordingFormat        % "traditional" | "one-file-per-signal" | "one-file-pe
 ds.ChannelNumbers         % 0-based hardware numbers (units.channelNumber); a probe chanMap indexes .bin rows, not these
 ds.Files                  % the recording's files
 ds.PerFile                % per-file header summary
+ds.DroppedChannels        % channels left out because the files do not all hold them (Intan; empty when they agree)
 ds.outputFolder()         % where outputs go (OutputDir, or the recording folder)
 ```
 
-Useful properties to set: `ProbeFile`, `ExcludeChannels`, `ReferenceExclude`, `BadChannels`, `Tags`, `OutputDir`, `BinDir` (where the sorting `.bin` goes), `PythonExe`, `CondaEnv`, `Sorter` (`"kilosort4"`, or the SpikeInterface sorter whose run folder is the sorted output), `SortingDir` (a hand-picked sorted-output folder), `Scale` (`.bin` units per µV; `NaN`, the default, keeps the recording's own resolution when it can), `ManualArtifacts`, `ArtifactConfig` (artifact detection, the fill, the common reference and bad channels), `BehaviorFile`, `TrialConfig`, `NamePattern`, `ReaderOptions`. `ds.writeManifest()` saves the per-recording ones ([The manifest](#the-manifest)). `EphysDataset(folder, ReaderOptions=cfg.Acquisition)` passes the reader options at construction; assigning a different `ReaderOptions` later drops the reader, so the next access rebuilds it.
+**Intan channels switched off or on while recording.** RHX lets a channel be switched off, or on, during a recording, and the `.rhd` files from then on lack it, or hold it. The recording's channels are those every file holds, in the first file's order: a channel the files do not all hold is left out of every read, the scan warns once (`IntanReader:refreshMetadata:ChannelsDropped`), and `ds.DroppedChannels` lists it with its `native` and custom `name`, the `file` it changes at and that file's first `row` (also in the manifest's `metadata.dropped_channels`). To keep the rows such a channel recorded before it was switched off, split the recording at that file. A file at another sample rate is refused (`IntanReader:refreshMetadata:RateMismatch`).
+
+Useful properties to set: `ProbeFile`, `ExcludeChannels`, `ReferenceExclude`, `BadChannels`, `Tags`, `OutputDir`, `BinDir` (where the sorting `.bin` goes), `PythonExe`, `CondaEnv`, `Sorter` (`"kilosort4"`, or the SpikeInterface sorter whose run folder is the sorted output), `SortingDir` (a hand-picked sorted-output folder), `Scale` (`.bin` units per µV; `NaN`, the default, keeps the recording's own resolution when it can), `ManualArtifacts`, `ArtifactConfig` (artifact detection, the fill, the common reference and bad channels), `BehaviorFile`, `TrialConfig`, `NamePattern`, `ReaderOptions`. `ds.writeManifest()` saves the per-recording ones ([The manifest](#the-manifest)). `Variables` is read-only: change it with `setVariables` ([Dataset variables](#dataset-variables)). `EphysDataset(folder, ReaderOptions=cfg.Acquisition)` passes the reader options at construction; assigning a different `ReaderOptions` later drops the reader, so the next access rebuilds it.
 
 ### Reading data
 
@@ -102,7 +106,7 @@ Y = ds.filterContinuous(X, Type="bandpass", Cutoff=[300 6000], Order=4);   % zer
 ### Common reference
 
 ```matlab
-ds.ArtifactConfig.Reference = "cmr";            % "none" | "car" (mean) | "cmr" (median) | "wcar" (adaptive weighted CAR); a pipeline sets it from cfg.Reference
+ds.ArtifactConfig.Reference = "cmr";            % "none" | "car" (mean) | "cmr" (median); a pipeline sets it from cfg.Reference
 X  = ds.readChunkUV(plan(1));                   % referenced
 X0 = ds.readChunkUV(plan(1), Reference=false);  % as stored
 ch = ds.referenceChannels();                    % the channels it is taken over
@@ -112,7 +116,7 @@ ds.ReferenceExclude = bad;  ds.ReferenceExcludeSource = "manual";  ds.writeManif
 
 The reference is subtracted once, sample by sample, from every channel, and taken over every channel except `ExcludeChannels`, the [bad channels](#bad-channels) in force and `ReferenceExclude` (a channel left out is still referenced). Every streaming method reads through it: artifact detection (except the `"commonmode"` detector, which looks for the very mean the reference subtracts), `toBin` (so `runKilosort` turns Kilosort4's own `do_CAR` off), `detectSpikes` and the noise levels of the artifact fill. `deriveSignals` subtracts it from the signals its `referenceSignals` option names (MUA and SPIKE by default, not the LFP). A dataset whose `ReferenceExcludeSource` is still `""` takes the suggestion when its first referenced read starts.
 
-`"wcar"` is the adaptive weighted CAR (Khorasani et al. 2019): each channel minus its own Kalman-tracked share of the mean, with its options in `ds.ArtifactConfig.ReferenceWCAR` (`EphysDataset.defaultWCAR()` lists them). Its state is worked out once per recording (`ds.prepareWCAR()`, which every streaming entry point calls before it reads) and kept in `<Name>_wcar.mat`. Only `readChunkUV` and `readWindowUV` can apply it; `applyReference` and `referenceTrace` take `"car"` and `"cmr"`.
+With `ds.ArtifactConfig.LocalReference` on, each group of `ds.LocalReferenceMap` first has its reference channel subtracted (a channel per shank or probe), then the common reference is taken over the locally referenced channels. The adaptive weighted CAR (`"wcar"`) was removed: a dataset still set to it stops before anything is written, with an error that says so (`EphysDataset:applyReference:BadMode`).
 
 ### Bad channels
 
@@ -264,9 +268,38 @@ pilot = P.Datasets(keep);
 
 An invalid tag errors (`TagSet:Invalid`), and so does a set over the limit (`TagSet:TooMany`). `P.gatherMetadata().Tags` lists them, `;`-joined, and the pipeline config can tag datasets as they are found ([Pipeline configs](Pipeline-Configs#tags-for-new-datasets)).
 
+`writeManifestTags` sets a dataset's tags without the dataset object or its recording: give it the manifest file, a folder that holds one, or a dataset. Only the tags change in the file; the set written comes back trimmed, lowercase and sorted. A dataset object open on that folder reads the new tags back at its next `writeManifest`. This is how the dataset browser edits tags.
+
+```matlab
+writeManifestTags("S:\outputs\subjA_260101_120000", ["ofc" "cohort-3"]);
+```
+
+### Dataset variables
+
+A dataset can also hold **variables**: values you record on it by hand, such as the probe's depth, a dose or a cohort number. Each has a **name** for code (`probeDepth`, a valid MATLAB name), a **label** for people (`"Probe Depth"`), a **value** (one number or one text), and optional **units** and **description**. Like tags they are metadata only: no step reads them. They are kept in the manifest and carried into every output written after they are set: the `.mat` files of the Signals, Spikes and Behavior steps (`conversion.variables`, `conversion.variableInfo`), the NWB file's notes, the run record, and a `var_<name>` column in the tables of datasets and units (`gatherMetadata`, the dataset browser's `R.rows`, the analysis module's tables). In the apps, **Variables...** edits them in a grid ([Project tab](Project-Tab#dataset-variables), [Record values on your datasets](Pipeline-App-Guide#record-values-on-your-datasets)).
+
+```matlab
+% one variable at a time, written to the manifest at once
+writeManifestVariables(ds, Name="probeDepth", Value=1200, Label="Probe Depth", Units="µm");
+writeManifestVariables(ds, Name="probeDepth", Value=1250);   % an update: the label and units stay
+writeManifestVariables(ds, Remove="probeDepth");
+
+% the same without a dataset object: a folder that holds its manifest, or the manifest file
+writeManifestVariables("S:\outputs\subjA_260101_120000", Name="cohort", Value=3);
+
+% or change the whole set on the object, then save it
+s = ds.Variables;                                            % a struct, a field per name
+s.dose = DatasetVariables.entry("Dose", 2.5, Units="mg/kg");
+ds.setVariables(s);                                          % checked whole; an error changes nothing
+ds.writeManifest();
+DatasetVariables.values(ds.Variables)                        % struct: dose = 2.5
+```
+
+Only the latest value is kept. The manifest's `variable_history` notes when each variable was created, updated, renamed or removed, and by whom, never what it held; the manifest viewer's **Variables** tab shows it. Two sessions that change different variables of one dataset keep both changes. [`DatasetVariables`](API-DatasetVariables) holds every rule (`suggestName`, `entry`, `values`, `info`, `columns`), and [Analysis scripting](Analysis-Scripting#dataset-variables) shows where the analysis outputs carry them.
+
 ### The manifest
 
-Each recording's manifest, `<Name>_manifest.json` in the recording folder, holds the per-recording state a config does not: probe, excluded channels, reference exclusions, bad channels, tags, manual artifact periods and moved bounds, the sorting and behavior associations, the trial pairing and a record of how each output was made.
+Each recording's manifest, `<Name>_manifest.json` in the recording folder, holds the per-recording state a config does not: probe, excluded channels, reference exclusions, bad channels, tags, variables, manual artifact periods and moved bounds, the sorting and behavior associations, the trial pairing and a record of how each output was made.
 
 ```matlab
 ds.writeManifest();                                          % save the properties above (atomically)
@@ -275,7 +308,7 @@ ds.Processing.signals                                        % how the Signals o
 ManifestViewerApp(ds);                                       % a read-only window on it
 ```
 
-`EphysProject.refresh` (and `ds.applyManifest()`) restores the state; a manifest it cannot read is left as it is. The schema is in [File formats](File-Formats#dataset-manifest).
+`EphysProject.refresh` (and `ds.applyManifest()`) restores the state; a manifest it cannot read is left as it is. When another session (the app, another MATLAB) saved the manifest since this object last read or wrote it, `writeManifest` first reads that session's changes back and keeps them, except what this object changed itself. The schema is in [File formats](File-Formats#dataset-manifest).
 
 ### Add your own fields to the manifest
 
@@ -296,7 +329,7 @@ m.custom.surgeon
 
 - **Adding a name again replaces its value.** There is never a duplicate and no history is kept, and a list is not appended to: to add to one, read it, extend it and write it back.
 - **The fields stay.** A Scan, a pipeline step or the app rewrites the manifest and keeps the block, even while the app has the dataset open.
-- **No step reads them.** They change no processing. The manifest viewer lists them under Other. To select datasets by a label, use [tags](#tags), which the apps can filter on.
+- **No step reads them.** They change no processing. The manifest viewer lists them under Other. To select datasets by a label, use [tags](#tags), which the apps can filter on; for one value per dataset that the apps show and every output carries, use a [dataset variable](#dataset-variables).
 - **Cached results are computed again.** The manifest is one of the files `DatasetRuns` watches, so adding a field makes that dataset's kept results stale, as a tag edit does. That happens even when the values are the same as before.
 - **Values come back as `jsondecode` returns them.** A row vector reads as a column, a string array as a cell column, and `NaN` as `[]`.
 
@@ -334,7 +367,7 @@ Guidelines that keep a custom step consistent with the pipeline:
 | Read through `readData` / `streamPlan` + `readChunkUV` | works for every recording format, and bounds memory; `readChunkUV` sees the common reference the pipeline steps see |
 | Write to `d.outputFolder()` and name files `<Name>_<what>.mat` | `DatasetOutputs` finds them, and output roots keep working |
 | Save with `EphysDataset.saveAtomically(file, S, "-v7.3")` | no half-written file if something fails |
-| Keep a `conversion` struct with `dataset`, `tool`, `created`, `sourceFolder` (`d.Folder`) and `provenance` (`ephysProvenance()`) | provenance, and `DatasetOutputs` uses `dataset` and `sourceFolder` to tell files apart |
+| Keep a `conversion` struct with `dataset`, `tool`, `created`, `sourceFolder` (`d.Folder`) and `provenance` (`ephysProvenance()`), and, as the pipeline's files do, `tags` (`d.Tags`) and `variables` (`DatasetVariables.values(d.Variables)`) | provenance, and `DatasetOutputs` uses `dataset` and `sourceFolder` to tell files apart; the file still says which group and which depth it came from |
 | Take a `ProgressFcn` and call it per chunk | your step can report progress and be canceled |
 | Put per-recording choices in the manifest, everything else in a config section | the GUI and scripts stay in step |
 
@@ -364,6 +397,6 @@ By default four kinds of file can go: `raw` (recording files the Copy tab copied
 ## Related
 
 - [API: EphysDataset](API-EphysDataset) — every method and option.
-- [API: EphysProject](API-EphysProject), [API: Readers](API-Readers), [API: DatasetTracker](API-DatasetTracker), [API: TagSet](API-TagSet).
+- [API: EphysProject](API-EphysProject), [API: Readers](API-Readers), [API: DatasetTracker](API-DatasetTracker), [API: TagSet](API-TagSet), [API: DatasetVariables](API-DatasetVariables).
 - [Loading outputs](Loading-Outputs) — reading what was written.
 - [Custom recording formats](Custom-Recording-Formats) — data from other systems.

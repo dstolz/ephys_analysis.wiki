@@ -36,8 +36,10 @@ The NWB file is the only export the pipeline writes; there are no per-toolbox fi
 
 Each connector comes in two forms, one for each way the browser hands over data:
 
-- **Epochs.** Tick **Keep single trials** (`keepEpochs=true`) and press **Compute**: `R.epochs(k)` holds dataset `R.keys(k)`'s single epochs, cut as the browser cut them (the window around the event, the trials kept and grouped). `R.data` has the group averages.
-- **Whole sessions.** Press **Load whole sessions** (`B.loadSessions()`): `B.Sessions` holds each dataset on its own clock (the whole signal, or every unit's spike times), with its events, its trials and the periods the Signals step erased.
+- **Epochs.** Tick **Keep single trials, not just averages** (`keepEpochs=true`) and press **Compute**: `R.epochs(k)` holds dataset `R.keys(k)`'s single epochs, cut as the browser cut them (the window around the event, the trials kept and grouped). `R.data` has the group averages.
+- **Whole sessions.** Press **Raw Data** (`B.loadSessions()`): `B.Sessions` holds each dataset on its own clock (the whole signal, or every unit's spike times), with its events, its trials and the periods the Signals step erased.
+
+A signal comes at its rate on file, or at the lower rate the browser's **Downsample...** sets for it (low-pass filtered first, so nothing aliases). Every structure the connectors build keeps the dataset's recorded variables (`cfg.variables.probeDepth`; neuroGLM's `expt.param.variables`).
 
 | Toolbox | Browser script (`analysis/browser_scripts`) | Builders | More |
 | --- | --- | --- | --- |
@@ -59,7 +61,7 @@ scripts = fullfile(fileparts(which("DatasetBrowser")), "browser_scripts");
 run(fullfile(scripts, "S_DatasetBrowserToFieldTrip.m"));   % ftEpochs, ftSessions
 ```
 
-Each script runs the part its data allows, leaves one struct per dataset in the workspace, optionally saves them (`outDir`), and draws example figures when the toolbox is on the path. Copy one and change it for your analysis.
+Each script runs the part its data allows, leaves one struct per dataset in the workspace, optionally saves them (`outDir`), and draws example figures when the toolbox is on the path. It ends by noting what it did, with its settings, in the manifest of every dataset it processed (`custom.browser_fieldtrip`, `custom.browser_chronux`, ...). Copy one and change it for your analysis.
 
 The toolboxes: Chronux is bundled in [`toolboxes/chronux`](https://github.com/dstolz/ephys_analysis/tree/main/toolboxes/chronux) and on the path after `addpath_nogit`. FieldTrip, iCSD, neuroGLM and the mTRF-Toolbox are not bundled; clone them and add them to the path to analyze. kCSD-python runs in a Python with `kcsd`.
 
@@ -167,7 +169,7 @@ params = ChronuxDataset.makeParams(fs, Tapers=[3 5], Fpass=[0 100], TrialAve=1);
 [S, f] = mtspectrumc(X(:, g, 1), params);                % trial-averaged spectrum, channel 1
 
 % Whole sessions: a signal session, its kept trials cut around TrialOnset
-D  = B.Sessions(1);                                      % Load whole sessions, an LFP session
+D  = B.Sessions(1);                                      % Raw Data, an LFP session
 on = D.toContinuous(D.trials.TrialOnset(D.kept));        % trial onsets on the signal's clock
 cx = ChronuxDataset(D.signal, Fs=D.signalFs, Signal=D.data, ChannelLabels=string(D.channels.label).');
 [X, p, T, info] = cx.trials(on, [-0.5 1.5], OnsetRule="sample", TrialAve=1);   % [nTime x nTrials x nChan]

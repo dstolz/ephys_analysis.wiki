@@ -1,13 +1,12 @@
-The standalone functions in [`pipeline/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline) and at the repository root, plus the private helpers the classes and tests share. The reference at the end lists every signature, option and help text. The analysis module's functions are on [API: Analysis functions](API-Analysis-Functions).
+The standalone functions in [`pipeline/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline) and at the repository root. The reference at the end lists every signature, option and help text, and then the private helpers, which are not part of the public API and can change without notice. The analysis module's functions are on [API: Analysis functions](API-Analysis-Functions).
 
-Some things that look like functions are methods: digital-line naming (`EphysDataset.lineNaming`, `parseLineNames`, `relabelEvents`, `digitalEvents`), and a dataset's unit quality (`EphysDataset.unitQuality`) are on [API: EphysDataset](API-EphysDataset). `pipeline/` also holds two PowerShell scripts the app starts detached: `copy_engine.ps1`, which does the copying for `copySessions(..., Background=true)` (one batched robocopy per folder), and `resource_monitor.ps1`, which samples CPU, memory, disk and GPU use for the Run tab. Both are Windows-only ([Platforms](Platforms)).
+Some things that look like functions are methods: digital-line naming (`EphysDataset.lineNaming`, `parseLineNames`, `relabelEvents`, `digitalEvents`), a dataset's unit quality (`EphysDataset.unitQuality`) and its variables (`EphysDataset.setVariables`) are on [API: EphysDataset](API-EphysDataset); the rules for tags and variables are [`TagSet`](API-TagSet) and [`DatasetVariables`](API-DatasetVariables). `pipeline/` also holds two PowerShell scripts the app starts detached: `copy_engine.ps1`, which does the copying for `copySessions(..., Background=true)` (one batched robocopy per folder), and `resource_monitor.ps1`, which samples CPU, memory, disk and GPU use for the Run tab. Both are Windows-only ([Platforms](Platforms)).
 
 <!-- toc -->
 **Contents**
 
 - [By purpose](#by-purpose)
 - [Notes on individual functions](#notes-on-individual-functions)
-- [Private helpers](#private-helpers)
 - [Reference](#reference)
   - [addpath_nogit](#addpath_nogit)
   - [readEpsychSession](#readepsychsession)
@@ -44,7 +43,13 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
   - [extract_trials](#extract_trials)
   - [recordingChannels](#recordingchannels)
   - [removeLineNoise](#removelinenoise)
-  - [weightedCAR](#weightedcar)
+  - [icaFit](#icafit)
+  - [icaSolverDefaults](#icasolverdefaults)
+  - [icaProjection](#icaprojection)
+  - [icaSuggest](#icasuggest)
+  - [icaSpikeLike](#icaspikelike)
+  - [usePicard](#usepicard)
+  - [resampleSignal](#resamplesignal)
   - [makeSyntheticProject](#makesyntheticproject)
   - [makeSyntheticRecording](#makesyntheticrecording)
   - [makeSyntheticProbe](#makesyntheticprobe)
@@ -57,7 +62,10 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
   - [folderReachable](#folderreachable)
   - [listTree](#listtree)
   - [matchFiles](#matchfiles)
+  - [useCarasLabDB](#usecaraslabdb)
   - [addToManifest](#addtomanifest)
+  - [writeManifestTags](#writemanifesttags)
+  - [writeManifestVariables](#writemanifestvariables)
   - [readJsonFile](#readjsonfile)
   - [writeJsonFile](#writejsonfile)
   - [stringifyNonFinite](#stringifynonfinite)
@@ -68,15 +76,18 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
   - [readNewLines](#readnewlines)
   - [read_Intan_RHD2000_file_modified](#read_intan_rhd2000_file_modified)
   - [ephysVersion](#ephysversion)
+  - [ephysUpdateCheck](#ephysupdatecheck)
   - [ephysProvenance](#ephysprovenance)
   - [provenanceForJson](#provenanceforjson)
   - [platformSupport](#platformsupport)
   - [openInSystem](#openinsystem)
   - [showAbout](#showabout)
   - [styleButton](#stylebutton)
+  - [fitToScreen](#fittoscreen)
+  - [copyFilesToClipboard](#copyfilestoclipboard)
   - [run_all_tests](#run_all_tests)
   - [findTestSuites](#findtestsuites)
-- [Private helpers](#private-helpers-1)
+- [Private helpers](#private-helpers)
 
 <!-- /toc -->
 
@@ -94,6 +105,9 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | `pairEpsychTrials(trials, events, Fs, ...)` | pairs trials with the trial line's intervals, in order | [Trials tab](Trials-Tab) |
 | `digitalLinePolarity(events, invertedLines, nSamples, Fs)` | re-labels active-low lines: `[events, applied]` | |
 | `stitchEpsychSessions(files, ...)` | joins several Epsych2 session files into one session, in chronological order | [Copy tab](Copy-Tab#stitching-epsych-files) |
+| `deriveEvents(events, trials, defs, TrialLine=)` | new digital lines: a line's intervals in the trials that meet conditions (the `Behavior.DerivedEvents` of a config) | |
+| `tableFilterFcn(expr, columns)`, `respCodeBits()` | a trial-filter expression (`"Depth >= -6 & Hit"`) compiled to a function of a trials table, never `eval`; the bit of each response word (`Hit`, `Miss`, `CR`, `FA`, ...) in Epsych2's response code | |
+| `containingTrial(x, on, off, tol)` | the paired trial that holds each time or interval | |
 | **Copying sessions from the source** | | |
 | `findCopySessions(subjects, dateSpec, ...)` | lists a subject's recordings (Intan RHX folders, Open Ephys GUI sessions, TDT blocks) and ePsych files on the source and pairs them by the times in their names | [Copy tab](Copy-Tab) |
 | `stitchCopySessions(T, rows)` | merges rows picked by hand into one recording whose ePsych files are stitched | [Copy tab](Copy-Tab#stitching-epsych-files) |
@@ -101,10 +115,12 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | [`CopySchedule`](API-CopySchedule) (a class) | copies the new sessions of chosen subjects at an interval, through Windows Task Scheduler, with no MATLAB open | [Copy tab](Copy-Tab#scheduled-copy) |
 | **Freeing local disk space** | | |
 | `planLocalCleanup(datasets, Remove=...)` | the preview: one row per local file of the datasets, `remove` or `keep` and why. Changes nothing | [Clean up tab](Clean-Up-Tab) |
+| `cleanupMoveTargets(T, destination, IfExists=)` | where a move would put each `remove` file, and what is in the way. Changes nothing | |
 | `runLocalCleanup(T, Method=...)` | deletes, recycles or moves the `remove` rows of a plan, re-checking each file first, and writes `<Name>_cleanup.json` | |
 | **Background Kilosort4 runs** | | |
 | `sortingSlot(runs, maxRunning, devices)` | whether another background run may start now, and on which GPU | [Run tab](Run-and-Flow-Tabs#queued-sorting-runs) |
 | `waitForSortingSlot(runs, maxRunning, ...)` | waits until fewer than `maxRunning` runs are going; returns the device | |
+| `sortRunLive(statusFiles)` | how each background run stands (`running`, `done`, `error`, `canceled`), a run whose process vanished counted as `error` | |
 | **Unit quality and sort comparison** | | |
 | `unitQualityMetrics(spikes, Fs=, NumSamples=)` | firing rate, ISI violations, presence ratio, amplitude cutoff, SNR and drift per unit, as SpikeInterface defines them | [Review tab](Review-Tab) |
 | `unitQualityCriteria()`, `unitQualityPass(Q, criteria)` | the default good-unit criteria (the Allen Institute's thresholds), and which units meet them | |
@@ -123,13 +139,14 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | `recordingChannels(info, nCol)` | the 1-based amplifier channel of each column of an extract's signal | |
 | **Signal cleaning** | | |
 | `removeLineNoise(X, Fs=, ...)` | subtracts mains interference (a line frequency and its harmonics) fitted window by window, without filtering | [Signals tab](Signals-Tab) |
-| `weightedCAR(Z, n, Fs=, ...)` | the adaptive weighted common average reference (Khorasani et al. 2019): each channel's own share of the common average, tracked by a Kalman filter | [Pipeline configs](Pipeline-Configs#the-common-reference-reference) |
+| **Resampling** | | |
+| `resampleSignal(X, FsIn, FsOut)` | a signal at another rate, anti-aliased, with `t = 0` kept on the first sample and the ends free of filter edge effects: `[Y, Fs]` | |
 | **Synthetic data** | | |
 | `makeSyntheticProject(root, ...)` | a whole test project: recordings (any `Format`: Intan, Open Ephys, TDT, binary), sessions, sorted output, probe, config | [Synthetic test data](Synthetic-Test-Data) |
 | `makeSyntheticRecording(folder, ...)` | one synthetic recording and its session, with the ground truth; takes a [`SyntheticDesign`](API-SyntheticDesign) | [Synthetic tab](Synthetic-Tab) |
 | `makeSyntheticProbe(nChan, ...)` | a matching probe map | |
 | `syntheticTaskSchedule(...)` | the events a synthetic recording follows: the built-in AM-detection task | [Synthetic tab](Synthetic-Tab) |
-| `syntheticModel(S, D, Fs, nSamp, probe)` | resolves a design against a schedule: spike trains, LFP and the signal (what the Synthetic tab previews and `makeSyntheticRecording` writes) | |
+| `syntheticModel(S, D, Fs, nSamp, nCh, ...)` | resolves a design against a schedule: spike trains, LFP and the signal (what the Synthetic tab previews and `makeSyntheticRecording` writes) | |
 | `benchmarkDetection(...)` | scores spike and artifact detection against synthetic ground truth, with a JSON report | |
 | **Probe maps** | | |
 | `probeMapProblems(probe)` | why Kilosort4 could not read a probe map (empty when it can) | [Probe tab](Probe-Tab) |
@@ -138,8 +155,11 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | **Folders and network shares** | | |
 | `folderReachable(folder, timeout)` | whether a folder is there, without hanging on a network share that does not answer | |
 | `listTree(root, recursive, ...)`, `matchFiles(D, patterns)` | the files under a folder, listing each sub-folder once, and the entries of that listing whose name matches a wildcard | |
+| `useCarasLabDB()` | puts the lab database client (the CarasLabDB checkout) on the path when it is not there | [Lab database](Lab-Database) |
 | **File I/O** | | |
 | `addToManifest(target, Name=Value, ...)` | adds your own fields to a dataset's manifest, in its `custom` block | [Working with datasets](Working-with-Datasets#add-your-own-fields-to-the-manifest) |
+| `writeManifestTags(target, tags)` | sets a dataset's [tags](API-TagSet) in its manifest, from the manifest file or its folder, without the recording | |
+| `writeManifestVariables(target, Name=, Value=, ...)` | sets, changes or removes a dataset's [variables](API-DatasetVariables) in its manifest, logging each change, without the recording | |
 | `readJsonFile(file, ...)`, `writeJsonFile(file, s, ...)` | JSON with atomic writes and `NaN`/`Inf` handling (`stringifyNonFinite`) | [File formats](File-Formats) |
 | `readNPY(file)`, `writeNPY(file, data)` | `.npy` files, no toolbox needed | |
 | `readNPZ(file)`, `writeNPZ(file, S)` | `.npz` archives (what the kCSD-python estimator takes and returns), no toolbox needed | |
@@ -154,9 +174,10 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | **App helpers** | | |
 | `showAbout(fig, appName)` | the Help menu's About dialog | |
 | `styleButton(b, role)` | sizes and colors an app button by what it does | |
-| **Tests** | | |
-| `run_all_tests(names, ...)` | runs the suites in `pipeline/` and `analysis/` through `matlab.unittest` (JUnit, coverage, tags) and returns a table, one row per suite | |
-| `findTestSuites(...)` | lists the suites, function-style or `TestCase` classes | |
+| `fitToScreen(pos)` | a figure position shrunk and moved to fit the screen | |
+| `copyFilesToClipboard(files)` | puts files on the Windows clipboard as File Explorer's Copy does (the Project tab's **Copy manifests**); Windows only | |
+| **Checking an installation** | | |
+| `run_all_tests(names, ...)` | runs the repository's test suites and returns a table, one row per suite | [Installation](Installation) |
 
 ## Notes on individual functions
 
@@ -171,10 +192,6 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 **`parseNameTokens`** requires the whole name to match; `ok` is false and the values are empty otherwise. An invalid pattern raises `parseNameTokens:BadPattern`.
 
 **`makeSyntheticProject`** refuses a non-empty folder (`makeSyntheticProject:Exists`), and `Overwrite=true` only replaces a project this function wrote (`:NotSynthetic`).
-
-## Private helpers
-
-`pipeline/private/` holds fixture builders shared by the tests and the synthetic generators (`writeSyntheticRHD`, `writeRhdHeader`, `writeRhdChannel`, `writeQString`, `writeInfoRHD`, `writeDat`, the Open Ephys session writers `writeOpenEphysBinary`, `writeOpenEphysLegacy` and `writeOpenEphysNWB`, the TDT block writers `writeTDTBlock` and `writeTDTStream`, `makePhyFixture`, `injectSpikes`, `setFileModifiedTime`). `pipeline/@EphysDataset/private/` holds the chunk helpers (`parallelChunkPool`, `mapChunks`, `artifactChunk`, `noiseChunk`), the artifact helpers (`artifactScore`, `bridgeRuns`, `explicitIntervals`), `backgroundCommand` (a detached Kilosort4 launch), `epocBehavior` (trials from a TDT block's epocs), `templateConversion`, `refuseRecordingFiles` (the guard against writing over a recording file) and `resolveExportInputs`, which resolves the neutral inputs the exporters take. `OpenEphysReader`'s own private helpers are listed on [API: Readers](API-Readers#openephysreader). They are listed at the end of the reference; they are not part of the public API.
 
 ## Reference
 
@@ -225,7 +242,15 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | [`recordingChannels`](#recordingchannels) | 1-based amplifier channel of each extract column. |
 | **Signal cleaning** | |
 | [`removeLineNoise`](#removelinenoise) | Subtract mains interference (a line frequency and its harmonics) fitted window by window. |
-| [`weightedCAR`](#weightedcar) | Adaptive weighted common average reference (Khorasani et al. 2019). |
+| **ICA denoising** | |
+| [`icaFit`](#icafit) | Fit an ICA model (unmixing U, mixing A) to a sample of a recording, with measures per component. |
+| [`icaSolverDefaults`](#icasolverdefaults) | The iteration limit and convergence tolerance icaFit runs a method with when they are NaN. |
+| [`icaProjection`](#icaprojection) | The [nChan x nChan] matrix that takes chosen ICA components out of the fitted channels. |
+| [`icaSuggest`](#icasuggest) | The ICA components whose measures pass the suggestion rules. |
+| [`icaSpikeLike`](#icaspikelike) | The ICA components that look like a neuron rather than shared noise. |
+| [`usePicard`](#usepicard) | Put Picard's MATLAB code (picard.m) on the MATLAB path when it is not. |
+| **Resampling** | |
+| [`resampleSignal`](#resamplesignal) | A signal at another rate, anti-aliased, t = 0 kept on the first sample. |
 | **Synthetic data** | |
 | [`makeSyntheticProject`](#makesyntheticproject) | Write a synthetic project (recordings + Epsych2 sessions) for testing the pipeline. |
 | [`makeSyntheticRecording`](#makesyntheticrecording) | Write one synthetic recording with its Epsych2 session (test data). |
@@ -241,8 +266,11 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | [`folderReachable`](#folderreachable) | Whether a folder is there, without hanging on a network share that does not answer. |
 | [`listTree`](#listtree) | Files under a folder, listing each sub-folder once. |
 | [`matchFiles`](#matchfiles) | The entries of a dir struct whose name matches a wildcard. |
+| [`useCarasLabDB`](#usecaraslabdb) | Put the CarasLabDB checkout (the labclient package) on the MATLAB path when it is not. |
 | **File I/O** | |
 | [`addToManifest`](#addtomanifest) | Add your own fields to a dataset's manifest. |
+| [`writeManifestTags`](#writemanifesttags) | Write a dataset's tags into its manifest, without the dataset. |
+| [`writeManifestVariables`](#writemanifestvariables) | Set, change or remove a dataset's variables in its manifest, logging each change. |
 | [`readJsonFile`](#readjsonfile) | Read and decode a JSON file. |
 | [`writeJsonFile`](#writejsonfile) | Write a struct as pretty-printed JSON, atomically. |
 | [`stringifyNonFinite`](#stringifynonfinite) | Replace non-finite numbers with "Inf" / "-Inf" / "NaN" strings. |
@@ -254,6 +282,7 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | [`read_Intan_RHD2000_file_modified`](#read_intan_rhd2000_file_modified) |  |
 | **Version and provenance** | |
 | [`ephysVersion`](#ephysversion) | The version of this code: its release number and git checkout. |
+| [`ephysUpdateCheck`](#ephysupdatecheck) | Whether GitHub has a newer version of this code than the one running. |
 | [`ephysProvenance`](#ephysprovenance) | What an output records about the code and the run that wrote it. |
 | [`provenanceForJson`](#provenanceforjson) | ephysProvenance's struct, ready to write into a JSON file. |
 | **Platforms** | |
@@ -262,6 +291,8 @@ Some things that look like functions are methods: digital-line naming (`EphysDat
 | **App helpers** | |
 | [`showAbout`](#showabout) | The Help menu's About dialog: which version of the code is running. |
 | [`styleButton`](#stylebutton) | Size and color app buttons by what they do. |
+| [`fitToScreen`](#fittoscreen) | A figure position that fits the screen it is on. |
+| [`copyFilesToClipboard`](#copyfilestoclipboard) | Put files on the Windows clipboard, as File Explorer's Copy does. |
 | **Tests** | |
 | [`run_all_tests`](#run_all_tests) | Run the test suites of pipeline/ and analysis/ with matlab.unittest. |
 | [`findTestSuites`](#findtestsuites) | The test suites of pipeline/ and analysis/. |
@@ -542,14 +573,23 @@ Source: [pipeline/pairEpsychTrials.m](https://github.com/dstolz/ephys_analysis/b
   Pairing by order alone cannot tell a glitch pulse plus a missing last
   pulse (the counts still agree, and every trial after the glitch is paired
   with the wrong interval) from a good pairing. When TRIALS has the
-  Epsych2 computerTimestamp (datetime at trial end), the time between the
-  ends of consecutive paired trials by that clock is compared with the time
-  between the TrialOffsets of their intervals. The first pair that differs
-  by more than max(0.5 s, 5% of the median interval between trial ends) is
-  reported as timingMismatch (the row of the later trial; 0: none), with
-  a pairEpsychTrials:TimingMismatch warning (unless Warn=false) when the
+  Epsych2 computerTimestamp, it is checked against the intervals. Epsych2
+  logs that time once it sees the trial is over, and starts the next trial
+  only after that, so on the recording's clock a trial's timestamp lies
+  after the end of its own interval and before the onset of the next
+  trial's. It is not the trial's end: on real sessions it comes a few tens
+  of ms after the TrialOffset on most trials but 1-3 s after it on a hit
+  (the reward) and up to 20 s on the odd trial, so only these two bounds
+  are tested, never the lag itself. Each paired trial bounds the offset
+  between the computer clock and the recording's, [ts - next onset,
+  ts - offset], widened by timingTolerance (0.5 s, for the drift between
+  the two clocks); the first trial whose bounds miss those of every trial
+  before it is reported as timingMismatch (its row; 0: none), with a
+  pairEpsychTrials:TimingMismatch warning (unless Warn=false) when the
   counts agree: with a count mismatch the pairing is not trusted anyway and
-  the check runs again on whatever the cuts leave. A session without
+  the check runs again on whatever the cuts leave. A trial paired one
+  interval too early ends after the next onset it was given, one paired
+  too late ends before its interval does. A session without
   computerTimestamp is not checked (timingChecked 0).
 
   Intervals at the recording edges
@@ -606,9 +646,10 @@ Source: [pipeline/pairEpsychTrials.m](https://github.com/dstolz/ephys_analysis/b
     partialIntervals   intervals touching the recording start or end
     unpairedTrials, unpairedIntervals   kept, but left without a partner
     nPaired, countMismatch
-    timingMismatch  row of the first trial whose end disagrees with the
-                    Epsych2 clock (0: none), timingChecked (how many
-                    consecutive pairs were compared), timingTolerance (s)
+    timingMismatch  row of the first trial whose Epsych2 timestamp its
+                    interval cannot have (0: none), timingChecked (how many
+                    paired trials with a timestamp were checked),
+                    timingTolerance (s; NaN when none was)
     warnings        string list: the count-mismatch message and/or the
                     timing-mismatch message, or empty
     lines           struct: <line> -> {nTrials x 1} [n x 2] seconds of that
@@ -1426,7 +1467,10 @@ Source: [pipeline/planLocalCleanup.m](https://github.com/dstolz/ephys_analysis/b
                    As above, only phy's trace view needs it.
     "envelope"     the Visualize tab's min / max envelopes of the signals it
                    has shown (EphysTraceEnvelope): <Name>_envelope_<what>.dat
-                   in the output folder, the only place they are written.
+                   in the output folder, the only place they are written;
+                   the Artifacts tab's strip writes the recording's too,
+                   and <Name>_envelope_components.dat (where the ICA
+                   components are active).
                    Display caches: the tab builds one again when it next
                    shows the signal. A build writes <file>.<token>.partial
                    first; one an hour old (a build MATLAB left, as the next
@@ -1639,7 +1683,9 @@ Source: [pipeline/runLocalCleanup.m](https://github.com/dstolz/ephys_analysis/bl
 
   Each dataset that had files removed gets <Folder>/<Name>_cleanup.json,
   a record of what was removed, how, and where it went (a later clean up
-  appends a run to it).
+  appends a run to it). With the lab database on, each removed file a
+  record of its dataset names is noted for it: deleted (or recycled) as
+  deleted, moved as moved to its new place (LabCapture.cleanedUp).
 
   Options
     Method       "delete" | "recycle" | "move" (default "delete")
@@ -2384,8 +2430,6 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
 | `lineNames` | `(1,:) string` | `string.empty(1,0)` |  |
 | `invertedLines` | `(1,:) string` | `string.empty(1,0)` |  |
 | `ProbeFile` | `(1,1) string` | `""` |  |
-| `referenceMethod` | `(1,1) string` | `"common"` | "common" \| "weighted" (adaptive weighted CAR) |
-| `wcarOptions` | `(1,1) struct` | `struct()` |  |
 | `artifactIntervals` | `(:,2) double` | `zeros(0, 2)` |  |
 | `ProgressFcn` |  | `[]` |  |
 
@@ -2561,22 +2605,6 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
       events are the low runs: onset = falling edge, offset = last low
       sample. Other lines keep the normal polarity (onset = rising edge).
 
-  options.referenceMethod    string         "common"
-      What MUA and SPIKE take as their reference (EphysDataset.
-      deriveSignals' referenceSignals: MUA and SPIKE, not the LFP).
-      "common": the dataset's common reference (ArtifactConfig.Reference,
-      "none" for a folder read here). "weighted": the adaptive weighted
-      CAR (WEIGHTEDCAR; Khorasani et al. 2019, Front. Neurosci. 13:350),
-      each channel minus its own Kalman-tracked share of the plain CAR.
-      INFO.reference reports it (mode "wcar", with the weights in
-      INFO.reference.wcar).
-
-  options.wcarOptions        struct         struct()
-      WEIGHTEDCAR's options for "weighted": any of Order (1), Alpha1k
-      (1), DriftPerSec (1), Q (NaN = automatic, the robust variance of
-      the high-passed plain-CAR residual), HighpassHz (0.5), Estimate
-      ("prior" | "posterior"), W0 (1) and P0 (1).
-
   options.artifactIntervals  k×2 double s   zeros(0,2)
       Artifact periods [tStart tEnd) in seconds from the recording start,
       erased (a straight line across each, per channel) before any signal
@@ -2601,13 +2629,17 @@ Source: [pipeline/intan2matlab.m](https://github.com/dstolz/ephys_analysis/blob/
     runs for options.invertedLines): [t_on t_off] = the run's first and
     last row / origFs, in seconds.
   • Output signals are stored as SINGLE to reduce memory footprint.
+  • No ICA denoising: a folder read here has the default ArtifactConfig
+    (ICA off), so deriveSignals' icaSignals has nothing to apply. To
+    take ICA components out, use an EphysDataset with ArtifactConfig.ICA
+    and its ICARemove (EphysDataset.prepareICA), then deriveSignals or
+    toMat.
   • Errors are raised with EphysDataset:deriveSignals:* identifiers.
 
   Requirements
   ------------
-  Signal Processing Toolbox (BUTTER, FILTFILT, RESAMPLE); ZSCORE
-  (Statistics and Machine Learning Toolbox) for automatic bad-channel
-  detection, and MAD and PRCTILE (the same toolbox) for the weighted CAR.
+  Signal Processing Toolbox (BUTTER, FILTFILT, RESAMPLE); MAD (Statistics
+  and Machine Learning Toolbox) for automatic bad-channel detection only.
 
   See also EPHYSDATASET, EphysDataset.deriveSignals, EphysDataset.toMat,
   READ_INTAN_RHD2000_FILE_MODIFIED, RESAMPLE, BUTTER, FILTFILT, FILLMISSING
@@ -2990,158 +3022,556 @@ Source: [pipeline/removeLineNoise.m](https://github.com/dstolz/ephys_analysis/bl
 
   Needs no toolbox.
 
-  See also EphysDataset.deriveSignals, weightedCAR.
+  See also EphysDataset.deriveSignals.
 ```
 
 </details>
 
-### weightedCAR
+### icaFit
 
 ```matlab
-[Z, info] = weightedCAR(Z, n, opts)
+model = icaFit(X, opts)
 ```
 
-Adaptive weighted common average reference (Khorasani et al. 2019).
+Fit an ICA model (unmixing U, mixing A) to a sample of a recording, with measures per component.
 
-Source: [pipeline/weightedCAR.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/weightedCAR.m)
+Source: [pipeline/icaFit.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/icaFit.m)
 
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `Z` |  | *(required)* | `mustBeFloat, mustBeReal` |
-| `n` |  | *(required)* | `mustBeFloat, mustBeReal` |
+| `X` |  | *(required)* | `mustBeFloat, mustBeReal` |
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Fs` | `(1,1) double` | `NaN` |  |
-| `Q` | `(1,1) double` | `NaN` |  |
-| `Order` | `(1,1) double` | `1` |  |
-| `Alpha1k` | `(1,1) double` | `1` |  |
-| `DriftPerSec` | `(1,1) double` | `1` |  |
-| `HighpassHz` | `(1,1) double` | `0.5` |  |
-| `Estimate` | `(1,1) string` | `"prior"` |  |
-| `W0` | `(1,1) double` | `1` |  |
-| `P0` | `(1,1) double` | `1` |  |
-| `Rows` | `(1,:) double` | `[]` |  |
-| `Initial` | `(1,1) struct` | `struct()` |  |
-| `StateRows` | `(1,:) double` | `[]` |  |
-| `Output` | `(1,1) logical` | `true` |  |
-| `Threads` | `(1,1) logical` | `true` |  |
+| `Method` | `(1,1) string` | `"picard"` |  |
+| `NumComponents` | `(1,1) double` | `NaN` |  |
+| `Exclude` |  | `[]` |  |
+| `SegmentSamples` | `(1,1) double` | `NaN` |  |
+| `LineHz` | `(1,1) double` | `60` |  |
+| `MaxIterations` | `(1,1) double` | `NaN` |  |
+| `Tolerance` | `(1,1) double` | `NaN` |  |
+| `Device` | `(1,1) string` | `"cpu"` |  |
+| `ProgressFcn` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
 ```text
-  [S, INFO] = weightedCAR(Z, N, Fs=..., Q=...) removes from each channel
-  of Z its own adaptively weighted share of the common average N, as in
-  Khorasani, Shalchyan & Daliri 2019, "Adaptive Artifact Removal From
-  Intracortical Channels for Accurate Decoding of a Force Signal in
-  Freely Moving Rats", Front. Neurosci. 13:350
-  (doi:10.3389/fnins.2019.00350).
+  MODEL = icaFit(X, Fs=..., Name=Value) finds the independent components
+  of the channels of X: an unmixing matrix U [nComp x nChan], whose rows
+  give each component's time course from the channels, and a mixing
+  matrix A [nChan x nComp], whose columns give each component's weight on
+  every channel. Rows are samples, as everywhere in this repository:
+      S = (X - MODEL.mean) * U'          the components' time courses
+      X - MODEL.mean = S * A'            (exactly when nComp = nChan)
+  Taking the components R out of data is the projection icaProjection
+  gives, P = I - A(:, R) * U(R, :), applied as Y = X * P' (no mean is
+  subtracted, so it does not depend on how the rows are cut into chunks).
+  icaSuggest picks components by the measures below.
 
-  Each channel is modeled as z_i(t) = s_i(t) + w_i(t)' * n(t), where n(t)
-  holds the common average and its previous Order-1 values. A Kalman
-  filter tracks each channel's weights w_i sample by sample (the paper's
-  eqs. 6-8):
-      state        w(t+1) = alpha * w(t) + lambda,  lambda ~ N(0, V)
-      observation  z(t)   = n(t)' * w(t) + s(t),    s ~ N(0, q)
-  and the output is s_i = z_i - n' * w_i. Plain CAR is w_i = [1 0 ...]
-  held fixed.
+  Method
+    1. Center: the mean of the fit rows (those not in Exclude) is
+       subtracted (MODEL.mean).
+    2. Whiten with PCA (pca, SVD of the centered fit rows): the principal
+       directions above the numerical rank (see Rank), each scaled to unit
+       variance (1/nFit normalization), so the whitened sample Z has
+       covariance exactly I. NumComponents NaN keeps all of the rank's
+       directions; a smaller number keeps the largest.
+    3. Rotate Z to independence, starting from the identity (nothing
+       random: the same X gives the same model, bit for bit):
+       "picard" (default): Picard-O (Ablin, Cardoso & Gramfort 2018,
+          "Faster ICA under orthogonal constraint", ICASSP), as
+          picard(Z', 'mode', 'ortho', 'whiten', false, 'w_init', eye(k),
+          'maxiter', MaxIterations, 'tol', Tolerance) runs it (Picard's
+          defaults: L-BFGS memory 7, lambda_min 0.01, 10 line-search
+          tries), through picardoProgress, a copy of Picard's picardo.m
+          that reports every iteration (ProgressFcn), on the CPU or the
+          GPU (Device, below). Mode 'ortho' is
+          picard's default and the one meant for data whitened
+          beforehand: the rotation W stays orthogonal. Its score
+          function is psi(y) = tanh(y) (the log-cosh density), and each
+          component's sign of non-Gaussianity is re-estimated every
+          iteration, so sub-Gaussian sources (a sinusoid) are found as
+          well as super-Gaussian ones (spikes, movement artifacts).
+       "rica": reconstruction ICA (rica, Statistics and Machine Learning
+          Toolbox) with q = nComp features on Z, ContrastFcn 'logcosh',
+          Lambda 10, Standardize false, InitialTransformWeights eye(k),
+          IterationLimit MaxIterations and GradientTolerance Tolerance.
+          rica's contrast favors super-Gaussian sources only, so the
+          fit is repeated from its own weights with NonGaussianityIndicator
+          -1 on the features whose kurtosis is below 3 (sub-Gaussian),
+          until those signs settle (at most 5 fits). rica does not keep
+          its weights orthonormal; they are replaced by the nearest
+          orthonormal matrix, W (W'W)^(-1/2) (polar factor, SVD), as the
+          components of whitened data are uncorrelated.
+    4. U = W * (whitening), A = pinv(U) [nChan x nComp]. U * A = I, and
+       A * U is the projector onto the fitted subspace.
+    5. Order: by the share of the fit sample's variance each component
+       explains, largest first. Sign: each component's largest-magnitude
+       mixing weight is made positive (U's row and A's column flip
+       together). The measures are those of the components so ordered.
+
+  Convergence (a fit that did not converge is error icaFit:NotConverged)
+    picard returns no flag. Picard-O stops when the largest entry of its
+    projected relative gradient is below 'tol'; the same quantity is
+    computed here from the returned sources Y = W * Z' ([k x nFit]):
+        psi = tanh(Y),  g = psi * Y' / nFit,
+        s_i = sign(mean(1 - psi(i,:).^2) - g(i,i))  (sub/super-Gaussian),
+        G = (diag(s) * g - (diag(s) * g)') / 2,
+    and the fit converged when max(abs(G(:))) < Tolerance, the test
+    picardo.m applies (it is the same number when picard stopped on it;
+    when it ran out of iterations, it is the gradient of the last step).
+    MODEL.convergence holds the value. rica: not converged when a
+    warning about convergence or the iteration limit was raised during
+    the fit (lastwarn, cleared before it), or when its FitInfo reports
+    MaxIterations iterations; or when its weights are singular, or the
+    signs did not settle.
+
+  Rank
+    The numerical rank is the number of principal directions of the
+    centered fit sample whose RMS is above RankTolerance = 30 * nChan *
+    eps(class(X)) times the size of the samples (the largest |X| of the
+    fit rows, or the largest direction's RMS when larger), so rounding
+    (single: about 3e-5 of that size for 8 channels; double: 5e-14) does
+    not count as a direction: data rounded at that size, offsets
+    included, leave a null direction of up to about 6 * nChan * eps of
+    it (a numpy check of 200 rank-deficient mixtures). A rank
+    below nChan (one channel the sum of
+    others, an average-referenced recording) is reported in MODEL.rank
+    and the null directions are left out of the fit: U maps them to 0,
+    so every projection leaves them as they are. It is not an error.
 
   Inputs
-    Z   [nSamples x nCol] microvolts, single or double; S is returned in
-        Z's class. Called as Z = weightedCAR(Z, ...), Z is overwritten in
-        place, one column at a time, and the recording is not copied.
-    N   [nSamples x 1], the plain common average of the reference
-        channels (EphysDataset.referenceTrace with Mode="car").
+    X   [nSamples x nChan], single or double (worked on in double), all
+        finite: the fit sample, high-passed by the caller (the pipeline
+        high-passes each segment, EphysDataset.prepareICA).
 
   Options
-    Fs           Hz, required. The sample rate of Z and N.
-    Q            required, finite > 0: the observation variance q (uV^2),
-                 the variance of each channel's own signal s_i. The paper
-                 takes q = E[s_i^2]; deriveSignals' automatic value is the
-                 robust variance of the high-passed plain-CAR residual.
-    Order        M, 1..16 (default 1): the weights per channel, i.e. the
-                 common average and its previous M-1 samples. The paper
-                 does not state M for its recordings.
-    Alpha1k      (0, 1] (default 1): the state transition alpha at 1 kHz.
-                 alpha = Alpha1k^(1000/Fs) per sample, so the decay per
-                 second does not depend on Fs. alpha < 1 pulls the weights
-                 toward 0 (no reference). The paper's 0.99 was fitted to
-                 simulated ground truth; 1 (a random walk) was the more
-                 robust in our own simulations.
-    DriftPerSec  > 0 (default 1): the process variance per second; V =
-                 DriftPerSec/Fs * I per sample. Larger adapts faster.
-    HighpassHz   >= 0 (default 0.5, the paper's lower band edge): a
-                 zero-phase 4th-order Butterworth high-pass (second-order
-                 sections, FILTFILT) applied to Z and N before the weights
-                 are estimated. The subtracted term uses the high-passed
-                 N too, so nothing below HighpassHz is removed and a
-                 channel's DC offset never leaks into another through the
-                 weights. 0 = no high-pass.
-    Estimate     "prior" (default) | "posterior": the weights subtracted
-                 at sample t. "prior" is the one-step prediction
-                 alpha * w_hat(t-1), made before z(t) is seen.
-                 "posterior" is the paper's w_hat(t) (its Fig. 1 / eq. 8).
-                 The posterior residual is the innovation scaled by
-                 q / (n' * P^- * n + q), so a sample with a large common
-                 signal is scaled down whole, neural signal included (a
-                 soft blanking that distorts amplitudes).
-    W0           initial lag-0 weight (default 1: starts as plain CAR);
-                 the other lags start at 0. The first sample's prediction
-                 is [W0; 0 ...] with covariance P0 * I.
-    P0           > 0 (default 1): the initial weight variance.
+    Fs              Hz, required: the sample rate of X.
+    Method          "picard" (default) | "rica".
+    NumComponents   NaN (default) = the numerical rank; else an integer
+                    from 1 to the rank.
+    Exclude         logical [nSamples x 1] (default none): rows left out
+                    of the fit (manual artifact periods), but measured by
+                    artifactRatio and included in the spectra.
+    SegmentSamples  NaN (default) = X is one contiguous stretch; else X
+                    is contiguous segments of this many rows each (nSamples
+                    a multiple of it). Spectra are taken within segments
+                    and averaged; never across a segment boundary.
+    LineHz          Hz (default 60): the line frequency of lineRatio; 0 or
+                    NaN = no lineRatio (NaN).
+    MaxIterations   NaN (default) = the method's own: 500 for picard (as
+                    python-picard), 1000 for rica (its IterationLimit,
+                    for each of its fits). A fit stops where it
+                    converges, so the limit changes no model that
+                    converged: it only decides how long a slow fit may
+                    run before it is icaFit:NotConverged. The pipeline
+                    passes ICA.MaxIterations.
+    Tolerance       NaN (default) = 1e-7 for picard (the gradient test
+                    above, as python-picard), 1e-6 for rica (its
+                    GradientTolerance). A larger value stops the fit
+                    sooner. The pipeline passes ICA.Tolerance. Both
+                    methods' own limits are icaSolverDefaults'.
+    Device          "cpu" (default) | "gpu": where picard's iterations run.
+                    "gpu" moves the whitened sample to the GPU (gpuArray,
+                    Parallel Computing Toolbox) and runs the work over
+                    the samples there, in double precision; on an RTX
+                    4090 the fit of a 64-channel recording (2^20 rows)
+                    took 9 s against 85 s on 8 CPU threads. The whitening
+                    and the measures stay on the CPU. The model is the
+                    CPU's up to rounding (1.5e-14 in U there), not bit for
+                    bit, so a model fitted again on the other device has
+                    another key (EphysDataset.prepareICA); on one device
+                    the same X gives the same model, bit for bit. When
+                    MATLAB finds no GPU it can use (canUseGPU: no
+                    Parallel Computing Toolbox, or no supported NVIDIA
+                    GPU), the fit runs on the CPU with the warning
+                    icaFit:NoGPU; when the GPU fails during the fit (a
+                    parallel:gpu error, such as its memory running out),
+                    it is run again on the CPU with the warning
+                    icaFit:GPUFailed. rica runs on the CPU whatever
+                    Device says (rica takes no gpuArray). The pipeline
+                    passes ICA.Device. MODEL.options.Device is where the
+                    fit ran.
+    ProgressFcn     [] (default) or ProgressFcn(FRACTION, MESSAGE), called
+                    while the components are rotated and before they are
+                    measured; it may throw to stop the fit (a canceled
+                    dialog). FRACTION, from 0 to 1, is how far the fit is.
+                    picard reports at every iteration, FRACTION the
+                    gradient's way down to Tolerance on a log scale,
+                    log(g1 / g) / log(g1 / Tolerance), g1 the first
+                    iteration's gradient and g the smallest so far (once
+                    the fit settles it falls about steadily per
+                    iteration, so it can drive an estimate of the time
+                    left). rica reports nothing within one of its fits,
+                    only before each: FRACTION 1 - 2^-(fits done).
+                    MESSAGE names the iteration or fit, in words.
 
-  Running a recording in pieces (EphysDataset's streamed weighted CAR)
-    Rows         [first last] (default all): the rows of Z whose weights
-                 are tracked and whose output is computed. The rows
-                 outside are only the high-pass's padding: they are
-                 filtered with the others and returned unchanged.
-    Initial      struct with fields P ([Order x Order]), W ([Order x
-                 nCol]) and NLag ([Order-1 x 1]): the prior state at
-                 Rows(1), i.e. the covariance, each column's predicted
-                 weights and the high-passed N of the Order-1 rows before
-                 it. Replaces W0 / P0 (default struct(): from them, with
-                 NLag 0, as at a recording's start).
-    StateRows    rows of Z within Rows, increasing (default none): the
-                 rows whose prior state INFO.states holds.
-    Output       true (default); false leaves Z as given (the state alone
-                 is wanted), so Z is not copied.
-    Threads      true (default): with the Parallel Computing Toolbox, the
-                 columns run a few at a time on the background (thread)
-                 pool when Z has at least 4M samples (they are independent
-                 given the shared gain, so the numbers are those of one
-                 at a time); false runs them one at a time.
-  INFO.final is the prior state of the row after Rows(2), and
-  INFO.states the prior states at StateRows, so one piece continues
-  where the last left off (Initial = INFO.final) or any piece starts at
-  a stored state: the recursion is the same as one run over the whole.
-  Only the high-pass depends on the rows given: pad each piece on both
-  sides by the filter's memory (see EphysDataset.prepareWCAR).
+  MODEL fields
+    schema (1), method, options (the options as run: Method,
+    NumComponents, SegmentSamples, LineHz, MaxIterations, Tolerance,
+    Device = "cpu" or "gpu", where the rotation ran, RankTolerance,
+    nExcluded, Solver = the solver's settings), Fs,
+    nSamples (fit rows used), nChannels, nComponents, rank, mean
+    [1 x nChan], U [nComp x nChan], A [nChan x nComp], converged (true),
+    iterations (picard: NaN, not reported; rica: from FitInfo when it
+    has them, else NaN), convergence (struct: criterion, value,
+    threshold), measures, channelShare.
+    measures, a struct of [nComp x 1] columns:
+      varShare       the share of the fit sample's total variance (sum
+                     over channels) the component carries:
+                     sum(A(:,k).^2) * var(S(:,k)) / sum(var(X)). They sum
+                     to the share the fitted subspace holds (1 at full
+                     rank).
+      breadth        participation ratio of the mixing column,
+                     (sum a.^2)^2 / (nChan * sum a.^4), in (0, 1]: 1 when
+                     every channel has the same weight, 1/nChan when one
+                     channel holds it all.
+      kurtosis       kurtosis of the time course on the fit rows (3 for
+                     a Gaussian; larger = spikier).
+      lineRatio      pwelch spectrum of the time course (Hann window of
+                     min(round(Fs), SegmentSamples) samples, half
+                     overlapping; averaged over the segments, all rows):
+                     the power at LineHz and each harmonic below Nyquist
+                     (the largest bin within one bin of it) summed, over
+                     the sum of the mean power of the bins 3 to 10 bins
+                     on either side (fewer when LineHz is near the bin
+                     width; NaN when not even 3..4 fit). About 1-2 for a
+                     source without line noise.
+      carCorr        correlation of the time course with the fit
+                     sample's mean across channels (NaN when that mean's
+                     RMS is not above the rank's rounding level: an
+                     average-referenced recording).
+      artifactRatio  the share of the component's energy (sum of
+                     squares of S over all rows) in the Exclude rows,
+                     over the share of rows excluded: about 1 for a
+                     component that is the same in and out of the
+                     excluded periods, large for one that lives in
+                     them. NaN without Exclude rows.
+      spikeBand      the share of the component's power (the same pwelch
+                     spectrum as lineRatio, DC bin left out) between 300 Hz
+                     and min(6000, Fs/2) Hz, 0 to 1 (bandpower). A component
+                     with most of its power there, on few channels (small
+                     breadth), may be a neuron rather than noise: see
+                     icaSpikeLike. NaN when Fs/2 is not above 300 Hz or the
+                     spectrum cannot be estimated (fewer than 8 samples per
+                     spectrum). A model fitted before this measure lacks it.
+    channelShare  [nChan x nComp]: the share of each channel's variance
+                   on the fit rows each component carries,
+                   A(i,k)^2 * var(S(:,k)) / var(X(:,i)) (rows sum to at
+                   most 1; NaN for a channel without variance).
 
-  Shared gain: V, q and P0 are the same for every channel (as in the
-  paper: "Parameters V and q were assumed constant for all intracortical
-  channels"), so the covariance P(t) and gain K(t) depend on N only. They
-  are computed once, and each channel then needs only
-      w <- alpha * (w + K(t) * (z_hp(t) - n_hp(t)' * w)).
-  This is the per-channel Kalman filter exactly, at 1/nCol of its cost.
+  Errors: icaFit:Fs, :Method, :NumComponents, :Exclude, :SegmentSamples,
+  :LineHz, :MaxIterations, :Tolerance, :Device, :NonFinite,
+  :TooFewSamples, :Rank (no variance), :NoPicard, :NoRica,
+  :NotConverged, :Rica (rica's weights not Z * TransformWeights, as its
+  transform checks them). Warnings: icaFit:NoGPU, :GPUFailed (Device).
 
-  INFO: Fs, Order, Alpha1k, DriftPerSec, Q, HighpassHz, Estimate, W0, P0,
-  alpha and V (per sample), weights, a summary per channel over time
-  (sampled every 0.1 s): p5, median, p95 and final, each [Order x nCol]
-  (row m = lag m-1), final (struct P, W, NLag: the prior state of the
-  row after the last one run) and states (struct rows, P [Order x Order
-  x k], W [Order x nCol x k], NLag [Order-1 x k]: the prior state at
-  each of StateRows).
+  Requires the Statistics and Machine Learning Toolbox (pca, kurtosis,
+  corr; rica for Method "rica") and the Signal Processing Toolbox
+  (pwelch, hann, bandpower). Method "picard" needs Picard's MATLAB code
+  (github.com/pierreablin/picard, BSD 3-clause), bundled in
+  toolboxes/picard_matlab; usePicard puts it on the path. Device "gpu"
+  uses the Parallel Computing Toolbox (gpuArray) and a supported NVIDIA
+  GPU when there is one.
 
-  Memory: the high-passed N and the gains ([Order x nSamples] double) are
-  held whole; each column is worked on in double, one at a time (a few at a
-  time on threads, see Threads, each with its own double copies).
+  See also icaProjection, icaSuggest, icaSolverDefaults, usePicard,
+  EphysDataset.prepareICA, EphysDataset.applyICA, pca, rica, pwelch,
+  canUseGPU, gpuArray.
+```
 
-  Requires the Signal Processing Toolbox (BUTTER, ZP2SOS, FILTFILT) and
-  the Statistics and Machine Learning Toolbox (PRCTILE); the Parallel
-  Computing Toolbox speeds up a large run (Threads) and is not needed.
+</details>
 
-  See also EphysDataset.deriveSignals, EphysDataset.prepareWCAR,
-  EphysDataset.referenceTrace, EphysDataset.applyReference.
+### icaSolverDefaults
+
+```matlab
+d = icaSolverDefaults(method)
+```
+
+The iteration limit and convergence tolerance icaFit runs a method with when they are NaN.
+
+Source: [pipeline/icaSolverDefaults.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/icaSolverDefaults.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `method` | `(1,1) string` | *(required)* | `mustBeMember(method, ["picard" "rica"])` |
+
+<details><summary>Help text</summary>
+
+```text
+  D = icaSolverDefaults(METHOD), METHOD "picard" or "rica": D.MaxIterations
+  and D.Tolerance, the method's own, which icaFit takes for its options
+  MaxIterations and Tolerance when they are NaN (the default):
+      "picard"   500 and 1e-7  (python-picard's max_iter and tol)
+      "rica"     1000 (for each of its fits) and 1e-6  (rica's
+                 IterationLimit and GradientTolerance)
+  The one place these numbers are kept: icaFit runs them, the pipeline
+  app's ICA tab shows them while Method's default is ticked, and a
+  Tolerance equal to the method's own fits the same model as NaN, so the
+  ICA model's fingerprint and the outputs' hashes take it as NaN
+  (EphysDataset.prepareICA, EphysPipeline.configHash).
+
+  Example
+      d = icaSolverDefaults("picard");   % d.MaxIterations 500, d.Tolerance 1e-7
+
+  See also icaFit, EphysDataset.prepareICA.
+```
+
+</details>
+
+### icaProjection
+
+```matlab
+[P, UR, AR] = icaProjection(model, remove)
+```
+
+The [nChan x nChan] matrix that takes chosen ICA components out of the fitted channels.
+
+Source: [pipeline/icaProjection.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/icaProjection.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `model` | `(1,1) struct` | *(required)* |  |
+| `remove` |  | `zeros(1, 0)` | `mustBeNumeric, mustBeReal` |
+
+<details><summary>Help text</summary>
+
+```text
+  [P, UR, AR] = icaProjection(MODEL, REMOVE) gives, for the model icaFit
+  returned (or any struct with its U [nComp x nChan] and A [nChan x
+  nComp], such as EphysDataset's ICAState) and the component numbers
+  REMOVE:
+      UR = U(REMOVE, :)          [r x nChan], the removed components' unmixing rows
+      AR = A(:, REMOVE)          [nChan x r], their mixing columns
+      P  = I - AR * UR           [nChan x nChan]
+  Data whose rows are samples of the fitted channels lose those
+  components' share with
+      Y = X * P'    or, the same,    Y = X - (X * UR') * AR'
+  No mean is subtracted: P is linear and memoryless, so a row of Y
+  depends on that row of X only. P is a projection (P * P = P, since
+  U * A = I): applying it twice changes nothing more. It leaves what the
+  model did not fit (a null direction of a rank-deficient sample, which
+  U maps to 0) as it is, and with REMOVE empty it is the identity
+  exactly (UR [0 x nChan], AR [nChan x 0]).
+
+  Exactness across chunks: X * P' is a BLAS product, whose rounding for
+  a row can depend on the rows multiplied with it (a 1-row product takes
+  another kernel; about 1e-15 relative in our prototype). To get a row
+  bit for bit the same however the rows are cut, take the products
+  column by column in a fixed order, element-wise, as
+  EphysDataset.applyICA does:
+      S = 0;  for j = 1:nChan, S = S + X(:, j) .* UR(:, j).'; end
+      for i = 1:r, X = X - S(:, i) .* AR(:, i).'; end
+
+  REMOVE: component numbers, integers from 1 to the model's nComponents,
+  without repeats, in any order (UR and AR follow it; P does not depend
+  on it). Anything else is error icaProjection:Remove.
+
+  See also icaFit, icaSuggest, EphysDataset.applyICA.
+```
+
+</details>
+
+### icaSuggest
+
+```matlab
+[remove, why] = icaSuggest(model, rules)
+```
+
+The ICA components whose measures pass the suggestion rules.
+
+Source: [pipeline/icaSuggest.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/icaSuggest.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `model` | `(1,1) struct` | *(required)* |  |
+| `rules` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [REMOVE, WHY] = icaSuggest(MODEL, RULES) looks at the measures icaFit
+  put in MODEL.measures and returns the components that pass at least one
+  rule: REMOVE, their numbers (a sorted row vector, zeros(1, 0) when
+  none), and WHY, a string per component of REMOVE ([1 x numel(REMOVE)])
+  naming the rule(s) it passed, with the measures.
+
+  Rules (fields of RULES; each NaN, or a missing field, turns its rule off)
+    Breadth, CarCorr  "global": breadth >= Breadth AND |carCorr| >=
+                      CarCorr. A component spread evenly over the
+                      channels that follows their common average: the
+                      reference electrode, volume-conducted movement or
+                      muscle noise. Either NaN turns the rule off.
+    LineRatio         "line": lineRatio >= LineRatio (mains pickup).
+    Kurtosis          "kurtosis": kurtosis >= Kurtosis (spiky sources).
+    ArtifactRatio     "artifact": artifactRatio >= ArtifactRatio (a
+                      component that lives in the manual artifact
+                      periods). Never passes a model fitted without
+                      Exclude rows (artifactRatio NaN).
+  EphysDataset.defaultICA's Suggest_* fields are the pipeline's
+  thresholds (Breadth 0.8, CarCorr 0.8, LineRatio 10, the others off).
+  They are starting values: check the suggestion on your recordings.
+  Every rule off suggests nothing. A field not named above is error
+  icaSuggest:Rules, and so is a threshold that is not a real scalar.
+
+  See also icaFit, icaProjection, EphysDataset.prepareICA.
+```
+
+</details>
+
+### icaSpikeLike
+
+```matlab
+[k, why] = icaSpikeLike(model, opts)
+```
+
+The ICA components that look like a neuron rather than shared noise.
+
+Source: [pipeline/icaSpikeLike.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/icaSpikeLike.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `model` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Breadth` | `(1,1) double` | `0.25` |  |
+| `SpikeBand` | `(1,1) double` | `0.5` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [K, WHY] = icaSpikeLike(MODEL, Breadth=, SpikeBand=) looks at the
+  measures icaFit put in MODEL.measures and returns the components on few
+  channels with most of their power in the spike band: K, their numbers (a
+  sorted row vector, zeros(1, 0) when none), and WHY, a string per
+  component of K ([1 x numel(K)]) with the two measures. Removing such a
+  component from the recording would take a unit's spikes out with it, so
+  this is a list to keep out of the removal, or to look at, not a rule for
+  icaSuggest (which is unchanged).
+
+  A component is spike-like when
+      measures.breadth   <= Breadth     (few channels: 1 / nChan when one
+                                         channel holds it all, 1 when every
+                                         channel weighs the same; a neuron
+                                         seen on 4 channels of 16 is 0.25)
+      measures.spikeBand >= SpikeBand   (the share of its power between
+                                         300 Hz and min(6000, Fs/2) Hz)
+  A model without measures.spikeBand (fitted before it was added), or a
+  component whose spikeBand or breadth is NaN, flags nothing.
+
+  Options
+    Breadth    (default 0.25): the most breadth a spike-like component has;
+               0.25 is a neuron on up to a quarter of the channels.
+    SpikeBand  (default 0.5): the least share of power in the spike band.
+
+  Example
+      model = icaFit(X, Fs=30000);
+      [k, why] = icaSpikeLike(model);          % which look like neurons
+      drop = setdiff(icaSuggest(model, rules), k);   % keep them out of the removal
+
+  Errors: icaSpikeLike:Model (MODEL is not an icaFit model with
+  measures.breadth), icaSpikeLike:Options (a threshold that is NaN).
+
+  See also icaFit, icaSuggest, icaProjection.
+```
+
+</details>
+
+### usePicard
+
+```matlab
+found = usePicard()
+```
+
+Put Picard's MATLAB code (picard.m) on the MATLAB path when it is not.
+
+Source: [pipeline/usePicard.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/usePicard.m)
+
+<details><summary>Help text</summary>
+
+```text
+  FOUND = usePicard() returns true when picard is on the path. When it is
+  not, it looks for the folder that holds picard.m in, in order: the
+  folder the environment variable PICARD_DIR names (that folder itself,
+  or its matlab_octave folder when it names a checkout of the
+  repository; an explicit choice, so it wins), the copy bundled in this
+  repository (toolboxes/picard_matlab), the matlab_octave folder of a
+  checkout named picard beside this repository's folder, and of one next
+  to the folder above that. Where it finds one it adds that folder (only
+  that folder) and returns whether picard is now found. It does nothing,
+  and returns the answer, when picard is already there.
+
+  Picard (Ablin, Cardoso & Gramfort; BSD 3-clause,
+  https://github.com/pierreablin/picard) is bundled in
+  toolboxes/picard_matlab (see THIRD_PARTY_NOTICES.md), so this finds it
+  without any setup. icaFit calls this before it says Picard is missing;
+  EphysPipelineConfig.validate does too.
+
+  See also icaFit, useCarasLabDB, addpath_nogit.
+```
+
+</details>
+
+### resampleSignal
+
+```matlab
+[Y, FsOut] = resampleSignal(X, FsIn, FsOut)
+```
+
+A signal at another rate, anti-aliased, t = 0 kept on the first sample.
+
+Source: [pipeline/resampleSignal.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/resampleSignal.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `X` | `(:,:)` | *(required)* | `mustBeNumeric` |
+| `FsIn` | `(1,1) double` | *(required)* | `mustBePositive, mustBeFinite` |
+| `FsOut` | `(1,1) double` | *(required)* | `mustBePositive, mustBeFinite` |
+
+<details><summary>Help text</summary>
+
+```text
+  [Y, FS] = resampleSignal(X, FsIn, FsOut) resamples each column of X
+  ([nSamples x nChannels], row k at (k-1)/FsIn) to FS, the rate
+  FsIn*p/q for [p, q] = rat(FsOut/FsIn) (exact for the usual pairs:
+  2000 -> 500, 1000 -> 128, 30000 -> 1000), with the Signal Processing
+  Toolbox's resample. Y has ceil(nSamples*p/q) rows, row j at (j-1)/FS,
+  and the class of X (single stays single; the work is done in double).
+
+  The anti-aliasing filter is resample's linear-phase FIR low-pass (a
+  Kaiser window, n = 10, beta = 8), applied with its delay taken out, so
+  nothing shifts in time. Measured against the rate FS reached: content
+  up to 0.38*FS passes within 0.1%, the response is -3 dB at 0.475*FS
+  and -6 dB at the new Nyquist frequency FS/2, and everything above
+  0.62*FS is at least 60 dB down. So the band 0 to 0.38*FS is flat and
+  free of aliases (what folds into it comes from above 0.62*FS): pick FS
+  at least 2.6 times the highest frequency studied. When downsampling,
+  the filter's cutoff is the new rate's; when upsampling, the old rate's.
+
+  resample alone filters against zeros beyond the signal, which pulls
+  the first and last 10 output samples toward 0: X is mirrored past
+  both ends first (padarray 'symmetric', by a multiple of q input
+  samples so that t = 0 stays on the first sample) and the extra output
+  cut away, so a constant stays constant to its ends. The columns are
+  done a block at a time (about 2^25 samples), so a whole recording
+  needs little memory beyond X and Y. A NaN or Inf sample spreads over
+  the filter's length (10 samples of the lower rate each way).
+
+  FsOut = FsIn returns X unchanged. An empty X gives zeros(0, nChannels);
+  one row is returned as it is (resample needs more than one sample).
+
+  Used by mTRFExport.resample (the mTRF connectors), epochMatrix and
+  sessionData (epochMatrixSettings' signal.downsample: the dataset
+  browser's Downsample... dialog), and DatasetOutputs.resampled
+  (selectChannels' Rate: the analysis app's figures, the analysis
+  config's Source.Downsample).
+
+  Example
+    [Y, fs] = selectChannels(src, "LFP");          % 1000 Hz
+    [Y, fs] = resampleSignal(Y, fs, 250);          % 250 Hz: flat to 95 Hz
+
+  See also resample, mTRFExport, epochMatrixSettings, sessionData.
 ```
 
 </details>
@@ -3689,7 +4119,11 @@ Source: [pipeline/benchmarkDetection.m](https://github.com/dstolz/ephys_analysis
                     the detectors' chunks) | any makeSyntheticRecording format
     DetectOptions   detectSpikes options (default: the pipeline's,
                     EphysPipelineConfig.detectOptions of the default
-                    Spikes section)
+                    Spikes section). A Coincidence other than "none"
+                    takes the sites from SitePositions when given, else
+                    from the recording's probe; the synthetic recording
+                    has none, so every coincident copy is kept, as the
+                    Spikes step does without a probe (settings.coincidence)
     ArtifactConfig  EphysDataset artifact settings (default:
                     EphysDataset.defaultArtifactConfig, Enabled)
     ToleranceMs     0.5    DuplicateMs  3    VisibleFraction  0.5
@@ -3711,7 +4145,10 @@ Source: [pipeline/benchmarkDetection.m](https://github.com/dstolz/ephys_analysis
     summary    recallHighSNR, recallByUnit (mean over seeds), precision,
                maxDuplicatesPerSpike, maxIsolatedHz, artifactRecall,
                artifactMinCoverage, artifactMaxEdgeMs, falseArtifacts
-    settings   the options used; provenance (ephysProvenance)
+    settings   the options used, with coincidence: per seed, the
+               Coincidence detection ran with (applied) and why it
+               differs from the one asked for (note, "" when it does not);
+               provenance (ephysProvenance)
 
   See also test_DetectionBenchmark, makeSyntheticRecording,
   EphysDataset.detectSpikes, EphysDataset.analyzeArtifacts.
@@ -3866,7 +4303,7 @@ Source: [pipeline/folderReachable.m](https://github.com/dstolz/ephys_analysis/bl
   hold isfolder for a minute or more. WHY says why OK is false: "no
   folder is set", "it was not found" or "it did not answer within 5 s"
   ("" when OK). The apps check a project root this way before their
-  startup scan (EphysPipelineApp, EphysAnalysisApp.openConfigFile).
+  startup scan (EphysPipelineApp, EphysFigGenApp.openConfigFile).
 
   See also isfolder, backgroundPool.
 ```
@@ -3947,6 +4384,34 @@ Source: [pipeline/matchFiles.m](https://github.com/dstolz/ephys_analysis/blob/ma
 
 </details>
 
+### useCarasLabDB
+
+```matlab
+found = useCarasLabDB()
+```
+
+Put the CarasLabDB checkout (the labclient package) on the MATLAB path when it is not.
+
+Source: [pipeline/useCarasLabDB.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/useCarasLabDB.m)
+
+<details><summary>Help text</summary>
+
+```text
+  FOUND = useCarasLabDB() looks for the repository that holds the shared
+  lab database client (its +labclient and @CarasLabDB folders) in, in
+  order: the folder the environment variable CARASLABDB_DIR names, a
+  folder CarasLabDB beside this repository's folder, and one next to
+  the folder above that. Where it finds one it adds that folder (only that
+  folder: the repository has nothing else to put on the path) and returns
+  true. It does nothing, and returns the answer, when the package is
+  already there. LabBridge calls it once, before it says the client is
+  missing.
+
+  See also LabBridge, addpath_nogit.
+```
+
+</details>
+
 ### addToManifest
 
 ```matlab
@@ -4013,6 +4478,151 @@ Source: [pipeline/addToManifest.m](https://github.com/dstolz/ephys_analysis/blob
 
   See also EphysDataset.writeManifest, EphysDataset.readManifest,
   ManifestViewerApp, TagSet.
+```
+
+</details>
+
+### writeManifestTags
+
+```matlab
+tags = writeManifestTags(target, tags)
+```
+
+Write a dataset's tags into its manifest, without the dataset.
+
+Source: [pipeline/writeManifestTags.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/writeManifestTags.m)
+
+<details><summary>Help text</summary>
+
+```text
+  TAGS = writeManifestTags(TARGET, TAGS) makes TAGS the dataset's tag set:
+  the top-level "tags" array of its <Name>_manifest.json. TAGS is
+  anything TagSet.require takes (a string array, a cellstr, {} or "" for
+  none). The set written comes back as TagSet keeps it: unique, sorted,
+  lowercase, {} when empty.
+
+  TARGET is one of
+    a file           the manifest itself
+    a folder         holding one dataset manifest (session_manifest.json,
+                     the Copy tab's, does not count)
+    an EphysDataset  its Tags are set and its manifest written
+                     (writeManifest), so the object and the file agree
+
+  For a file or a folder only the tags and the "updated" time change: the
+  new array is spliced into the file's text, as addToManifest splices its
+  custom block, so nothing else is decoded and encoded again and no
+  recording is needed (the outputs copied to another disk keep their
+  manifest beside them). It is how DatasetBrowser edits tags. An app or a
+  project holding the dataset reads the new tags back the next time it
+  writes the manifest (EphysDataset.writeManifest), unless it changed the
+  dataset's tags itself since it last read the file; a scan
+  (applyManifest) reads them too.
+
+  The manifest counts in outputsStamp, so a dataset's results in a
+  DatasetRuns folder are computed again after this, as after a tag edit
+  in the pipeline app.
+
+  Errors (nothing is written): TagSet:Invalid (a tag breaks the rules),
+  TagSet:TooMany (more than TagSet.MaxTags), writeManifestTags:BadInput,
+  :NotFound (no such file or folder), :NoManifest, :Ambiguous (a folder of
+  several manifests: name the file), :Unreadable (not JSON or an unknown
+  schema), :NotWritten (an EphysDataset whose manifest could not be
+  written; writeManifest warns why).
+
+  Example
+    writeManifestTags("S:\outputs\subjA_260101_120000", ["ofc" "cohort-3"]);
+    t = TagSet.add(outputTags(out), "pilot");
+    writeManifestTags(out.ManifestFile, t);
+
+  See also TagSet, outputTags, addToManifest, EphysDataset.writeManifest,
+  DatasetBrowser.setTags.
+```
+
+</details>
+
+### writeManifestVariables
+
+```matlab
+[s, added] = writeManifestVariables(target, opts)
+```
+
+Set, change or remove a dataset's variables in its manifest, logging each change.
+
+Source: [pipeline/writeManifestVariables.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/writeManifestVariables.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `target` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Name` | `string` | `strings(0, 1)` |  |
+| `Value` |  | `[]` |  |
+| `Label` | `string` | `strings(0, 1)` |  |
+| `Units` | `string` | `strings(0, 1)` |  |
+| `Description` | `string` | `strings(0, 1)` |  |
+| `Remove` | `string` | `strings(0, 1)` |  |
+| `Set` |  | `[]` |  |
+| `Renamed` | `string` | `strings(0, 2)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  writeManifestVariables(TARGET, Name=N, Value=V, Label=, Units=, Description=)
+  sets one variable: N a valid MATLAB name (probeDepth), V a number or
+  text. A new variable takes Label (default: made from the name,
+  "Probe Depth"), Units and Description ("" when not given); an existing
+  one keeps the label, units and description not given.
+  writeManifestVariables(TARGET, Remove=NAMES) removes those variables
+  (a name that is not there is ignored).
+  writeManifestVariables(TARGET, Set=S) makes S the whole set (a struct
+  of entries, DatasetVariables.entry; struct() removes them all), as the
+  variable dialog does; Renamed= ([k x 2] string, old name then new)
+  logs those as renamed rather than removed and created.
+  Name and Remove may be given together (Remove applies first); Set
+  goes alone.
+
+  [S, ADDED] = writeManifestVariables(...) returns the set as written
+  and the history rows added (DatasetVariables.update). Each change is
+  logged in the manifest's "variable_history" with the time, what
+  changed and the user (created, updated, renamed, removed); a request
+  that changes nothing writes nothing.
+
+  TARGET is one of
+    a file           the manifest itself
+    a folder         holding one dataset manifest (session_manifest.json,
+                     the Copy tab's, does not count)
+    an EphysDataset  its variables are set (setVariables) and its
+                     manifest written (writeManifest), so the object and
+                     the file agree
+  For a file or a folder only "variables", "variable_history" and
+  "updated" change: they are spliced into the file's text, as
+  writeManifestTags splices the tags, so nothing else is decoded and
+  encoded again and no recording is needed. An app or a project holding
+  the dataset reads them back the next time it writes the manifest
+  (EphysDataset.writeManifest merges them, variable by variable); a scan
+  (applyManifest) reads them too.
+
+  The manifest counts in outputsStamp, so a dataset's results in a
+  DatasetRuns folder are computed again after this, as after a tag edit.
+
+  Errors (nothing is written): DatasetVariables:BadName, :BadLabel,
+  :BadValue, :BadUnits, :BadDescription, :Duplicate,
+  writeManifestVariables:BadInput, :NotFound (no such file or folder),
+  :NoManifest, :Ambiguous (a folder of several manifests: name the file),
+  :Unreadable (not JSON or an unknown schema), :NotWritten (an
+  EphysDataset whose manifest could not be written; writeManifest warns
+  why).
+
+  Example
+    out = "S:\outputs\subjA_260101_120000";
+    writeManifestVariables(out, Name="probeDepth", Value=1200, ...
+        Label="Probe Depth", Units="µm", Description="Tip depth below the pia");
+    writeManifestVariables(out, Name="probeDepth", Value=1250);   % an update, logged
+    writeManifestVariables(out, Remove="probeDepth");
+
+  See also DatasetVariables, VariableDialog, EphysDataset.setVariables,
+  writeManifestTags, ManifestViewerApp.
 ```
 
 </details>
@@ -4400,7 +5010,9 @@ Source: [pipeline/ephysVersion.m](https://github.com/dstolz/ephys_analysis/blob/
     Commit      short hash of the commit checked out ("" when git cannot
                 tell: a zip download, or no git on the PATH)
     CommitDate  that commit's date, yyyy-MM-dd ("" likewise)
-    Branch      the branch checked out ("" when detached or unknown)
+    CommitTime  its time of day, HH:mm, in the committer's time zone
+                ("" likewise)
+    Branch     the branch checked out ("" when detached or unknown)
     Dirty       true when tracked files have uncommitted changes
     Describe    git describe --tags --always --dirty: the nearest release
                 tag, the commits since it and the commit, e.g.
@@ -4414,6 +5026,62 @@ Source: [pipeline/ephysVersion.m](https://github.com/dstolz/ephys_analysis/blob/
   the provenance every output records (ephysProvenance) show it.
 
   See also ephysProvenance.
+```
+
+</details>
+
+### ephysUpdateCheck
+
+```matlab
+u = ephysUpdateCheck(info, opts)
+```
+
+Whether GitHub has a newer version of this code than the one running.
+
+Source: [pipeline/ephysUpdateCheck.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ephysUpdateCheck.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `info` | `struct` | `ephysVersion()` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Repo` | `(1,1) string` | `"dstolz/ephys_analysis"` |  |
+| `Branch` | `(1,1) string` | `"main"` |  |
+| `Timeout` | `(1,1) double` | `5` | `mustBePositive` |
+
+<details><summary>Help text</summary>
+
+```text
+  U = ephysUpdateCheck() compares this copy (ephysVersion) with the main
+  branch of the repository on GitHub and returns a struct with
+    State     "newer"   GitHub's main has commits this copy lacks (or,
+                        without git, a higher release number)
+              "current" nothing on GitHub is newer
+              "unknown" GitHub could not be asked or could not tell
+    Behind    commits on GitHub's main that this copy lacks (NaN when
+              unknown)
+    Latest    the release number on GitHub's main (VERSION), read only
+              when it is newer ("" otherwise)
+    Message   one line saying so, for the apps' startup window
+  No file changes: nothing is fetched or pulled.
+
+  U = ephysUpdateCheck(INFO) uses INFO from ephysVersion instead of asking
+  git again. The apps' startup window (AppSplash) asks once a session, on
+  a thread of the backgroundPool, and passes INFO in: git cannot run there.
+
+  Options:
+    Repo     "owner/name" on GitHub (default "dstolz/ephys_analysis")
+    Branch   the branch compared with (default "main")
+    Timeout  seconds to wait for GitHub (default 5)
+
+  The commit is compared by GitHub's compare API; a copy without git (a
+  zip download) compares the VERSION file's release number instead. A
+  commit that is not on GitHub (one not pushed) is "unknown". Offline, or
+  past GitHub's limit of 60 unauthenticated requests an hour, it is
+  "unknown" too.
+
+  See also ephysVersion, AppSplash.
 ```
 
 </details>
@@ -4607,7 +5275,7 @@ Source: [pipeline/styleButton.m](https://github.com/dstolz/ephys_analysis/blob/m
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `b` |  | *(required)* |  |
-| `role` | `(1,1) string` | `"secondary"` | `mustBeMember(role, ["secondary" "primary" "confirm" "danger" "active"])` |
+| `role` | `(1,1) string` | `"secondary"` | `mustBeMember(role, ["secondary" "primary" "confirm" "danger" "active" "attention"])` |
 
 <details><summary>Help text</summary>
 
@@ -4625,15 +5293,101 @@ Source: [pipeline/styleButton.m](https://github.com/dstolz/ephys_analysis/blob/m
     "danger"     deletes or stops something (Delete files..., Cancel,
                  Stop runs...): red with bold white text
     "active"     a toggle that is on (Mark artifacts): amber, bold
-  Primary, confirm and danger text is larger again. A disabled button
-  fades on its own, so the colors need no change for that.
+    "attention"  a main action that asks for a press (the analysis app's
+                 Preview while the figure is out of date): orange with
+                 bold dark text
+  Primary, confirm, danger and attention text is larger again. A disabled
+  button fades on its own, so the colors need no change for that.
+
+  A button's icon (an .svg file) that has a white twin in a light/ folder
+  beside it (analysis/icons/buttons) shows that twin while the text is
+  white (primary, confirm, danger) and the dark one otherwise.
 
   A button in a grid row sized 'fit' grows with its text; in a row of a
   fixed height it keeps that height, so give rows that hold buttons at
   least 26 px (30 px for a tab's main action).
 
-  EphysPipelineApp and EphysAnalysisApp give every button the
+  EphysPipelineApp and EphysFigGenApp give every button the
   ordinary look and list their colored ones in buildUI (styleButtons).
+```
+
+</details>
+
+### fitToScreen
+
+```matlab
+pos = fitToScreen(pos, opts)
+```
+
+A figure position that fits the screen it is on.
+
+Source: [pipeline/fitToScreen.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/fitToScreen.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `pos` | `(1,4) double` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Monitors` | `(:,4) double` | `reshape(groot().MonitorPositions, [], 4)` |  |
+| `Primary` | `(1,4) double` | `groot().ScreenSize` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  POS = fitToScreen(POS) shrinks POS ([x y width height], pixels, as a
+  figure's Position) to its screen less room for the title bar, menus and
+  the taskbar, then moves it so the whole window is on that screen. The
+  screen is the monitor the window overlaps most (groot's
+  MonitorPositions), so a window kept on a second monitor stays there;
+  one that overlaps none, as after that monitor was unplugged, goes to the
+  primary screen (groot's ScreenSize). A position that already fits is
+  returned unchanged. Used for a window's saved or default position, which
+  may come from a larger display or another layout.
+  Monitors=ROWS ([x y w h] each) and Primary=[x y w h] name the screens
+  instead of asking groot (the tests do).
+```
+
+</details>
+
+### copyFilesToClipboard
+
+```matlab
+copied = copyFilesToClipboard(files)
+```
+
+Put files on the Windows clipboard, as File Explorer's Copy does.
+
+Source: [pipeline/copyFilesToClipboard.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/copyFilesToClipboard.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `files` | `string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  COPIED = copyFilesToClipboard(FILES) puts the files FILES (full paths)
+  on the clipboard as a file list, ready to paste into a folder, an e-mail
+  or a chat, and returns the files the clipboard holds afterwards, read
+  back from it: the ones copied, as a column of strings. Files that are
+  not there are left out. With none left the clipboard is not touched and
+  COPIED is empty. What the clipboard held before is replaced.
+
+  MATLAB's clipboard() takes only text, and the clipboard's file list
+  needs a single-threaded apartment, which MATLAB's thread is not, so
+  Windows PowerShell (-STA) writes it through .NET's
+  System.Windows.Forms.Clipboard. The paths travel in a UTF-8 file, so any
+  character in them survives. Only .NET is used in PowerShell: no cmdlet,
+  which a PowerShell 7 module path could break.
+
+  Windows only. Errors (copyFilesToClipboard:Failed) when PowerShell
+  cannot write the clipboard.
+
+  Example
+      copied = copyFilesToClipboard(["C:\data\a_manifest.json" "C:\data\b_manifest.json"]);
+
+  See also EphysPipelineApp.onCopyManifests, clipboard.
 ```
 
 </details>
@@ -4661,6 +5415,7 @@ Source: [pipeline/run_all_tests.m](https://github.com/dstolz/ephys_analysis/blob
 | `Tag` | `(1,:) string` | `string.empty(1, 0)` |  |
 | `ExcludeTag` | `(1,:) string` | `string.empty(1, 0)` |  |
 | `ResultsCSV` | `(1,1) string` | `""` |  |
+| `DialogWatch` | `(1,1) double` | `0` | `mustBeNonnegative` |
 
 <details><summary>Help text</summary>
 
@@ -4672,11 +5427,11 @@ Source: [pipeline/run_all_tests.m](https://github.com/dstolz/ephys_analysis/blob
   run_all_tests(NAMES)     runs only the named suites (string array or
                            cellstr). A function-style suite that takes
                            sections (TestSections) can be cut down to some:
-                           "test_EphysAnalysisApp:5i,5j" runs its fixture
+                           "test_EphysFigGenApp:5i,5j" runs its fixture
                            and the sections 5i and 5j (with the ones they
                            declare they need); "5d" also selects every
                            "5d.*". Single quotes survive every shell:
-                           run_all_tests({'test_EphysAnalysisApp:5i'})
+                           run_all_tests({'test_EphysFigGenApp:5i'})
 
   Options
     Sections        sections to run in every named function-style suite
@@ -4697,10 +5452,21 @@ Source: [pipeline/run_all_tests.m](https://github.com/dstolz/ephys_analysis/blob
                     LegacySuiteTest.isExcluded(tag). CI passes none.
     ResultsCSV      file to write the results table to ("" = none),
                     written before the run's final error
+    DialogWatch     seconds a dialog may wait for an answer before the run
+                    says so (0 = never): one line in the output,
+                      [needs you] <dialog> "<window>" | asked by <fn> (<file>:<line>) | test <fn> (<file>:<line>)
+                    read by tools\Run-Tests.ps1. A dialog is waiting when
+                    the stack holds one of MATLAB's dialogs (questdlg,
+                    uiconfirm, uigetfile, ...) or uiwait / waitfor while a
+                    modal window is open. Under -batch MATLAB refuses its
+                    own blocking dialogs with an error, so there only the
+                    apps' modal windows can wait.
 
   Every app reads and writes its preferences in a temporary file for the
   whole run (AppPrefs.useTemporary), so the run never touches your own
-  and two MATLABs can run tests at once. Each failed check of a
+  and two MATLABs can run tests at once. What the readers keep of the
+  recording files they read goes to a temporary index too
+  (RecordingFileIndex.useTemporary), not this machine's. Each failed check of a
   function-style suite is a failure of its own in the report
   (LegacySuiteTest.checkFailed). The run raises an error at the end when
   any test failed, so it can drive `matlab -batch` and CI:
@@ -4762,25 +5528,37 @@ Source: [pipeline/findTestSuites.m](https://github.com/dstolz/ephys_analysis/blo
 | `r = artifactChunk(obj, chunk, chanOrder, filt, det, Fs)` | `pipeline/@EphysDataset/private` | Detect artifacts in one streaming chunk (worker body). |
 | `out = artifactRun(obj, plan, chanOrder, filt, det, Fs, run)` | `pipeline/@EphysDataset/private` | The automatic artifact detection over a streamPlan, as one list. |
 | `[score, rmsWindowMs] = artifactScore(X, method, Fs, rmsWindowMs, base)` | `pipeline/@EphysDataset/private` | The per-sample statistic an artifact detection method thresholds. |
+| `summary = artifactSummary(res, det, Fs, channelNames, files)` | `pipeline/@EphysDataset/private` | What one automatic artifact detection found, as the Artifacts tab shows it. |
 | `bg = backgroundCommand(command, logFile, exitFile, launcher, title)` | `pipeline/@EphysDataset/private` | Wrap COMMAND to run detached with output redirected to LOG. |
+| `badReferenceMode(obj, mode)` | `pipeline/@EphysDataset/private` | Error on a common reference MODE other than "none", "car" or "cmr". |
 | `X = bridgeRuns(X, on, off, N, center, ctx, w, skip)` | `pipeline/@EphysDataset/private` | Fill each run of rows with a line between its edges (plus noise). |
 | `checkProbeChannels(probeFile, nChanBin, who)` | `pipeline/@EphysDataset/private` | Warn when the probe's channel count differs from n_chan_bin. |
 | `[primary, eventId, nCopies, neighbors] = coincidentEvents(idx, amp, pos, radiusUm, jitterSamples)` | `pipeline/@EphysDataset/private` | The copies of one spike that neighboring sites detected. |
 | `[trials, info, meta] = epocBehavior(obj, store)` | `pipeline/@EphysDataset/private` | Trials of a TDT block from its epocs, shaped like readEpsychSession's. |
 | `[iv, given] = explicitIntervals(v)` | `pipeline/@EphysDataset/private` | Resolve an ArtifactIntervals option. |
+| `n = highpassPad(hpHz, Fs, tol)` | `pipeline/@EphysDataset/private` | Samples after which the zero-phase high-pass has forgotten an edge. |
+| `c = icaCopies(obj)` | `pipeline/@EphysDataset/private` | The extra copies of one chunk a denoised read holds. |
+| `[inputs, ch, fp] = icaFingerprint(obj, c, ~)` | `pipeline/@EphysDataset/private` | What decides dataset DS's ICA model. |
+| `st = icaInForce(obj)` | `pipeline/@EphysDataset/private` | The ICA state whose projection the denoised reads take, or []. |
+| `tf = icaMayApply(obj)` | `pipeline/@EphysDataset/private` | Whether the denoised reads may take an ICA projection, without fitting anything. |
+| `[st, loaded] = icaStateAtHand(obj, c, useCache)` | `pipeline/@EphysDataset/private` | Dataset DS's ICA state, held or cached, without fitting. |
 | `X = injectSpikes(X, idx, chan, tmpl, peakPos)` | `pipeline/private` | Add tmpl to column chan of X, tmpl(peakPos) landing on each idx. |
 | `makePhyFixture(dir0, fs, opts)` | `pipeline/private` | Write a small Kilosort4/phy results folder (test fixture). |
+| `file = manifestOf(target, who)` | `pipeline/private` | The manifest file of an EphysDataset, a folder or a file path. |
 | `R = mapChunks(fcn, names, opts)` | `pipeline/@EphysDataset/private` | R{i} = fcn(i) for every chunk, serially or on a process pool. |
 | `[events, info, changed] = mergeDerivedEvents(events, info, D)` | `pipeline/@EphysDataset/private` | An extract's events with the derived events marked InDataset. |
 | `r = noiseChunk(obj, chunk, chanOrder, filt, Fs, reference)` | `pipeline/@EphysDataset/private` | Per-channel noise level of one streaming chunk (worker body). |
 | `[pool, nWorkers] = parallelChunkPool(plan, nChan, maxWorkers, copies, who)` | `pipeline/@EphysDataset/private` | Process pool and in-flight cap for mapping PLAN's chunks. |
+| `[Y, W] = picardoProgress(X, m, maxiter, tol, lambda_min, ls_tries, iterFcn)` | `pipeline/private` | Picard-O (Picard's picardo.m) with a call at every iteration. |
+| `pp = plotPixels(ax)` | `pipeline/private` | The plot box of axes AX, [x y w h] in pixels. |
 | `refuseRecordingFiles(obj, targets, who)` | `pipeline/@EphysDataset/private` | Error before a writer would open one of the recording's files. |
-| `[nChanBin, fsVal, binScale, binRef] = resolveBinMeta(binFile, opts, obj, who)` | `pipeline/@EphysDataset/private` | n_chan_bin, fs, units per uV and the common reference |
+| `requireICA(obj, who)` | `pipeline/@EphysDataset/private` | Stop before a step reads the recording when its ICA denoising cannot be used. |
+| `[nChanBin, fsVal, binScale, binRef, binLocal] = resolveBinMeta(binFile, opts, obj, who)` | `pipeline/@EphysDataset/private` | n_chan_bin, fs, units per uV and the common reference |
 | `in = resolveExportInputs(obj, opts, who)` | `pipeline/@EphysDataset/private` | Input resolution for the export&lt;Format&gt; methods (exportNWB). |
 | `ok = setFileModifiedTime(file, t)` | `pipeline/private` | Set a file's modification time (best effort, via Java). |
+| `txt = setJsonMember(txt, key, value, who)` | `pipeline/private` | The text of a JSON object with one top-level member's value replaced. |
+| `setupTraceAxes(ax)` | `pipeline/private` | Axes for a trace plot or its overview strip. |
 | `[M, units] = templateConversion(folder, nC)` | `pipeline/@EphysDataset/private` | X * M puts [nS x nC] whitened Kilosort4 data in UNITS. |
-| `c = wcarCopies(obj, plan)` | `pipeline/@EphysDataset/private` | The extra copies of one chunk a weighted-CAR read holds. |
-| `X = wcarRows(obj, st, a, nWant)` | `pipeline/@EphysDataset/private` | Samples a+1..a+nWant of the recording, weighted-CAR referenced. |
 | `writeDat(ffn, data, prec)` | `pipeline/private` | Write a flat little-endian binary .dat file (split-format fixture). |
 | `[derivedFile, nExcluded] = writeExcludedProbe(probeFile, excludeCh, resultsDir, nChanBin, who)` | `pipeline/@EphysDataset/private` | Write a probe .json with excludeCh removed from the map. |
 | `writeInfoRHD(ffn, numAmp, Fs, numAux, opts)` | `pipeline/private` | Write a header-only info.rhd for the split layouts (test fixture). |
@@ -4788,6 +5566,7 @@ Source: [pipeline/findTestSuites.m](https://github.com/dstolz/ephys_analysis/blo
 | `W = writeOpenEphysLegacy(session, meta)` | `pipeline/private` | Streaming writer of an Open Ephys format session (test data). |
 | `W = writeOpenEphysNWB(session, meta)` | `pipeline/private` | Streaming writer of an Open Ephys NWB 2 session (test data). |
 | `writeQString(fid, str)` | `pipeline/private` | Qt QString: uint32 length in BYTES, then uint16 per char. |
+| `derivedFile = writeRecordedProbe(ds, probeFile, runDir, nChanBin)` | `pipeline/@EphysDataset/private` | Write the probe as the recording's channels sit on it, when channels were disabled. |
 | `writeRhdChannel(fid, nativeName, customName, nativeOrder, signalType, enabled)` | `pipeline/private` | One channel record of an RHD2000 header (test fixture). |
 | `writeRhdHeader(fid, Fs, ch, opts)` | `pipeline/private` | Write the header of an Intan RHD2000 file (test fixture). |
 | `writeSyntheticRHD(ffn, ampRaw, digRaw, Fs, spb, opts)` | `pipeline/private` | Write a valid RHD2000 file with embedded data (test fixture). |

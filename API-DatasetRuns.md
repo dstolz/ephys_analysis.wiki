@@ -1,10 +1,11 @@
-`DatasetRuns` is the run engine and cache behind the [dataset browser](API-DatasetBrowser): it runs one function over many datasets, reports progress and stops on a cancel, and keeps each dataset's value under a name. A kept value is reused while the identity of what was computed and the stamp of the dataset's outputs (`outputsStamp`) stay the same, so asking again does no I/O. `epochMatrix` keeps its parts in one, and `DatasetBrowser.forEach` runs any per-dataset code through it; a script can use one directly, given an `EphysAnalysisRunner` that has found its datasets. The browser's side is described under [`forEach`](Dataset-Browser-Scripting#foreach) and [The cache and the result file](Dataset-Browser-Scripting#the-cache-and-the-result-file).
+`DatasetRuns` is the run engine and cache behind the [dataset browser](API-DatasetBrowser): it runs one function over many datasets, reports progress and stops on a cancel, and keeps each dataset's value under a name. A kept value is reused while the identity of what was computed stays the same and, when a `StampFcn` is given, while the stamp of the dataset's outputs ([`outputsStamp`](API-Analysis-Functions#outputsstamp)) does too, so asking again does no I/O. `MaxIds` keeps the values of earlier settings beside the last ones (the browser keeps 5), so going back to them computes nothing, and `Workers=` computes the datasets on process workers. `epochMatrix` keeps its parts in one, and `DatasetBrowser.forEach` runs any per-dataset code through it; a script can use one directly, given an `EphysAnalysisRunner` that has found its datasets. The browser's side is described under [`forEach`](Dataset-Browser-Scripting#foreach) and [The cache and the result file](Dataset-Browser-Scripting#the-cache-and-the-result-file).
 
 ```matlab
 runs = DatasetRuns();
-fn = @(src) height(src.trials);                              % src: a dataset's analysis source
-[values, T] = runs.run(runner, keys, fn, Name="nTrials");    % computed: T.status "done"
-[values, T] = runs.run(runner, keys, fn, Name="nTrials");    % again: "cached", no I/O
+fn = @(src) height(src.trials);                                  % src: a dataset's analysis source
+stamp = @(key) outputsStamp(runner.Outputs(runner.index(key)));  % changes when the dataset's outputs do
+[values, T] = runs.run(runner, keys, fn, Name="nTrials", StampFcn=stamp);   % computed: T.status "done"
+[values, T] = runs.run(runner, keys, fn, Name="nTrials", StampFcn=stamp);   % again: "cached", no I/O
 ```
 
 Here `runner` is an `EphysAnalysisRunner` that has found its datasets, and `keys` are dataset keys.
@@ -39,8 +40,9 @@ Here `runner` is an `EphysAnalysisRunner` that has found its datasets, and `keys
 
 | Property | Type / default | Attributes | Description |
 | --- | --- | --- | --- |
-| `Entries` |  | SetAccess=private | struct array: name, key, idText, stamp, status ("done" \| "skipped"), message, seconds, value, created |
+| `Entries` |  | SetAccess=private | struct array: name, key, idText, stamp, status ("done" \| "skipped"), message, seconds, value, created; of one name and key, the one used last is last |
 | `Last` | `table` = `table()` | SetAccess=private | the last run's T |
+| `MaxIds` | `(1,1) double {mustBeInteger, mustBePositive}` = `1` |  | the ids (settings) kept per name and dataset; the least recently used goes first |
 | `Schema` | = `"dataset-runs"` | Constant, Hidden |  |
 | `Version` | = `2` | Constant, Hidden | 2: entries hold the outputs' stamp |
 
@@ -55,11 +57,11 @@ Here `runner` is an `EphysAnalysisRunner` that has found its datasets, and `keys
 | Method | Description |
 | --- | --- |
 | [`forget(obj, name, keys)`](#datasetrunsforget) | Drop entries: every one, NAME's, or NAME's for KEYS (empty KEYS: none). |
-| [`m = message(obj, name, key)`](#datasetrunsmessage) | The message kept with (NAME, KEY), whatever its id: why a dataset was skipped ("" for none, or when it was done). |
+| [`m = message(obj, name, key, id)`](#datasetrunsmessage) | The message kept with (NAME, KEY) and ID (without ID, the entry used last): why a dataset was skipped ("" for none, or when it was done). |
 | [`[values, T] = run(obj, source, keys, fn, opts)`](#datasetrunsrun) | FN over the datasets KEYS of SOURCE, reusing the kept values (see the class help). |
 | [`st = status(obj, name, keys, id, opts)`](#datasetrunsstatus) | Per key: "current", "skipped", "old" or "" (see the class help). |
 | [`s = toStruct(obj)`](#datasetrunstostruct) | schema, version and entries: a struct save(..., '-v7.3') holds. |
-| [`v = value(obj, name, key)`](#datasetrunsvalue) | The kept value of (NAME, KEY), whatever its id; [] when none. |
+| [`v = value(obj, name, key, id)`](#datasetrunsvalue) | The kept value of (NAME, KEY) and ID; without ID, the entry used last whatever its id; [] when none. |
 
 #### Static methods
 
@@ -74,12 +76,15 @@ Here `runner` is an `EphysAnalysisRunner` that has found its datasets, and `keys
 | Method | Access | Description |
 | --- | --- | --- |
 | `cancelAt(obj, T, idx, ME)` | private | Mark the datasets IDX (rows of T; IDX(1) the one canceled at) canceled, keep T, raise DatasetRuns:Canceled. |
-| `res = computeRemote(load, fn, nIn, row, releaseFcn)` | Hidden, Static | computeOne on a process worker (run's Workers): FN's CHECK does nothing there. |
+| `res = computeRemote(load, fn, nIn, row)` | Hidden, Static | computeOne on a process worker (run's Workers): FN's CHECK does nothing there; the source is released with the default. |
 | `[T, values] = computeTodo(obj, T, values, todo, stamps, job, ctx)` | private | The datasets TODO (rows of T) on process workers (run's Workers), else here. |
+| `dropBefore(obj, name, key, txt, stamp, useStamp)` | private | Before (NAME, KEY) is computed for id TXT: drop its entry of that id, those of another stamp, and with MaxIds 1 every one. |
 | `E = emptyEntries()` | private, Static |  |
-| `e = entryIndex(obj, name, key)` | private |  |
+| `e = entryIndex(obj, name, key, txt)` | private | The entry of (NAME, KEY) and id text TXT; without TXT, the one used last whatever its id ([] = none). |
 | `[T, values, canceled] = settle(obj, T, values, j, res, stamp, ctx)` | private | Take dataset J's computeOne result RES: its row of T, its value, its entry, its log line. |
 | `store(obj, name, key, txt, stamp, status, message, seconds, value)` | private |  |
+| `touch(obj, e)` | private | Entry E was used: it goes last (with MaxIds above 1 the first of its name and key goes first). |
+| `trim(obj)` | private | At most MaxIds entries per name and key: the ones used least recently (first) go. |
 
 #### Method details
 
@@ -110,6 +115,13 @@ Source: [analysis/DatasetRuns.m](https://github.com/dstolz/ephys_analysis/blob/m
 
   epochMatrix keeps its parts here, and DatasetBrowser.forEach keeps
   any per-dataset code's results.
+
+  MaxIds (default 1) is how many identities (settings) are kept per
+  name and dataset: with 1, a new id replaces the entry; with more,
+  the entries of earlier ids stay (switching back to them computes
+  nothing) and the one used least recently goes once there are more.
+  An entry of another stamp (the outputs changed) is dropped when the
+  dataset is computed, whatever its id.
 
   [VALUES, T] = run(R, SOURCE, KEYS, FN, Name=Value)
     SOURCE   an EphysAnalysisRunner that has found its datasets (each
@@ -160,10 +172,17 @@ Source: [analysis/DatasetRuns.m](https://github.com/dstolz/ephys_analysis/blob/m
                  (e.g. "selectUnits:NoUnits"): such a dataset is kept
                  as "skipped" with the message, and reported so
                  without I/O while the id and the stamp hold
-    ReleaseFcn   ReleaseFcn(SRC) after each dataset computed (not one
-                 reused): the default clears SRC.outputs' cache
+    ReleaseFcn   ReleaseFcn(SRC) after each dataset computed here (not
+                 one reused): the default clears SRC.outputs' cache
                  (DatasetOutputs.clearCache), so one dataset's signals
-                 are held at a time; [] = none
+                 are held at a time; [] = none. A dataset computed on
+                 a worker is always released with the default (its
+                 source is the worker's own)
+    LocalFcn     TF = LocalFcn(key), with Workers: true computes the
+                 dataset here, not on a worker (e.g. its data are in
+                 memory here: DatasetCache). Called once per dataset to
+                 compute, in KEYS' order, before any goes to the
+                 workers; [] (default) = none here
     Workers      0 (default): compute here, one dataset after the
                  other. N >= 1: when two or more datasets are to be
                  computed, compute up to N at once on process workers
@@ -172,8 +191,9 @@ Source: [analysis/DatasetRuns.m](https://github.com/dstolz/ephys_analysis/blob/m
                  "Processes"; it stays open until its idle timeout).
                  The stamps, the kept entries and the reports stay
                  here; a worker loads the dataset's source itself
-                 (loadAnalysisSource of the runner's outputs, whose
-                 cache is cleared first; or SOURCE(key)), runs FN with
+                 (loadAnalysisSource of the runner's outputs, sent
+                 without the data their cache holds here, which stay;
+                 or SOURCE(key)), runs FN with
                  a CHECK that does nothing, and releases the source.
                  FN, SOURCE (a function) and what they capture are
                  copied to the workers: a handle they capture is a copy
@@ -183,7 +203,8 @@ Source: [analysis/DatasetRuns.m](https://github.com/dstolz/ephys_analysis/blob/m
                  toolbox, or when no process pool can be had, the
                  datasets are computed here with the warning
                  DatasetRuns:Serial. On a worker Workers is ignored
-  A dataset's kept entry is dropped before the dataset is computed, so
+  A dataset's kept entry (of this id, and with MaxIds 1 of any id) is
+  dropped before the dataset is computed, so
   whatever happens next never leaves an old value behind. Any error
   but a skip leaves no entry: the dataset is "error", with the
   warning DatasetRuns:DatasetFailed, and is tried again next run (an
@@ -197,12 +218,14 @@ Source: [analysis/DatasetRuns.m](https://github.com/dstolz/ephys_analysis/blob/m
   Other methods
     ST = status(R, NAME, KEYS, ID, Stamps=)   per key: "current" (a
                  "done" entry of that id), "skipped" (a "skipped"
-                 one), "old" (an entry of another id, or, with Stamps
-                 (text, one per key), of another stamp) or "" (none)
-    V = value(R, NAME, KEY)   the kept value ([] when none)
-    M = message(R, NAME, KEY)   the kept message: why a skipped
+                 one), "old" (only entries of other ids, or, with
+                 Stamps (text, one per key), of another stamp) or ""
+                 (none)
+    V = value(R, NAME, KEY, ID)   the kept value of that id ([] when
+                 none); without ID, the entry used last, whatever its id
+    M = message(R, NAME, KEY, ID)   the kept message: why a skipped
                  dataset was skipped ("" when none, or when it was
-                 done)
+                 done); ID as for value
     forget(R), forget(R, NAME), forget(R, NAME, KEYS)   drop entries
                  (every one, NAME's, NAME's of KEYS; empty KEYS drops
                  nothing)
@@ -284,10 +307,10 @@ The canonical text of an id: jsonencode, non-finite numbers as strings.
 ##### DatasetRuns.message
 
 ```matlab
-m = message(obj, name, key)
+m = message(obj, name, key, id)
 ```
 
-The message kept with (NAME, KEY), whatever its id: why a dataset was skipped ("" for none, or when it was done).
+The message kept with (NAME, KEY) and ID (without ID, the entry used last): why a dataset was skipped ("" for none, or when it was done).
 
 ##### DatasetRuns.run
 
@@ -316,6 +339,7 @@ FN over the datasets KEYS of SOURCE, reusing the kept values (see the class help
 | `ReleaseFcn` |  | `@releaseOutputs` |  |
 | `StampFcn` |  | `[]` |  |
 | `Workers` | `(1,1) double` | `0` | `mustBeInteger, mustBeNonnegative` |
+| `LocalFcn` |  | `[]` |  |
 
 ##### DatasetRuns.status
 
@@ -355,7 +379,7 @@ schema, version and entries: a struct save(..., '-v7.3') holds.
 ##### DatasetRuns.value
 
 ```matlab
-v = value(obj, name, key)
+v = value(obj, name, key, id)
 ```
 
-The kept value of (NAME, KEY), whatever its id; [] when none.
+The kept value of (NAME, KEY) and ID; without ID, the entry used last whatever its id; [] when none.

@@ -10,6 +10,7 @@ The standalone functions of the analysis module in [`analysis/`](https://github.
 - [Reference](#reference)
   - [loadAnalysisSource](#loadanalysissource)
   - [outputTags](#outputtags)
+  - [outputVariables](#outputvariables)
   - [outputsStamp](#outputsstamp)
   - [eventRef](#eventref)
   - [resolveEvents](#resolveevents)
@@ -28,6 +29,8 @@ The standalone functions of the analysis module in [`analysis/`](https://github.
   - [unitWaveforms](#unitwaveforms)
   - [probeOrder](#probeorder)
   - [groupDetected](#groupdetected)
+  - [parseNumbers](#parsenumbers)
+  - [numbersText](#numberstext)
   - [readUnitMapping](#readunitmapping)
   - [writeUnitMapping](#writeunitmapping)
   - [spikePSTH](#spikepsth)
@@ -41,6 +44,9 @@ The standalone functions of the analysis module in [`analysis/`](https://github.
   - [firstSpikeLatency](#firstspikelatency)
   - [responseOnset](#responseonset)
   - [latencyMethodText](#latencymethodtext)
+  - [trialMeasure](#trialmeasure)
+  - [trialMeasureLabel](#trialmeasurelabel)
+  - [trialStatsText](#trialstatstext)
   - [responseEpochs](#responseepochs)
   - [responseStats](#responsestats)
   - [pAdjust](#padjust)
@@ -59,6 +65,10 @@ The standalone functions of the analysis module in [`analysis/`](https://github.
   - [chronuxSpikeSpecgram](#chronuxspikespecgram)
   - [chronuxUnitCoherence](#chronuxunitcoherence)
   - [chronuxSpikeField](#chronuxspikefield)
+  - [chronuxNormalize](#chronuxnormalize)
+  - [phaseCoherence](#phasecoherence)
+  - [rippleStimuli](#ripplestimuli)
+  - [rippleStrf](#ripplestrf)
   - [epochMatrix](#epochmatrix)
   - [epochMatrixSettings](#epochmatrixsettings)
   - [epochMatrixLabels](#epochmatrixlabels)
@@ -83,11 +93,16 @@ The standalone functions of the analysis module in [`analysis/`](https://github.
   - [figurePanelRegistry](#figurepanelregistry)
   - [figurePanelLayers](#figurepanellayers)
   - [figureCompute](#figurecompute)
+  - [figureDataSpec](#figuredataspec)
   - [figureChronuxSettings](#figurechronuxsettings)
   - [figureAurocCalls](#figureauroccalls)
   - [renderFigure](#renderfigure)
   - [figureCaption](#figurecaption)
   - [figureOutputName](#figureoutputname)
+  - [figureLabelVariables](#figurelabelvariables)
+  - [figureNeighbors](#figureneighbors)
+  - [figureRectConvert](#figurerectconvert)
+  - [figureAlign](#figurealign)
   - [figureProbeTiles](#figureprobetiles)
   - [figureProbeCompute](#figureprobecompute)
   - [renderProbeFigure](#renderprobefigure)
@@ -120,10 +135,12 @@ The standalone functions of the analysis module in [`analysis/`](https://github.
   - [renderChronux](#renderchronux)
   - [blueWhiteRed](#bluewhitered)
   - [namedColor](#namedcolor)
+  - [colorLimits](#colorlimits)
   - [newExportFigure](#newexportfigure)
   - [drawExportPage](#drawexportpage)
   - [exportFigure](#exportfigure)
   - [figureFileName](#figurefilename)
+  - [figureFileTokens](#figurefiletokens)
   - [newAnalysisReport](#newanalysisreport)
   - [addReportDataset](#addreportdataset)
   - [addReportSection](#addreportsection)
@@ -133,6 +150,8 @@ The standalone functions of the analysis module in [`analysis/`](https://github.
   - [reportPdfPage](#reportpdfpage)
   - [writeHtmlReport](#writehtmlreport)
   - [writePdfReport](#writepdfreport)
+  - [buttonIcon](#buttonicon)
+  - [toolboxAvailable](#toolboxavailable)
 - [Private helpers](#private-helpers-1)
 
 <!-- /toc -->
@@ -147,7 +166,7 @@ spec = cfg.figureFor("unit_card");                   % the figure with every "de
 T = figureObservations(src, spec);                   % what it is drawn for: units, channels or the dataset
 F = figureCompute(src, spec, Observation=T(1, :));   % every panel's layers; no graphics
 fig = newExportFigure(cfg.Export, F, spec);
-renderFigure(F, spec, fig);                          % the panels on their grid, one legend
+renderFigure(F, spec, fig);                          % the panels at their places on the page
 exportFigure(fig, fullfile(folder, "unit_card_su12"), Format=["png" "svg"]);
 ```
 
@@ -168,33 +187,37 @@ The compute functions are pure: no file I/O and no graphics. The renderers only 
 
 | Group | Functions | What for |
 | --- | --- | --- |
-| Loading | `loadAnalysisSource`, `outputTags`, `outputsStamp` | what one dataset offers (events, paired trials, rate and duration, which signals, spikes and units exist) without its bulk data; its tags; a stamp that changes when its outputs do |
+| Loading | `loadAnalysisSource`, `outputTags`, `outputVariables`, `outputsStamp` | what one dataset offers (events, paired trials, rate and duration, which signals, spikes and units exist) without its bulk data; its tags and recorded variables; a stamp that changes when its outputs do |
 | Events, trial selection and epochs | `eventRef`, `resolveEvents`, `eventRefLabel`, `trialSelection`, `selectTrials`, `epochWindow`, `epochTable`, `epochSpikes` | the three alignment settings (`eventRef`, `epochWindow`, `trialSelection` each return a complete, checked struct from defaults, a struct and name-value options), the table of epochs they produce, and the spikes inside each |
 | Raster event marks | `epochEvents`, `eventMarkRef`, `rasterMarkLabels`, `rasterMarkLooks` | the digital-line events inside each epoch, drawn as marks on a raster |
-| Units and channels | `selectUnits`, `selectChannels`, `unitWaveforms`, `probeOrder`, `groupDetected` | spike trains of sorted units or detection channels, optionally only those meeting the quality criteria or responding to the event; one derived signal (LFP / MUA / SPIKE / AUX), some or all channels; each unit's waveform; probe order; which detection channels hold one neuron's spikes |
+| Units and channels | `selectUnits`, `selectChannels`, `unitWaveforms`, `probeOrder`, `groupDetected` | spike trains of sorted units (by class: `su`, `mua`, ...) or detection channels, optionally only those meeting the quality criteria or responding to the event; one derived signal (LFP / MUA / SPIKE / AUX), some or all channels, at a lower rate (`Rate=`) or through a filter (`Filter=`); each unit's waveform; probe order; which detection channels hold one neuron's spikes |
+| Lists of numbers as typed | `parseNumbers`, `numbersText` | channels, shanks or ids typed as `"1:4 7"`, and back |
 | Unit mapping across datasets | `readUnitMapping`, `writeUnitMapping` | the CSV that says which unit is the same cell in each dataset, for a session figure |
 | Compute | `spikePSTH`, `firingRate`, `tuningCurve`, `evokedPotential`, `unitCorrelation`, `unitSummary`, `probeMapValues` | the result structs the renderers draw. `spikePSTH` is not called `psth` so it does not shadow Chronux's |
 | Latency and onset | `eventLatency`, `firstSpikeLatency`, `responseOnset`, `latencyMethodText` | each epoch's latency to an event, first-spike latencies by three rules, a unit's response onset by CUSUM |
+| Trial measures | `trialMeasure`, `trialMeasureLabel`, `trialStatsText` | one number per trial from its events or parameters (a delay, a duration, a count), what the trial panels draw, and their statistics in words; [`TrialDataExport`](API-TrialDataExport) puts the values in a table |
 | Response tests and auROC | `responseEpochs`, `responseStats`, `pAdjust`, `aurocCurves`, `aurocCall` | per unit: does it respond to the event (`signrank`), is the response tuned to a trial parameter (`kruskalwallis`), p values adjusted over the units (Benjamini-Hochberg, Holm, Bonferroni); the auROC of each unit's firing against its baseline over time, and which units are modulated up or down (the 95% CI cutoff of Macedo-Lima et al. 2024, a fixed threshold or a per-unit test). The tests need the Statistics and Machine Learning Toolbox |
 | Population analysis | `populationAnalysis`, `populationSummary`, `renderPopulation`, `writePopulation` | every unit of every dataset of an analysis config in one table (PSTH, response tests, auROC called over the whole family with one pooled cutoff, tuning, quality metrics), summed up by subject, dataset, class, shank, depth or test outcome; its figures and CSV / JSON files |
-| Chronux analyses | `chronuxSettings`, `chronuxTimeBase`, `chronuxSpectrum`, `chronuxSpecgram`, `chronuxCoherence`, `chronuxSpikeSpectrum`, `chronuxSpikeSpecgram`, `chronuxUnitCoherence`, `chronuxSpikeField` | multitaper spectra, spectrograms and coherence of signals and spike trains with Chronux, straight from the extracts and units (the spectral panels of a figure) |
+| Chronux analyses and phase coherence | `chronuxSettings`, `chronuxTimeBase`, `chronuxSpectrum`, `chronuxSpecgram`, `chronuxCoherence`, `chronuxSpikeSpectrum`, `chronuxSpikeSpecgram`, `chronuxUnitCoherence`, `chronuxSpikeField`, `chronuxNormalize`, `phaseCoherence` | multitaper spectra, spectrograms and coherence of signals and spike trains with Chronux, straight from the extracts and units (the spectral panels of a figure); a spectrogram against its baseline; the inter-trial phase coherence (ITPC) of a signal, which needs no Chronux |
+| Spectrotemporal receptive fields | `rippleStimuli`, `rippleStrf` | which TORC or dynamic moving ripple each epoch presented (stimgen's records), and a unit's STRF from them (the STRF panel) |
 | Dataset browser: epochs of every dataset | `epochMatrix`, `epochMatrixSettings`, `epochMatrixLabels`, `epochMatrixNormalize`, `epochMatrixRaster` | every dataset's units or channels around an event in one matrix, `data(row, time, group)`, and its settings, labels, normalization and trial rasters ([`DatasetBrowser`](API-DatasetBrowser)) |
-| Dataset browser: whole sessions | `sessionData` | one dataset on its own clock, not cut into epochs |
-| Toolbox connectors | `epochMatrixFieldTrip`, `sessionDataFieldTrip`, `epochMatrixMTRF`, `sessionDataMTRF`, `sessionDataNeuroGLM`, `laminarColumns`, `epochMatrixCSD`, `sessionDataCSD`, `icsdEstimate`, `kcsdEstimate` | the browser's epochs and sessions as the inputs of FieldTrip, the mTRF-Toolbox, neuroGLM and the current source density estimators ([`FieldTripExport`](API-FieldTripExport), [`mTRFExport`](API-mTRFExport), [`NeuroGLMExport`](API-NeuroGLMExport)) |
-| Figures | `figureObservations`, `figureSkipReason`, `figureEpochs`, `figurePanelRegistry`, `figurePanelLayers`, `figureCompute`, `figureChronuxSettings`, `figureAurocCalls`, `renderFigure`, `figureCaption`, `figureOutputName` | a figure's observations, why it cannot be drawn on a dataset, its computed layers and its drawing, caption and file names |
+| Dataset browser: whole sessions | `sessionData` | one dataset on its own clock, not cut into epochs (the browser's **Raw Data**) |
+| Toolbox connectors | `epochMatrixFieldTrip`, `sessionDataFieldTrip`, `epochMatrixMTRF`, `sessionDataMTRF`, `sessionDataNeuroGLM`, `splitTrials`, `laminarColumns`, `epochMatrixCSD`, `sessionDataCSD`, `icsdEstimate`, `kcsdEstimate` | the browser's epochs and sessions as the inputs of FieldTrip, the mTRF-Toolbox, neuroGLM and the current source density estimators ([`FieldTripExport`](API-FieldTripExport), [`mTRFExport`](API-mTRFExport), [`NeuroGLMExport`](API-NeuroGLMExport)); cross-validation folds in blocks of consecutive trials |
+| Figures | `figureObservations`, `figureSkipReason`, `figureSkipRemedy`, `figureEpochs`, `figurePanelRegistry`, `figurePanelLayers`, `figureCompute`, `figureDataSpec`, `figureChronuxSettings`, `figureAurocCalls`, `renderFigure`, `figureCaption`, `figureOutputName`, `figureLabelVariables` | a figure's observations, why it cannot be drawn on a dataset and what to do about it, its computed layers and its drawing, caption, file names and the variables its labels may use (`{Line}`, `{probeDepth}`) |
+| Panel places | `figureNeighbors`, `figureRectConvert`, `figureAlign` | how the panels' rects lie on the page, a place in other units (0-1, %, cm, in, px), and lining panels up or spacing them evenly |
 | Probe figures, shared y ranges | `figureProbeTiles`, `figureProbeCompute`, `renderProbeFigure`, `figureBatchPanels`, `figureYExtents`, `figureBatchYLim` | a figure laid out on the probe; the y range every observation of a run shares |
 | Session figures (across datasets) | `sessionTable`, `figureSessionObservations`, `figureSessionSkipReason`, `figureSessionSpec`, `figureSessionCompute`, `combineSessions`, `writeAnalysisData` | a figure drawn once over several datasets, and the data file it can write |
 | Figure settings, sizes and pages | `figureSettingParts`, `figureSettingItems`, `figureRoleSettings`, `copyFigureSettings`, `figureLookToDesign`, `figureExportSize`, `figureSizePresets`, `figureSizeParse`, `figureSizeText`, `figureSizeConvert`, `pageItems`, `reportPageLayout` | the settings that copy from one figure to others (or into a [design](API-PlotDesign)), and the page a figure is exported on |
-| Renderers and colors | `renderHeatmap`, `renderProbeMap`, `renderCorrMap`, `renderWaveforms`, `renderChronux`, `blueWhiteRed`, `namedColor` | draw into an axes, figure, uifigure, panel, tab or layout; the diverging colormap; a color name as RGB |
-| Figure export and reports | `newExportFigure`, `drawExportPage`, `exportFigure`, `figureFileName`, `newAnalysisReport`, `addReportDataset`, `addReportSection`, `addReportFigure`, `reportSummaryTables`, `reportImage`, `reportPdfPage`, `writeHtmlReport`, `writePdfReport` | figure files (PNG, EPS, SVG, PDF) named from `{Token}` patterns, and one self-contained HTML report or one multi-page PDF report, joined from the pages the run drew (MATLAB's own PDFBox; no Report Generator) |
+| Renderers and colors | `renderHeatmap`, `renderProbeMap`, `renderCorrMap`, `renderWaveforms`, `renderChronux`, `blueWhiteRed`, `namedColor`, `colorLimits` | draw into an axes, figure, uifigure, panel, tab or layout; the diverging colormap; a color name as RGB; a map's color limits, fixed or from the data drawn |
+| Figure export and reports | `newExportFigure`, `drawExportPage`, `exportFigure`, `figureFileName`, `figureFileTokens`, `newAnalysisReport`, `addReportDataset`, `addReportSection`, `addReportFigure`, `reportSummaryTables`, `reportImage`, `reportPdfPage`, `writeHtmlReport`, `writePdfReport` | figure files (PNG, EPS, SVG, PDF) named from `{Token}` patterns, and one self-contained HTML report or one multi-page PDF report, joined from the pages the run drew (MATLAB's own PDFBox; no Report Generator) |
 
-Which panel types exist, and what each accepts, is `EphysAnalysisConfig.panelTypes()` ([API: EphysAnalysisConfig](API-EphysAnalysisConfig#sections)).
+Which panel types exist, and what each accepts, is `EphysAnalysisConfig.panelTypes()` ([API: EphysAnalysisConfig](API-EphysAnalysisConfig#sections)). `buttonIcon`, the last in the reference, only finds the apps' button icons.
 
-Classes beside these functions have pages of their own: [`PlotDesign`](API-PlotDesign), [`FigureTemplate`](API-FigureTemplate), [`DatasetFavorites`](API-DatasetFavorites), [`DatasetNotes`](API-DatasetNotes), [`DatasetBrowser`](API-DatasetBrowser) and [`DatasetRuns`](API-DatasetRuns). Two more are not in the reference below: [`PlotAesthetics`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/PlotAesthetics.m) (the rules, role, group, property and value, that recolor or restyle what a renderer drew; the user's rules are preferences per panel type, a figure's own are its `aesthetics` field) and [`PlotAestheticsDialog`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/PlotAestheticsDialog.m) (the window that a right-click on a drawn plot, **Edit aesthetics...**, opens). `help PlotAesthetics` lists their methods.
+Classes beside these functions have pages of their own: [`PlotDesign`](API-PlotDesign), [`FigureTemplate`](API-FigureTemplate), [`TrialDataExport`](API-TrialDataExport), [`DatasetFavorites`](API-DatasetFavorites), [`DatasetNotes`](API-DatasetNotes), [`DatasetBrowser`](API-DatasetBrowser) and [`DatasetRuns`](API-DatasetRuns). Two more are not in the reference below: [`PlotAesthetics`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/PlotAesthetics.m) (the rules, role, group, property and value, that recolor or restyle what a renderer drew; the user's rules are preferences per panel type, a figure's own are its `aesthetics` field) and [`PlotAestheticsDialog`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/PlotAestheticsDialog.m) (the window that a right-click on a drawn plot, **Edit aesthetics...**, opens). `help PlotAesthetics` lists their methods.
 
 ## Notes on individual functions
 
-**`exportFigure`** wants a classic figure (`newExportFigure` makes an invisible one of the export size; a grid page grows taller when its rows need it). In R2025a a uifigure exports alike; earlier releases raise `exportFigure:UIFigure`. PNG bytes differ from run to run, so the tests compare figures pixel by pixel.
+**`exportFigure`** wants a classic figure (`newExportFigure` makes an invisible one of the export size; a page grows taller when its panels need it). In R2025a a uifigure exports alike; earlier releases raise `exportFigure:UIFigure`. PNG bytes differ from run to run, so compare two exports pixel by pixel, not byte by byte.
 
 **`epochTable`** marks an epoch `complete` only when its window lies inside the recording and, for a `"between"` window, it has its stop event. With a restrictive selection in recording scope, events outside the kept trials are dropped. Epochs that touch an artifact period are dropped by default.
 
@@ -206,9 +229,7 @@ Classes beside these functions have pages of their own: [`PlotDesign`](API-PlotD
 
 ## Private helpers
 
-`analysis/private/` holds the binning, smoothing and SEM helpers the compute functions share (`binCounts`, `countBelow`, `gaussianSmooth`, `semOf`, `epochSamples`, `pickEvents`, `groupsFor`, `aucOf`, `isAuroc`), the panel types' own `compute<Type>Panel` and `draw<Type>Panel` functions, the drawing helpers the renderers share (`renderLayout`, `rasterInto`, `waveformInset`, `styleAxes`, `tileTicks`, `groupColors`, `groupPalette`, `probeSites`, `siteLabels`, `unitLabels`, `shortUnitLabels`, and `tagPart`, which names every part drawn for the aesthetics editor), the report helpers (`reportGroups`, `reportSheets`, `htmlEscape`, `htmlTable`, `svgText`, `relativePath`) and `makeAnalysisFixture`, the test fixture. They are listed at the end of the reference; they are not part of the public API.
-
-Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_EphysAnalysisEpochs.m) (events, selection, epochs, the response and auROC unit selections), [`test_EphysAnalysisCompute.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_EphysAnalysisCompute.m) (compute, render), [`test_EphysAnalysisFigures.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_EphysAnalysisFigures.m) (figures), [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_EphysAnalysisRunner.m) (export, reports), [`test_EpochMatrix.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_EpochMatrix.m), [`test_ChronuxAnalysis.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_ChronuxAnalysis.m), [`test_ResponseStats.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_ResponseStats.m), [`test_Auroc.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_Auroc.m), [`test_PopulationAnalysis.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_PopulationAnalysis.m) and [`test_PlotAesthetics.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_PlotAesthetics.m).
+`analysis/private/` holds the helpers the public functions share: binning, smoothing and SEM, the panel types' own `compute<Type>Panel` and `draw<Type>Panel` functions, the drawing helpers the renderers share, and the report's HTML helpers. MATLAB lets only the files of `analysis/` call them, so a script cannot; they are listed at the end of the reference for reading, and they are not part of the public API.
 
 ## Reference
 
@@ -217,6 +238,7 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | **Loading** | |
 | [`loadAnalysisSource`](#loadanalysissource) | What one dataset offers for analysis, without its bulk data. |
 | [`outputTags`](#outputtags) | A dataset's tags from its manifest, without loading a source. |
+| [`outputVariables`](#outputvariables) | A dataset's variables from its manifest, without loading a source. |
 | [`outputsStamp`](#outputsstamp) | Text that changes when a dataset's outputs change: the names, sizes and times of its files. |
 | **Events, trial selection and epochs** | |
 | [`eventRef`](#eventref) | Which digital-line event each epoch is aligned to. |
@@ -238,6 +260,9 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | [`unitWaveforms`](#unitwaveforms) | Each unit's spike waveform on its peak channel, for a plot's waveform boxes. |
 | [`probeOrder`](#probeorder) | Row order of N units or channels from the probe: shank, then depth. |
 | [`groupDetected`](#groupdetected) | Which detection channels hold the spikes of one neuron. |
+| **Lists of numbers as typed (channels, shanks, ids)** | |
+| [`parseNumbers`](#parsenumbers) | Numbers typed in a field: "1:4", "1 3", "[-1 -0.5]", "1, 2", "1:2:7" (blank = []); never eval. |
+| [`numbersText`](#numberstext) | Numbers as a field shows them: each run of 3 or more whole numbers as "a:b" ("1:16 33:48", "1:4 7"), the rest "1 3"; "" for none. |
 | **Unit mapping across datasets** | |
 | [`readUnitMapping`](#readunitmapping) | Read a unit-mapping CSV: which unit is the same cell in each dataset. |
 | [`writeUnitMapping`](#writeunitmapping) | Write a unit-mapping table as the CSV readUnitMapping reads. |
@@ -254,6 +279,10 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | [`firstSpikeLatency`](#firstspikelatency) | Each epoch's first-spike latency from a spikePSTH result's raster rows, by one of three rules. |
 | [`responseOnset`](#responseonset) | A unit's response onset from its PSTH by CUSUM: when its rate departs from the baseline and stays there. |
 | [`latencyMethodText`](#latencymethodtext) | A figure's latency block in words: how its first-spike latencies or its response onset are found. |
+| **Trial measures** | |
+| [`trialMeasure`](#trialmeasure) | One number per trial (or per event) from a trial's events or parameters. |
+| [`trialMeasureLabel`](#trialmeasurelabel) | A trial measure in words, e.g. "Stim onset → Platform offset (ms)". |
+| [`trialStatsText`](#trialstatstext) | A figure's trial panels' statistics in words: one line per panel, for a caption or a report. |
 | **Response tests and auROC** | |
 | [`responseEpochs`](#responseepochs) | The epochs of a response test: one fixed window holding its baseline and response windows. |
 | [`responseStats`](#responsestats) | Per unit: does it respond to the event, and is the response tuned to a trial parameter? |
@@ -275,6 +304,11 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | [`chronuxSpikeSpecgram`](#chronuxspikespecgram) | Multitaper spectrograms of spike trains over aligned trials (Chronux mtspectrumpt, window by window). |
 | [`chronuxUnitCoherence`](#chronuxunitcoherence) | Coherence between pairs of spike trains (Chronux coherencypt). |
 | [`chronuxSpikeField`](#chronuxspikefield) | Spike-field coherence of spike trains with a signal's channel (Chronux coherencycpt, cohgramcpt). |
+| [`chronuxNormalize`](#chronuxnormalize) | A spectrogram against its baseline, frequency by frequency. |
+| [`phaseCoherence`](#phasecoherence) | Inter-trial phase coherence (ITPC) of a signal's channels: how alike each frequency's phase is from trial to trial. |
+| **Spectrotemporal receptive fields (TORC, DMR)** | |
+| [`rippleStimuli`](#ripplestimuli) | Which TORC or DMR each epoch presented: its stimgen generation record. |
+| [`rippleStrf`](#ripplestrf) | Spectrotemporal receptive fields from responses to TORCs or dynamic moving ripples. |
 | **Dataset browser: epochs of every dataset** | |
 | [`epochMatrix`](#epochmatrix) | Every dataset's units or channels around an event, in one matrix: data(row, time, group). |
 | [`epochMatrixSettings`](#epochmatrixsettings) | The settings of epochMatrix: defaults, overlay, checks, and the cache identity. |
@@ -304,11 +338,17 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | [`figurePanelRegistry`](#figurepanelregistry) | How each figure panel type is computed and drawn. |
 | [`figurePanelLayers`](#figurepanellayers) | A figure panel's layer results before compute: one per layer of the spec, in order. |
 | [`figureCompute`](#figurecompute) | Compute one figure for one observation of one dataset: every panel's layers, no graphics. |
+| [`figureDataSpec`](#figuredataspec) | A figure spec without what only its drawing reads: what figureCompute's results depend on. |
 | [`figureChronuxSettings`](#figurechronuxsettings) | The Chronux settings of a spectral figure panel, from its options, checked. |
 | [`figureAurocCalls`](#figureauroccalls) | The auROC result of a computed figure, for its caption: how it was made and the calls. |
-| [`renderFigure`](#renderfigure) | Draw one computed figure: its panels laid out on its grid, with one legend and the figure's title. |
+| [`renderFigure`](#renderfigure) | Draw one computed figure: its panels at their places on the page, with one legend and the figure's title. |
 | [`figureCaption`](#figurecaption) | One sentence saying what a figure shows over a dataset's observations. |
 | [`figureOutputName`](#figureoutputname) | The file name (no extension) of one observation of an exported figure. |
+| [`figureLabelVariables`](#figurelabelvariables) | The variables a figure's text may name, such as {Line} or {Response}: what each means, and its value for one figure. |
+| **Panel places (free placement)** | |
+| [`figureNeighbors`](#figureneighbors) | How a figure's panel rects lie to one another: shared extents, gaps, and which touch which. |
+| [`figureRectConvert`](#figurerectconvert) | Places on a figure's page from one unit to another: 0-1 of the page, %, cm, in or px. |
+| [`figureAlign`](#figurealign) | Line up some of a figure's panels, or space them evenly: by their boxes, their axes, or their axes with their labels (pure). |
 | **Probe figures** | |
 | [`figureProbeTiles`](#figureprobetiles) | The tiles of a probe figure on one dataset: its units or channels at their sites on the probe. |
 | [`figureProbeCompute`](#figureprobecompute) | Compute a probe figure on one dataset: the whole figure for every tile laid out on the probe, no graphics. |
@@ -347,11 +387,13 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | [`renderChronux`](#renderchronux) | Draw a Chronux analysis (the analysis app's Chronux tab). |
 | [`blueWhiteRed`](#bluewhitered) | Diverging colormap: blue through white to red. |
 | [`namedColor`](#namedcolor) | The RGB row of a color name or #RRGGBB code; an error for anything else. |
+| [`colorLimits`](#colorlimits) | A map's color limits: fixed numbers, or ends taken from the data drawn (min, max, a percentage of either). |
 | **Figure export and reports** | |
 | [`newExportFigure`](#newexportfigure) | An invisible classic figure of the export size, to render into. |
 | [`drawExportPage`](#drawexportpage) | Draw one page and write what a run needs of it: figure files, the HTML image, the PDF page. |
 | [`exportFigure`](#exportfigure) | Write a figure as PNG, EPS, SVG and / or PDF. |
 | [`figureFileName`](#figurefilename) | Fill the {Token} placeholders of a file-name or folder pattern. |
+| [`figureFileTokens`](#figurefiletokens) | The tokens an export pattern may name, such as {Name} or {Plot}: what each means. |
 | [`newAnalysisReport`](#newanalysisreport) | An empty report to collect datasets and figures into. |
 | [`addReportDataset`](#addreportdataset) | Start a dataset's section of a report. |
 | [`addReportSection`](#addreportsection) | Start a section of a report that is not one dataset's (e.g. "Across sessions"). |
@@ -361,6 +403,9 @@ Tested by [`test_EphysAnalysisEpochs.m`](https://github.com/dstolz/ephys_analysi
 | [`reportPdfPage`](#reportpdfpage) | One drawn page as the PDF report holds it: a vector PDF file. |
 | [`writeHtmlReport`](#writehtmlreport) | Write a report as one self-contained HTML file. |
 | [`writePdfReport`](#writepdfreport) | Write a report as one multi-page PDF. |
+| **App helpers** | |
+| [`buttonIcon`](#buttonicon) | The file of a button's or a section header's icon: analysis/icons/buttons/&lt;NAME&gt;.svg. |
+| [`toolboxAvailable`](#toolboxavailable) | Whether a MathWorks toolbox is installed and licensed. |
 
 ### loadAnalysisSource
 
@@ -423,6 +468,13 @@ Source: [analysis/loadAnalysisSource.m](https://github.com/dstolz/ephys_analysis
     tags              the dataset's tags (the manifest's tags, TagSet): a
                       1 x N cellstr, sorted, lowercase; {} when none or
                       without a manifest
+    variables         the dataset's variables (the manifest's variables,
+                      DatasetVariables.values): a struct with a field per
+                      variable holding its value, S.probeDepth = 1200;
+                      struct() when none
+    variableInfo      table, a row per variable: Name, Label, Value (a
+                      cell), Units, Description, Created, Updated
+                      (DatasetVariables.info); no rows when none
     invertedLines     lines whose polarity was inverted
     lines             table: Line, Count, MeanDurationSec, First, Last,
                       Inverted, Derived (a derived event's description,
@@ -485,6 +537,40 @@ Source: [analysis/outputTags.m](https://github.com/dstolz/ephys_analysis/blob/ma
   is read once per DatasetOutputs with CacheData.
 
   See also loadAnalysisSource, TagSet, DatasetOutputs.
+```
+
+</details>
+
+### outputVariables
+
+```matlab
+vars = outputVariables(out)
+```
+
+A dataset's variables from its manifest, without loading a source.
+
+Source: [analysis/outputVariables.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/outputVariables.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `out` | `(1,1) DatasetOutputs` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  VARS = outputVariables(OUT) for a DatasetOutputs reads the manifest's
+  variables key (DatasetVariables.parse) and returns the set: a struct
+  with a field per variable, each an entry (label, value, units,
+  description, created, updated); struct() when the manifest has no
+  variables, there is no manifest or it cannot be read. DatasetVariables
+  .values(VARS) gives the values alone (VARS.probeDepth = 1200) and
+  DatasetVariables.columns({VARS1, VARS2, ...}) a table column per
+  variable. It is what loadAnalysisSource puts in SRC.variables and
+  SRC.variableInfo, for callers that list many datasets and must not
+  load each one's events (the Data tab, EphysAnalysisRunner.sessionTable).
+  The manifest is read once per DatasetOutputs with CacheData.
+
+  See also outputTags, loadAnalysisSource, DatasetVariables, DatasetOutputs.
 ```
 
 </details>
@@ -569,6 +655,8 @@ Source: [analysis/eventRef.m](https://github.com/dstolz/ephys_analysis/blob/main
 | `scope` | `(1,1) string` | *(none: absent unless given)* |  |
 | `minDurationSec` | `(1,1) double` | *(none: absent unless given)* |  |
 | `maxDurationSec` | `(1,1) double` | *(none: absent unless given)* |  |
+| `stitchGapSec` | `(1,1) double` | *(none: absent unless given)* |  |
+| `refractorySec` | `(1,1) double` | *(none: absent unless given)* |  |
 | `timeRange` | `(1,2) double` | *(none: absent unless given)* |  |
 | `offsetSec` | `(1,1) double` | *(none: absent unless given)* |  |
 | `offsetParam` | `(1,1) string` | *(none: absent unless given)* |  |
@@ -609,7 +697,18 @@ Source: [analysis/eventRef.m](https://github.com/dstolz/ephys_analysis/blob/main
                     else recording
     minDurationSec, maxDurationSec   keep intervals whose length lies in
                     this range (default 0 .. Inf)
-    timeRange       [a b] s: keep intervals whose chosen edge lies in this
+    stitchGapSec    intervals of the line at most this far apart (the end
+                    of one to the start of the next) become one interval,
+                    first onset to last offset: a sensor's dropouts in
+                    one visit (default 0: none)
+    refractorySec   an interval that starts less than this after the
+                    interval before it ends is dropped: a brief re-entry
+                    is not a new event, and the interval before keeps
+                    its offset (default 0: none). Stitching comes first,
+                    and both come before the length filter and
+                    everything else, over the whole recording
+                    (resolveEvents)
+    timeRange      [a b] s: keep intervals whose chosen edge lies in this
                     range, relative to the trial onset in trial scope and to
                     the recording start in recording scope
     offsetSec       added to every resulting event time
@@ -633,6 +732,9 @@ Source: [analysis/eventRef.m](https://github.com/dstolz/ephys_analysis/blob/main
                                  (default Inf)
                       minDurationSec, maxDurationSec   count only
                                  intervals of this length
+                      stitchGapSec, refractorySec   the step's line
+                                 stitched and past its refractory period
+                                 first, as the two fields above
                     Each step searches from the event before it (the line's
                     own, or the last followedBy step's), never past the
                     next trial's onset when the dataset has paired trials.
@@ -711,6 +813,13 @@ Source: [analysis/resolveEvents.m](https://github.com/dstolz/ephys_analysis/blob
   MASK is given (a restrictive trial selection), events outside the kept
   trials are dropped. line "Trial" is the pairing's trial line.
 
+  With REF.stitchGapSec or REF.refractorySec above 0 the line is cleaned
+  first, over the whole recording in both scopes (cleanIntervals):
+  intervals at most stitchGapSec apart become one, then an interval that
+  starts less than refractorySec after the one before ends is dropped.
+  The duration filter and everything after see the cleaned intervals. A
+  sequence step's own two settings clean that step's line the same way.
+
   With REF.sequence, the line's events are found as above and each is
   kept only when its sequence completes: every followedBy step's event
   comes after the event before it (within the step's maxGapSec) and no
@@ -746,12 +855,20 @@ Source: [analysis/resolveEvents.m](https://github.com/dstolz/ephys_analysis/blob
 ### eventRefLabel
 
 ```matlab
-s = eventRefLabel(ref)
+s = eventRefLabel(ref, opts)
 ```
 
 An event reference's event in words, e.g. "Trial offset then Trough onset".
 
 Source: [analysis/eventRefLabel.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/eventRefLabel.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ref` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Detail` | `(1,1) logical` | `false` |  |
 
 <details><summary>Help text</summary>
 
@@ -764,7 +881,12 @@ Source: [analysis/eventRefLabel.m](https://github.com/dstolz/ephys_analysis/blob
   which: "Stim onset then Trough onset within 1 s (aligned to Stim
   onset)". Captions, titles, raster-mark legends and the app use it.
 
-  See also eventRef, figureCaption, renderFigure.
+  S = eventRefLabel(REF, Detail=true) also says which of the events
+  (REF.which "last" or "nth": "last Platform offset", "2nd Trough
+  onset") and its shifts (" + RespLatency (ms)", " +0.05 s"):
+  eventLatency's and trialMeasureLabel's words.
+
+  See also eventRef, figureCaption, renderFigure, eventLatency, trialMeasureLabel.
 ```
 
 </details>
@@ -1359,6 +1481,8 @@ Source: [analysis/selectChannels.m](https://github.com/dstolz/ephys_analysis/blo
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Channels` | `(1,:) double` | `[]` |  |
+| `Rate` | `double` | `[]` | `mustBeScalarOrEmpty, mustBePositive` |
+| `Filter` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
@@ -1376,6 +1500,25 @@ Source: [analysis/selectChannels.m](https://github.com/dstolz/ephys_analysis/blo
            "V")
   CH lists 1-based columns of the signal ([] = all).
 
+  Rate=R (Hz; [] = the rate on file, the default) brings the columns to
+  the lower rate R first (DatasetOutputs.resampled: resampleSignal's
+  anti-aliasing low-pass, zero phase, so content up to 0.38 x FS passes
+  unchanged and nothing above the new Nyquist folds back into it); FS is
+  then the rate reached and Y a new array of those columns. With the
+  outputs' CacheData each column is resampled once and kept. R at or
+  above the rate on file changes nothing. The figures read their
+  signals so (EphysAnalysisConfig's Source.Downsample).
+
+  Filter=F (a SignalFilter, or a list applied in order; [] = none, the
+  default) filters each column over the whole recording, at the rate
+  read (after Rate), before anything is cut into epochs
+  (DatasetOutputs.prepared: SignalFilter.apply). Y is then a new array
+  of those columns; with the outputs' CacheData each column is filtered
+  once and kept. A filter that cannot run at that rate (a cutoff at or
+  above its Nyquist frequency) raises SignalFilter:Unusable. The
+  figures read their signals so (the config's Source.SignalFilter, then
+  a panel's options.filter).
+
   The whole signal is read once per dataset (a MUA at 2 kHz x 64 channels
   x 1 h is ~1.8 GB in single), so load one signal at a time and clear the
   outputs' cache between datasets (EphysAnalysisRunner does). With every
@@ -1384,7 +1527,7 @@ Source: [analysis/selectChannels.m](https://github.com/dstolz/ephys_analysis/blo
 
   Errors: selectChannels:NoSignal, selectChannels:BadChannels.
 
-  See also loadAnalysisSource, evokedPotential, DatasetOutputs.
+  See also loadAnalysisSource, evokedPotential, DatasetOutputs, resampleSignal, SignalFilter.
 ```
 
 </details>
@@ -1575,6 +1718,67 @@ Source: [analysis/groupDetected.m](https://github.com/dstolz/ephys_analysis/blob
 
 </details>
 
+### parseNumbers
+
+```matlab
+v = parseNumbers(txt, name, opts)
+```
+
+Numbers typed in a field: "1:4", "1 3", "[-1 -0.5]", "1, 2", "1:2:7" (blank = []); never eval.
+
+Source: [analysis/parseNumbers.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/parseNumbers.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `txt` |  | *(required)* |  |
+| `name` | `(1,1) string` | `"Value"` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ErrorId` | `(1,1) string` | `"parseNumbers:BadValue"` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  V = parseNumbers(TXT, NAME) reads TXT as a row of numbers: single
+  values and ranges a:b or a:step:b, apart by spaces, commas or
+  semicolons, brackets ignored. Blank text gives [] (= all, or none, as
+  a settings file gives it back). Anything else raises
+  parseNumbers:BadValue, its message starting with NAME (the field's
+  name), e.g. 'Channels: "x" is not a number or a range a:b.'.
+  ErrorId=ID raises ID instead (the dataset browser's
+  DatasetBrowser:BadValue).
+
+  numbersText writes a row back so that parseNumbers reads it again.
+
+  See also numbersText, DatasetBrowser, ProbePickDialog.
+```
+
+</details>
+
+### numbersText
+
+```matlab
+s = numbersText(v)
+```
+
+Numbers as a field shows them: each run of 3 or more whole numbers as "a:b" ("1:16 33:48", "1:4 7"), the rest "1 3"; "" for none.
+
+Source: [analysis/numbersText.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/numbersText.m)
+
+<details><summary>Help text</summary>
+
+```text
+  S = numbersText(V) writes the row V as text that parseNumbers reads
+  back to V, in V's order: a run of 3 or more consecutive whole numbers
+  as "a:b", every other value as itself, apart by spaces ("1 3 7",
+  "0.5 2", "1:4 7"). [] gives "" (a blank field: all).
+
+  See also parseNumbers, DatasetBrowser, ProbePickDialog.
+```
+
+</details>
+
 ### readUnitMapping
 
 ```matlab
@@ -1761,7 +1965,10 @@ Source: [analysis/spikePSTH.m](https://github.com/dstolz/ephys_analysis/blob/mai
   the bins cover, edges([1 end]); params.Window is the one asked for),
   rate / sem / count [nBins x nUnits x nGroups] (rate and sem in the
   Measure's unit, or the baseline's; count = spikes summed over the
-  epochs), measure, nEpochs
+  epochs), rateUnsmoothed [nBins x nUnits x nGroups] (rate without
+  SmoothSec: the mean of the unsmoothed epochs, turned by the baseline as
+  rate is; rate itself when SmoothSec is 0 or with "auroc"; a PSTH
+  panel's smoothed line smooths it on its own), measure, nEpochs
   [nGroups x 1], raster (1 x nUnits struct: times relative to the event,
   epoch = row of E, group), epochGroup / epochStop [nEpochs x 1] (group
   and t1 - t0 of every epoch), stopMean [nGroups x 1] mean t1 - t0,
@@ -2252,9 +2459,9 @@ Source: [analysis/eventLatency.m](https://github.com/dstolz/ephys_analysis/blob/
   "trial" or "auto", else over the recording. REF.offsetSec,
   REF.offsetParam and REF.sequence apply as they do to a stop event. LAT
   is [height(E) x 1], NaN where no such event follows. LABEL names the
-  event: its eventRefLabel, with REF.which when it is "last" or "nth"
-  ("last Platform offset") and its shifts ("RespWindow onset +
-  RespLatency (ms)", " +0.05 s"). Pure: no I/O, no graphics.
+  event: its eventRefLabel with Detail=true, REF.which when it is
+  "last" or "nth" ("last Platform offset") and its shifts ("RespWindow
+  onset + RespLatency (ms)", " +0.05 s"). Pure: no I/O, no graphics.
 
   E.g. eventLatency(src, E, eventRef(line="Platform", edge="offset")) is
   how long after each epoch's event the animal left the platform;
@@ -2597,6 +2804,193 @@ Source: [analysis/latencyMethodText.m](https://github.com/dstolz/ephys_analysis/
   ("both") is said after the bins.
 
   See also figureCaption, figureLatencies, firstSpikeLatency, responseOnset.
+```
+
+</details>
+
+### trialMeasure
+
+```matlab
+[T, info] = trialMeasure(src, m, mask)
+```
+
+One number per trial (or per event) from a trial's events or parameters.
+
+Source: [analysis/trialMeasure.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/trialMeasure.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `src` | `(1,1) struct` | *(required)* |  |
+| `m` | `(1,1) struct` | *(required)* |  |
+| `mask` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [T, INFO] = trialMeasure(SRC, M, MASK) measures the trial measure M
+  (EphysAnalysisConfig.defaults("TrialMeasure"): kind, from, to,
+  direction, maxGapSec, param, unit, label) on the dataset SRC
+  (loadAnalysisSource), over the trials MASK keeps (logical over
+  src.trials, as selectTrials returns it; [] = every paired trial).
+  Pure: no I/O, no graphics.
+
+  T is a table with one row per value:
+    trial   row of src.trials the value belongs to (NaN: none, a
+            recording-scope event outside the trials of a dataset
+            without paired trials)
+    value   the measure, in M.unit for the time kinds ("ms" = s x 1000,
+            the default; "s"), a count for "count", the column's own
+            values for "param"
+    tA, tB  the A and B events, s on the digital clock (tB NaN for
+            "duration" and "param"; for "count" the first B counted, NaN
+            when none; tA is TrialOnset for "param")
+    k       which interval of its trial (or of the recording) A is, as
+            resolveEvents' K (1 for "param")
+  INFO has kind, label (M.label, else trialMeasureLabel's automatic
+  text), unit ("" for count and param), nA (A events found; trials
+  considered for param), nNoB (A events with no B, or none within
+  M.maxGapSec: delay only) and nNoValue (A events M.from's offsetParam
+  dropped, plus: duration events with no interval, param trials with a
+  non-finite value).
+
+  Kinds
+    delay     A = resolveEvents(SRC, M.from, MASK); for each A the B
+              events of M.to after it (M.direction "after": at or after
+              A, nearest first) or before it ("before": at or before A,
+              nearest first; the values are negative), found as a stop
+              event is (eventsNear: A's own trial's TrialEvents in trial
+              or auto scope, else the recording; M.to's offsetParam by
+              A's trial). M.to.which picks: "first" the nearest, "last"
+              the farthest, "nth" the n-th nearest, "all" every one
+              (several rows per A). value = tB - tA. A B farther than
+              M.maxGapSec from A is dropped; an A left without one counts
+              in nNoB. Invariant (test_TrialMeasure): with "after" and
+              which "first", tB == stopTimes(SRC, M.to, tA, trial), so
+              eventLatency is the same delay.
+    duration  A as above; value = offset - onset of the interval each A
+              is an edge of (eventIntervals: the line, or the aligned
+              step's line of a sequence; "Trial" is the trial).
+    count     A as above; value = how many events of M.to (resolveEvents
+              with which "all", every trial) lie in [tA, tA +
+              M.maxGapSec) and, when A has a trial, no later than its
+              TrialOffset + 1/fs (the first low row, still the trial's
+              own: containingTrial's rule; trials do not overlap, so the
+              next trial's onset never comes first); without a trial, the
+              window ends before the next A. A line with no event of
+              M.to counts 0.
+    param     the numeric trial column M.param on the kept trials;
+              non-finite values are left out (nNoValue).
+
+  Errors: trialMeasure:NoValues (no value is left; resolveEvents:NoEvents
+  for the A events is let through as it is, with its own hint),
+  trialMeasure:NoParam (kind "param" without paired trials, without a
+  parameter or with one the trials lack), trialMeasure:BadParam (the
+  column is not one number per trial), trialMeasure:BadKind;
+  resolveEvents' (NoLine, NoTrials, NoParam, BadParam, NoEvents) are
+  rethrown.
+
+  See also eventLatency, resolveEvents, selectTrials, computeTrialDistPanel.
+```
+
+</details>
+
+### trialMeasureLabel
+
+```matlab
+s = trialMeasureLabel(m)
+```
+
+A trial measure in words, e.g. "Stim onset → Platform offset (ms)".
+
+Source: [analysis/trialMeasureLabel.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/trialMeasureLabel.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `m` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  S = trialMeasureLabel(M) is M.label when it is set (its TeX character
+  names as the characters they name: "\Deltat (ms)" is "Δt (ms)",
+  figureLabelSymbols), else built from the
+  TrialMeasure M (EphysAnalysisConfig.defaults("TrialMeasure"); a partial
+  struct is completed from it) by its kind:
+    delay     after:  "<A> → <B> (<unit>)", e.g. "Stim onset → Platform
+                      offset (ms)"
+              before: "<B> before <A> (<unit>)", e.g. "Platform offset
+                      before Stim onset (ms)"
+    duration  "<A's line> duration (<unit>)", e.g. "Platform duration
+              (ms)"; with a sequence the whole reference follows in
+              parentheses
+    count     "<B line> <B edge>s after <A>", e.g. "Trough onsets after
+              Stim onset" (" within 2 s" with a finite maxGapSec)
+    param     the parameter, e.g. "RespLatency"
+  where A and B are eventRefLabel(..., Detail=true) of M.from and M.to:
+  the event with its sequence, "last " / "2nd " for which "last" / "nth"
+  and its shifts, as eventLatency names an event; a delay to every B
+  (which "all") reads "every <B>". The figure panels' trials layers
+  (their automatic names), the label variable {Measure} and the app use
+  it.
+
+  See also trialMeasure, eventRefLabel, eventLatency, figureLabelVariables.
+```
+
+</details>
+
+### trialStatsText
+
+```matlab
+lines = trialStatsText(F)
+```
+
+A figure's trial panels' statistics in words: one line per panel, for a caption or a report.
+
+Source: [analysis/trialStatsText.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/trialStatsText.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `F` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  LINES = trialStatsText(F) for a computed figure F (figureCompute,
+  figureSessionCompute; any struct with panels(k).id, .type and
+  .layers(j).R) is a string column, one line per trial panel
+  (EphysAnalysisConfig.TrialPanelTypes) with a computed layer, in panel
+  order, read from the layers' R (computeTrialPanel, trialPanelStats:
+  R.stats, R.categories, R.series, R.drops), e.g.
+    "trialDist_1: Hit 412 ± 18.3 ms (n = 12), Miss 655 ± 40.1 ms (n = 9);
+     Rank-sum p = 0.000123; Hit vs Miss p = 0.000123 (holm)***;
+     3 trials without a Platform offset"
+  The parts, joined by "; ":
+    the summary  per category and series with values: its label (the
+                 category's, the series', "<category> · <series>" when
+                 both have several levels, else the measure's), the
+                 center (mean or median, the panel's summary) ± the half
+                 width of its error (or "[lo, hi]" when the error is not
+                 symmetric: iqr, ci95), the measure's unit and n
+    the tests    each omnibus test with a p value: "<test> p = <p>"
+                 ("<series>: " first when there is one per series)
+    the pairs    each pair with a p value: "<a> vs <b> p = <adjusted p>
+                 (<adjustment>)<stars>" (no adjustment named for "none";
+                 no stars for n.s.)
+    a scatter    each series' correlation and fit: "Pearson r = 0.61,
+                 p = 0.004; linear fit R² = 0.37" ("<series>: " first
+                 with several series)
+    the drops    of each computed layer, when any: "<k> trials without a
+                 <B>" (the measure's B event; the x measure's too),
+                 "<k> without a value", "<k> unpaired" (a scatter's
+                 values without a partner); "<layer>: " first with
+                 several layers
+  Numbers have 3 significant digits (no exponent from 1000 to 10^7);
+  a NaN p (too few values, test "none") is left out. Empty when F has no
+  trial panel computed.
+  figureCaption(..., Results=) appends these lines; the runner passes
+  each observation's F there.
+
+  See also figureCaption, trialStats, trialPanelStats, latencyMethodText.
 ```
 
 </details>
@@ -3138,7 +3532,11 @@ Source: [analysis/populationAnalysis.m](https://github.com/dstolz/ephys_analysis
   P fields
     units     table, one row per unit: dataset, datasetKey, subject (the
               name pattern's SubjectID, else the behavior's), tags (the
-              dataset's tags, ";"-joined), then
+              dataset's tags, ";"-joined), a column per dataset variable
+              (var_probeDepth: its dataset's value; a number column when
+              every dataset's is a number, else a string column; the
+              label and units are in VariableDescriptions and
+              VariableUnits: DatasetVariables.columns), then
               selectUnits' columns (label, unitId, class, channel,
               channelName, shank, x, y, nSpikes and, with
               Units.quality, the quality metrics), rateHz (nSpikes /
@@ -3163,7 +3561,8 @@ Source: [analysis/populationAnalysis.m](https://github.com/dstolz/ephys_analysis
               unit), window, binSec, smoothSec, measure, baselineMode
     auroc     ([] without Tests) t [nWindows x 1] (window centers, s),
               calls (table, one row per unit and group, a unit's groups
-              together: dataset, datasetKey, subject, label, unitId,
+              together: dataset, datasetKey, subject, tags, the
+              var_ columns, label, unitId,
               unit (its row of P.units), group, nEpochs, mean and phasic
               (the mean auROC and mean |auROC - 0.5| over the windows
               inside Auroc.modulationWindow; NaN for a unit silent over
@@ -3186,7 +3585,8 @@ Source: [analysis/populationAnalysis.m](https://github.com/dstolz/ephys_analysis
               (the epochs)
     datasets  table: datasetKey, dataset, subject, starred (the
               dataset's star: DatasetFavorites), tags (its tags,
-              ";"-joined: TagSet.ExportDelimiter), status ("done" |
+              ";"-joined: TagSet.ExportDelimiter), its variables (the
+              same var_ columns as in units), status ("done" |
               "skipped" | "error"), message, nUnits, nEpochs (the PSTH's),
               nTestEpochs, nTestEpochsLeftOut
     params    every option as used (ref, window and selection resolved)
@@ -3352,6 +3752,8 @@ Source: [analysis/renderPopulation.m](https://github.com/dstolz/ephys_analysis/b
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Style` |  | `struct()` |  |
+| `ShowError` | `(1,1) logical` | `true` |  |
+| `Band` |  | `struct()` |  |
 
 <details><summary>Help text</summary>
 
@@ -3377,9 +3779,10 @@ Source: [analysis/renderPopulation.m](https://github.com/dstolz/ephys_analysis/b
   with their unit counts. H: layout ([] when TARGET is an axes), axes.
 
   Options: Style (an EphysAnalysisConfig Style: FontSize, Grid,
-  LineWidth, ShowSEM, the bands' look (ErrorFaceColor, ErrorFaceAlpha,
-  ErrorEdgeColor, ErrorEdgeStyle, ErrorEdgeWidth: errorPatch), Legend,
-  LegendLocation, LegendOrientation, LegendBox). The error type is S's
+  LineWidth, Legend, LegendLocation, LegendOrientation, LegendBox),
+  ShowError (default true: draw the error bands) and Band (the bands'
+  look: errorPatch, EphysAnalysisConfig.defaults("ErrorBand"); default
+  struct(): the defaults). The error type is S's
   (what populationSummary computed); a summary without lo / hi has its
   mean +/- SEM.
 
@@ -3463,15 +3866,17 @@ Source: [analysis/chronuxSettings.m](https://github.com/dstolz/ephys_analysis/bl
                   "coherence" (coherencyc; cohgramc when overTime) |
                   "spikeSpectrum" (mtspectrumpt) | "spikeSpecgram"
                   (mtspectrumpt over the moving window) | "spikeField"
-                  (coherencycpt) | "unitCoherence" (coherencypt)
-    signal        the continuous signal: "LFP" (default) | "MUA" |
+                  (coherencycpt) | "unitCoherence" (coherencypt) |
+                  "itpc" (inter-trial phase coherence: phaseCoherence;
+                  over the moving window when overTime)
+    signal       the continuous signal: "LFP" (default) | "MUA" |
                   "SPIKE" | "AUX"
     channels      columns of the signal ([] = all)
     pairMode      coherence: "seed" (seed against every other channel
                   or unit picked) | "pair" (seed against partner)
     seed, partner coherence: channels (columns of the signal)
-    overTime      coherence: over time (cohgramc) instead of one
-                  spectrum of coherence
+    overTime      coherence, itpc: over time (cohgramc; phaseCoherence
+                  over the moving window) instead of one spectrum
     spikeSource   spike analyses: "units" (sorted units) | "detected"
     units         spike analyses: indices into the file's spike trains
                   ([] = all)
@@ -3505,13 +3910,17 @@ Source: [analysis/chronuxSettings.m](https://github.com/dstolz/ephys_analysis/bl
                   removed) | "linear" trend removed before the spectra
     baseline      aligned spectrograms: "none" | "db" | "percent" |
                   "zscore" | "ratio" against baselineWindow
-    baselineWindow  [b0 b1] s from the event
-  How it is drawn (display): scale ("db" | "log" | "linear"), layout
+    baselineWindow  [b0 b1] s from the event: inside window, and at least
+                  one moving window long
+  How it is drawn (display): scale ("db" | "log" | "linear"), freqScale
+  (a spectrogram's frequency axis: "linear" | "log"), layout
   ("grid": a tile per channel, groups overlaid; "overlay": a tile per
   group, channels overlaid), showErr, showPhase, maxTiles, ylim, clim
   ([] = automatic), page.
 
-  Errors: chronuxSettings:BadValue, chronuxSettings:UnknownField.
+  Errors: chronuxSettings:BadValue, chronuxSettings:UnknownField,
+  chronuxSettings:Baseline (an aligned spectrogram's baseline outside
+  the window, or shorter than the moving window).
 
   See also chronuxTimeBase, chronuxSpectrum, chronuxSpecgram, renderChronux.
 ```
@@ -4009,6 +4418,384 @@ Source: [analysis/chronuxSpikeField.m](https://github.com/dstolz/ephys_analysis/
 
 </details>
 
+### chronuxNormalize
+
+```matlab
+[S, units] = chronuxNormalize(S, t, mode, window, winSec, fs)
+```
+
+A spectrogram against its baseline, frequency by frequency.
+
+Source: [analysis/chronuxNormalize.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/chronuxNormalize.m)
+
+<details><summary>Help text</summary>
+
+```text
+  [S, UNITS] = chronuxNormalize(S, T, MODE, WINDOW, WINSEC, FS): S is
+  [nT x nF x ...] power on the times T (s from the event, the centers of
+  moving windows WINSEC long; 0 when left out); each frequency (and
+  channel, group) is compared with its mean power B over the moving
+  windows that lie wholly inside WINDOW [b0 b1] s (a window reaching past
+  the baseline's end holds post-event power, which would dilute the
+  change it is compared with). With FS, a window is round(WINSEC*FS)
+  samples at FS Hz, and it lies inside when its first and last samples
+  do (they are (n-1)/FS s apart, so a window starting on b0 and as long
+  as the baseline counts); without it, a window spans WINSEC.
+    "db"       10*log10(S ./ B)   (dB change)
+    "percent"  100 * (S - B) ./ B (% change)
+    "zscore"   (S - B) ./ SD      (z; SD over the baseline's times)
+    "ratio"    S ./ B
+    "none"     S as it is
+  UNITS names what S then holds. Errors chronuxNormalize:NoBaseline when
+  no moving window lies inside WINDOW (a "zscore": fewer than two),
+  chronuxNormalize:BadMode for a
+  MODE not listed. NaN windows are left out of B (and SD).
+
+  chronuxSpecgram and chronuxSpikeSpecgram normalize with it (their
+  windows are samples: FS given); so does a script of its own Chronux
+  spectrograms, for the analysis app's rule (S_ExampleChronuxSpikes:
+  mtspecgrampt's windows span WINSEC around each time, no FS).
+
+  See also chronuxSpecgram, chronuxSpikeSpecgram, chronuxSettings.
+```
+
+</details>
+
+### phaseCoherence
+
+```matlab
+R = phaseCoherence(D, TB, S, opts)
+```
+
+Inter-trial phase coherence (ITPC) of a signal's channels: how alike each frequency's phase is from trial to trial.
+
+Source: [analysis/phaseCoherence.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/phaseCoherence.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `D` | `(1,1) struct` | *(required)* |  |
+| `TB` | `(1,1) struct` | *(required)* |  |
+| `S` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Check` |  | `[]` |  |
+| `MaxMB` | `(1,1) double` | `1000` |  |
+| `Provenance` |  | `struct()` |  |
+| `Dataset` | `(1,1) string` | `""` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  R = phaseCoherence(D, TB, S, Name=Value): D a block of a signal
+  (chronuxBlockOf), TB an aligned chronuxTimeBase (the epochs around an
+  event and their trial groups), S chronuxSettings (the multitaper
+  settings the spectral figure panels share: taperMode, TW, K, W, p,
+  pad, fpass, detrend, err, errP, overTime, movingwin). For each channel
+  and trial group, each trial (chronuxCut, S.detrend removed) is
+  multiplied by each Slepian taper (dpss) and Fourier transformed; each
+  coefficient is kept as its phase alone (a unit phasor), and
+      ITPC(f) = mean over the K tapers of |mean over the N trials of exp(i*phase)|
+  0 when the phases are random from trial to trial, 1 when every trial
+  has the same phase. One taper (TW 1, K 1) gives the usual single-taper
+  ITPC; several average independent estimates, a smoother ITPC with
+  less variance (each taper's phase is consistent across the trials,
+  so they are averaged after the magnitude, never pooled).
+    S.overTime false   one ITPC over the whole epoch (TB.window)
+    S.overTime true    an ITPC over each moving window S.movingwin
+                       ([window step] s) along the epoch: an image over
+                       time and frequency, R.t each window's center, s
+                       from the event (as chronuxSpecgram places them)
+  The 0 Hz and Nyquist bins are left out (their coefficients are real:
+  their phase is 0 or pi whatever the signal).
+  With S.err "theoretical" or "jackknife", R.confC is the level the ITPC
+  of N trials of random phases stays under with probability 1 - S.errP,
+  the same statistic over 4000 draws of uniform random phases (a fixed
+  seed: the same level on every call; for many trials, Rayleigh's
+  asymptotic law of each taper's resultant). With one taper it is close
+  to Rayleigh's sqrt(-log(errP) / N); the ITPC is biased up by about
+  sqrt(pi / (4N)) with few trials, which this level accounts for. With
+  "jackknife" (not over time) R.Clo / R.Chi are the confidence bars at
+  1 - S.errP: the leave-one-trial-out jackknife's standard error times
+  the t quantile (tinv, Statistics and Machine Learning Toolbox), within
+  0 to 1. Pure: no I/O, no graphics. Needs no Chronux (the tapers are the
+  Signal Processing Toolbox's dpss).
+
+  Options: Check (called with no input after each channel), MaxMB (the
+  result's limit, default 1000), Provenance, Dataset.
+  Errors phaseCoherence:Aligned (TB is not aligned), phaseCoherence:Short
+  (a moving window under two samples or longer than the epoch),
+  phaseCoherence:Fpass (no frequency left in fpass), phaseCoherence:TooLarge.
+
+  R fields: kind "phaseCoherence", f [nF x 1] Hz, t [nT x 1] s (over
+  time; else 0 x 1), C [nF x nCh x nG] (over time [nT x nF x nCh x nG]),
+  Clo / Chi ([] without jackknife bars), confC [nCh x nG] (NaN without
+  a level), labels, channels, nTrials [nCh x nG], groups, params,
+  tapers, movingwin, overTime, aligned (true), settings, timeBase,
+  signal, fs, dataset, provenance, created.
+
+  Example: the ITPC of an LFP channel over the epochs around Stim onset
+    TB = chronuxTimeBase("aligned", E=E, Window=[-0.2 0.8]);
+    S = chronuxSettings(struct('analysis', "itpc", 'TW', 2, 'K', 3, 'fpass', [2 80]));
+    R = phaseCoherence(chronuxBlockOf(Y, fs, meta, "LFP", meta.label), TB, S);
+    plot(R.f, R.C(:, 1, 1)); yline(R.confC(1, 1), '--');
+
+  See also chronuxSettings, chronuxSpecgram, chronuxCoherence, chronuxTimeBase, dpss.
+```
+
+</details>
+
+### rippleStimuli
+
+```matlab
+S = rippleStimuli(src, E, ref, stim)
+```
+
+Which TORC or DMR each epoch presented: its stimgen generation record.
+
+Source: [analysis/rippleStimuli.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/rippleStimuli.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `src` | `(1,1) struct` | *(required)* |  |
+| `E` | `table` | *(required)* |  |
+| `ref` | `(1,1) struct` | *(required)* |  |
+| `stim` | `(1,1) struct` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  S = rippleStimuli(SRC, E, REF, STIM) finds, for every epoch of E
+  (epochTable of the dataset SRC, aligned to the eventRef REF), the
+  stimgen generation record of the stimulus it presented, as STIM says
+  (an STRF panel's options.stim, EphysAnalysisConfig.defaults("RippleStim")):
+
+  STIM.source "log": a stimgen presentation log (STIM.file, a
+    stimgen_run_*.mat written by StimPlayer, FormatVersion 1). The k-th
+    onset of REF.line is presentation k of the log: the line's onsets are
+    every interval of the line over the recording, cleaned and filtered as
+    REF says (stitchGapSec, refractorySec, min/maxDurationSec, timeRange
+    in recording time), whatever REF.which and scope pick for the epochs.
+    Refused (rippleStimuli:Count) unless there are as many onsets as
+    presentations, and (rippleStimuli:Timing) unless every interval
+    between two onsets is within STIM.tolerance s of the interval between
+    the two presentations' StimOrderTime. Each epoch is the presentation
+    whose onset is its event (E.t0 - REF.offsetSec, to within half a
+    sample), so REF must align to the line's onsets (edge "onset", no
+    offsetParam, no sequence: rippleStimuli:Ref). Its record is the log's
+    StimRecord of that presentation. STIM.item (a bank item's name or
+    number, "" = every item) keeps the presentations of one bank item.
+  STIM.source "parameter": each epoch's trial holds the variant
+    (combination) index the stimulus played in the trial column
+    STIM.parameter, a positive whole number; STIM.file names where the
+    variant's record comes from: a presentation log (the StimRecord of a
+    presentation of that item and variant), a stimgen bank (.spl: the
+    item regenerated at that variant) or a stimgen.DMR envelope export
+    (DMR.export_envelope: the combination's Record). STIM.item names the
+    bank item of a log or bank ("" = its only item).
+
+  A record that does not carry what makes the envelope -- a TORC logged
+  before stimgen recorded its ripple phases -- is regenerated from the
+  log's bank at the variant played (stimgen.StimType.fromStruct and
+  set_variant_index), and refused unless its variant values and length
+  match the logged record and its Seed is not negative (a negative Seed
+  drew random phases that were never recorded). Regenerating needs
+  stimgen on the MATLAB path (rippleStimuli:NoStimgen); a record logged
+  with everything needs nothing.
+  STIM.file is an absolute path or one relative to the dataset's output
+  folder (SRC.folder).
+
+  S fields
+    records       1 x nU cell: the distinct generation records (stimgen.TORC
+                  or stimgen.DMR, Generated true)
+    kinds         1 x nU "TORC" | "DMR" | "RN" (a DMR record whose
+                  EnvelopeMode is "RippleNoise")
+    index         nE x 1: each epoch's record in records (NaN: none: not a
+                  ripple stimulus, another item, no record, no value)
+    item          nE x 1: each epoch's bank item (NaN: unknown)
+    itemNames     the bank's item names (string row; "" without a bank)
+    presentation  nE x 1: the presentation of the log ("log"; else NaN)
+    variant       nE x 1: the variant index played (NaN: unknown)
+    file          the file read
+    source        STIM.source
+    check         the log's match ("log"; else []): nOnsets, nPresented,
+                  maxIntervalError (s), tolerance (s)
+    dropped       counts of epochs left without a record, by reason:
+                  noPresentation, otherItem, notRipple, noRecord, noValue
+  Errors: rippleStimuli:NoFile, rippleStimuli:BadFile, rippleStimuli:Ref,
+  rippleStimuli:Count, rippleStimuli:Timing, rippleStimuli:Item,
+  rippleStimuli:NoParam, rippleStimuli:NoStimgen,
+  rippleStimuli:Regenerated (a regenerated stimulus that is not the one
+  logged), and resolveEvents' for REF.line.
+
+  See also rippleStrf, epochTable, resolveEvents.
+```
+
+</details>
+
+### rippleStrf
+
+```matlab
+R = rippleStrf(spikes, records, index, sets, opts)
+```
+
+Spectrotemporal receptive fields from responses to TORCs or dynamic moving ripples.
+
+Source: [analysis/rippleStrf.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/rippleStrf.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `spikes` | `cell` | *(required)* |  |
+| `records` | `cell` | *(required)* |  |
+| `index` | `double` | *(required)* |  |
+| `sets` | `double` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `SetLabels` | `string` | `strings(1, 0)` |  |
+| `Rate` | `(1,1) double` | `4000` | `mustBePositive, mustBeFinite` |
+| `MaxLag` | `(1,1) double` | `0.1` | `mustBePositive, mustBeFinite` |
+| `Skip` | `(1,1) double` | `NaN` |  |
+| `Alpha` | `(1,1) double` | `0.002` | `mustBeGreaterThan(opts.Alpha, 0), mustBeLessThan(opts.Alpha, 1)` |
+| `RtfPad` | `(1,1) double` | `1` | `mustBeInteger, mustBePositive` |
+| `CrhBins` | `(1,2) double` | `[25 0.25]` | `mustBePositive, mustBeFinite` |
+| `CrhLag` | `(1,1) double` | `0` | `mustBeNonnegative, mustBeFinite` |
+| `SnrSpikes` | `(1,1) double` | `100` | `mustBeInteger, mustBePositive` |
+| `Envelope` |  | `[]` |  |
+| `Trajectory` |  | `[]` |  |
+| `Check` |  | `[]` |  |
+| `MaxPoints` | `(1,1) double` | `32768` | `mustBeInteger, mustBePositive` |
+
+<details><summary>Help text</summary>
+
+```text
+  R = rippleStrf(SPIKES, RECORDS, INDEX, SETS) estimates, for each set of
+  epochs, the spectrotemporal receptive field (STRF) of a spike train
+  from the stimuli the epochs presented, with its significance, ripple
+  transfer function, conditioned response histogram and statistics:
+    SPIKES   nE x 1 cell: each epoch's spike times, s from its stimulus
+             onset (epochSpikes of a window covering the stimulus)
+    RECORDS  1 x nU cell: stimgen generation records (stimgen.TORC or
+             stimgen.DMR, Generated true: rippleStimuli's records)
+    INDEX    nE x 1: each epoch's record (NaN: the epoch is not used)
+    SETS     nE x 1: each epoch's set, 1..nS (NaN: not used), e.g. its
+             trial group or bank item. Each set gets its own STRF
+
+  Every set holds one kind of stimulus (a set mixing TORCs, DMRs and
+  ripple noise is refused: rippleStrf:MixedStimuli) on one carrier grid
+  (rippleStrf:Grid). Times are on a grid of Rate Hz (default 4000, the
+  rate Escabi & Schreiner sampled their envelopes at): each spike is
+  placed at the nearest grid time, and the STRF is read at lags
+  0:1/Rate:MaxLag (default 0.1 s, their 0-100 ms). Each presentation is
+  analyzed from Skip s after its onset to its end; the spikes in the
+  first Skip s are left out (default NaN = automatic: MaxLag for a DMR or
+  ripple noise, so every lag reads the stimulus; for a TORC one ripple
+  period when it holds two or more, else 0). The envelope is the one
+  each presentation played: stimgen.TORC.envelope_from_record and
+  stimgen.DMR.envelope_from_record (stimgen on the MATLAB path), or the
+  function Envelope= names.
+
+  The STRF (Escabi MA, Schreiner CE 2002, J Neurosci 22:4114-4131;
+  Klein DJ, Depireux DA, Simon JZ, Shamma SA 2000, J Comput Neurosci
+  9:85-111) is a sum of the envelope S (dB) at each spike's lags,
+  divided by a normalizer and the time analyzed:
+    DMR, ripple noise   STRF(tau,x) = 1/(sigma^2 T) sum_n S(t_n - tau, x)
+                        (Escabi & Schreiner Eq. 10): sigma^2 the mean
+                        square of the envelope over the time analyzed (dB^2;
+                        M^2/8 for a DMR), T that time (s). Units: spikes/s
+                        per dB. strfRate = sigma * STRF (their rate-normalized
+                        STRF, spikes/s) is what is drawn
+    TORC                C(tau,x) = 1/T sum_n S(t_n - tau, x) of each TORC
+                        (Klein et al. Eq. 19, the period-averaged
+                        response against one period: the envelope is
+                        periodic, so lags before the onset read the
+                        period before), STRF = C / a^2 (Eq. 38), a the
+                        TORC's RippleAmplitude; TORCs of one ripple set
+                        (the same rates and densities: phase averaging,
+                        Eq. 33-34) averaged, different sets (method I)
+                        summed (Eq. 39). Sets that share a ripple
+                        component are refused (rippleStrf:Overlap): the
+                        sum would count it twice. Units: spikes/s per
+                        dB; strfRate = STRF
+  Significance (Escabi & Schreiner, "Statistically significant STRF"):
+  with spike times unrelated to the stimulus, each pixel is normal with
+  mean 0 and variance sum_u w_u^2 N_u sigma_u^2 (w_u the weight of
+  stimulus u above, N_u its spikes, sigma_u^2 its envelope's mean
+  square): pixels beyond z = sqrt(2) erfcinv(Alpha) times that SD are
+  significant (Alpha 0.002: 3.09 SD). For a TORC this is the same null
+  applied to the TORC's envelope (Klein et al. state none). R.sets.sig
+  is that mask; strfSig the drawn STRF with the other pixels 0.
+
+  R.sets(s), for each set:
+    label, kind ("TORC" | "DMR" | "RN"), nEpochs, nStimuli, nSpikes (the
+    spikes analyzed), duration (T, s), rate (nSpikes / T, spikes/s), skip
+    (s; a TORC's per stimulus), lags (1 x nL, s), x (nX x 1, octaves above
+    the lowest carrier), freq (nX x 1, Hz), strf, strfRate, strfSig
+    (nX x nL), units (of strfRate), sigma2 (DMR, RN: dB^2; TORC: NaN),
+    amplitude (TORC: each stimulus's a, dB), threshold (the SD times z,
+    in STRF units), sig (logical nX x nL), rippleSets (TORC: how many),
+    droppedSpikes (in the stimulus but off the grid's end, or, for a DMR,
+    too early for every lag to read the stimulus)
+    rtf (nOmega x nFm), rtfFm (1 x nFm, Hz), rtfOmega (nOmega x 1, c/o):
+      the ripple transfer function, |H(w, Omega)| of the significant
+      STRF (strfSig), Klein et al. Eq. 14: H(w, Omega) = 1/(TX) sum over
+      tau, x of STRF(tau, x) exp(-i 2 pi (w tau - Omega x)), on
+      Omega >= 0 (the rest is its mirror). H is indexed by the stimulus
+      ripple: w > 0 with Omega > 0 is a downward-moving ripple (the TORC's
+      positive RippleDensity, the DMR's positive Fm), as the CRH's axes.
+      Escabi & Schreiner draw their RTFs with the opposite sign of Fm
+      (positive = upward sweep). RtfPad (default 1) zero-pads the
+      transform RtfPad times in each dimension (a finer grid, the same
+      transform)
+    best: the best ripple, struct with fm, omega (Hz, c/o: |H|'s peak;
+      Escabi & Schreiner's bTM, bRD), magnitude, and the peaks of each
+      half (fmPos, omegaPos, magPos for w >= 0; fmNeg, omegaNeg, magNeg
+      for w <= 0); secondary true when the other half's peak is at least
+      half the best's (their rule for a second best); NaN with no
+      significant pixel
+    crh (nOmega x nFm counts), crhRate (spikes/s: counts / crhOccupancy),
+      crhOccupancy (s the stimulus spent in each bin over the time
+      analyzed), crhFmEdges, crhOmegaEdges: the conditioned response
+      histogram of a DMR (Escabi & Schreiner Eq. 15): each spike counted
+      at the Fm and Omega its stimulus had CrhLag s (default 0) before
+      it, in bins CrhBins = [dFm dOmega] (default [25 0.25]); [] for a
+      TORC or ripple noise (its envelope is a sum of NumEnvelopes ripples)
+    energy   DMR, RN: Eq. 13, sqrt(sum over x and tau of strfSig^2 dtau)
+             (strfSig of the rate-normalized STRF, dtau in s); NaN for
+             a TORC
+    pli      DMR, RN: Eq. 14, (max - min of strfSig) / rate / Delta,
+             Delta = (max S - min S) / sigma of the envelopes played
+             (Appendix C: sqrt(8) for a DMR, sqrt(12) for uniform ripple
+             noise); NaN for a TORC
+    delta    that Delta
+    snrMean, snrMax   with SnrSpikes (default 100) spikes chosen at
+             random (a fixed seed: the same each time; the global stream
+             is not touched), their STRF's significant pixels' rms and
+             maximum |value| in SDs of the null (Escabi & Schreiner); NaN
+             with fewer spikes or no significant pixel
+    notes    lines worth saying (what was left out, the normalizer)
+  R.compare: a table, a row per pair of sets (a, b: labels; ia, ib):
+    si   similarity index (Eq. 11), the correlation of the two STRFs over
+         the pixels significant in either (NaN: other grids, no pixel)
+    rdi  rate disparity index (Eq. 12), percent: s((ra/rb)^s - 1) 100,
+         s = sign(ra - rb)
+    mdi  magnitude disparity index, as rdi with the energies (NaN for TORCs)
+  R.settings: rate, maxLag, skip, alpha, z, rtfPad, crhBins, crhLag,
+  snrSpikes. R.kind "rippleStrf".
+
+  Options: SetLabels (string, one per set), Rate, MaxLag, Skip, Alpha,
+  RtfPad, CrhBins, CrhLag, SnrSpikes, Envelope (@(rec, t) -> [S, x]),
+  Trajectory (@(rec, t) -> struct Omega, Fm), Check (called between
+  blocks: a checkpoint that may throw), MaxPoints (grid times per
+  envelope block, default 32768).
+  Errors: rippleStrf:NoStimgen, rippleStrf:MixedStimuli, rippleStrf:Grid,
+  rippleStrf:Skip, rippleStrf:MaxLag, rippleStrf:Overlap.
+
+  See also rippleStimuli, epochSpikes.
+```
+
+</details>
+
 ### epochMatrix
 
 ```matlab
@@ -4035,6 +4822,8 @@ Source: [analysis/epochMatrix.m](https://github.com/dstolz/ephys_analysis/blob/m
 | `LogFcn` |  | `@(msg) fprintf('%s\n', msg)` |  |
 | `StampFcn` |  | `[]` |  |
 | `Workers` | `(1,1) double` | `0` | `mustBeInteger, mustBeNonnegative` |
+| `ReleaseFcn` |  | `[]` |  |
+| `LocalFcn` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
@@ -4060,6 +4849,9 @@ Source: [analysis/epochMatrix.m](https://github.com/dstolz/ephys_analysis/blob/m
   Baseline= is passed to epochTable, as in the script. For signals
   (S.data "LFP", "MUA", "SPIKE" or "AUX"):
     [Y, fs, meta] = selectChannels(src, S.data)   (AUX: Channels=S.signal.channels)
+    [Y, fs] = resampleSignal(Y(:, <the columns below>), fs, S.signal.downsample.(S.data))
+          (only when that rate is set and below fs: anti-aliased, then
+          every step below works at the new rate; R.t is its sample times)
     [E, G] = epochTable(src, S.ref, Window=S.window, Selection=S.selection)
     P = evokedPotential(Y, fs, E, Window=[pre post], Channels=<the columns
           whose meta.recordingChannel is in S.signal.channels and whose
@@ -4117,9 +4909,9 @@ Source: [analysis/epochMatrix.m](https://github.com/dstolz/ephys_analysis/blob/m
                      selectTrials orders a dataset's groups (Depth 9
                      before Depth 10 ascending). The labels are text,
                      "Depth = 9, Level = 2" (numbers "%.10g").
-  Session numbers each subject's datasets by date (below). Last, the
-  values are normalized as S.normalize asks (epochMatrixNormalize; none
-  by default): a change to it computes no dataset again.
+  Last, the values are normalized as S.normalize asks
+  (epochMatrixNormalize; none by default): a change to it computes no
+  dataset again.
 
   R fields (size(R.data) = [height(R.rows), numel(R.t), numel(R.groupLabels)])
     R.data         double [nRows x nTime x nGroups]
@@ -4132,8 +4924,12 @@ Source: [analysis/epochMatrix.m](https://github.com/dstolz/ephys_analysis/blob/m
     R.rows         table, nRows rows
                    One row per unit (spikes) or channel (signals), in
                    data's first-dimension order. Columns for every kind:
-                   label, Dataset (key), Subject, Date (day), Session,
-                   Tags (";"-joined). Units add unitId, class ("su",
+                   label, Dataset (key), Subject, Date (day),
+                   Tags (";"-joined), then a column per dataset variable
+                   (var_probeDepth, DatasetVariables.columns: a number
+                   column when every dataset's value is a number, else a
+                   string column; the label and units are in the table's
+                   VariableDescriptions and VariableUnits). Units add unitId, class ("su",
                    "mua", "det", ...), channel, channelName, shank, x, y,
                    nSpikes, and nSites/sites when merged. Channels add
                    channel, shank, x, y, units. A column that some
@@ -4160,10 +4956,11 @@ Source: [analysis/epochMatrix.m](https://github.com/dstolz/ephys_analysis/blob/m
                    R.settings.measure, R.settings.data,
                    R.settings.window.pre.
     R.datasets     table, one row per ticked dataset
-                   key, name, subject, date, status ("done", "cached",
-                   "skipped" or "error"), message, nRows, nEpochs,
-                   nGroups, seconds. This table answers "why is dataset
-                   X missing".
+                   key, name, subject, date, tags (";"-joined), the
+                   dataset variables (a var_<name> column each, as in
+                   R.rows), status ("done", "cached", "skipped" or
+                   "error"), message, nRows, nEpochs, nGroups, seconds.
+                   This table answers "why is dataset X missing".
     R.keys         string column
                    The datasets whose rows are in R, in row order.
     R.created      datetime
@@ -4203,10 +5000,6 @@ Source: [analysis/epochMatrix.m](https://github.com/dstolz/ephys_analysis/blob/m
     the recording started (the project's AcqDate) when that is known,
     else the date in the name. DatasetBrowser's table gives the same
     (both use one function with the same inputs).
-    Session is each subject's datasets numbered 1, 2, ... by date,
-    counting only the datasets that contribute rows (as the script
-    does): the rank of the dataset's date among them, so two datasets
-    of one day share a number. A NaT date gives NaN.
     Group labels: NaN is treated as one label, and groups are matched
     across datasets as described above.
   ("The table above" is epochMatrixSettings' list of the fields of S.)
@@ -4215,10 +5008,12 @@ Source: [analysis/epochMatrix.m](https://github.com/dstolz/ephys_analysis/blob/m
     Datasets     the datasets to use: keys, names or indices of the
                  runner ([] = all of them)
     Info         table: key, name, subject, date (datetime, the day),
-                 tags (";"-joined), one row per dataset; default: from
-                 the runner without loading a source (subject and date
-                 as described above, outputTags). Its rows give R.rows'
-                 Subject, Date and Tags
+                 tags (";"-joined) and, optionally, a var_<name> column
+                 per dataset variable (DatasetVariables.columns), one
+                 row per dataset; default: from the runner without
+                 loading a source (subject and date as described above,
+                 outputTags, outputVariables). Its rows give R.rows'
+                 Subject, Date, Tags and var_ columns
     Runs         a DatasetRuns that keeps the parts (default: a new one,
                  dropped afterwards). Pass one to reuse parts across
                  calls; after a cancel it holds the parts finished
@@ -4239,6 +5034,13 @@ Source: [analysis/epochMatrix.m](https://github.com/dstolz/ephys_analysis/blob/m
                  N >= 1: up to N at once on process workers
                  (DatasetRuns.run's Workers; CheckFcn then stops between
                  datasets, not inside one)
+    ReleaseFcn   ReleaseFcn(SRC) after each dataset computed here
+                 (DatasetRuns.run's). [] (default): its outputs' cache is
+                 cleared, so one dataset's spikes and signals are held at a
+                 time; DatasetBrowser passes its DatasetCache's, which keeps
+                 them for the next compute
+    LocalFcn     TF = LocalFcn(key): with Workers, true computes the
+                 dataset here (DatasetRuns.run's; [] = none)
 
   PARTS (assembly only) is a struct array or a cell array of part
   structs; each may hold key (default "part<k>"); nEpochs, valueUnits and
@@ -4324,7 +5126,8 @@ Source: [analysis/epochMatrixSettings.m](https://github.com/dstolz/ephys_analysi
   (no probe) takes all its columns: signal.channels and signal.shanks
   are the probe's pick then, so K = "AUX" clears them; and
   signal.magnitude is AUX's, so a probe signal K clears it when AUX is
-  in data.
+  in data. A signal K keeps only its own signal.downsample rate (the
+  others become []).
 
   Fields of S, in this order
     data       what is computed, one kind or several (a string row, each
@@ -4364,6 +5167,17 @@ Source: [analysis/epochMatrixSettings.m](https://github.com/dstolz/ephys_analysi
                  magnitude  the channels' vector magnitude, one row
                             (AUX's accelerometer; false)
                  statistic  "mean" (default) | "median" over the epochs
+                 downsample struct, one field per signal (LFP, MUA,
+                            SPIKE, AUX): the rate, Hz, that signal is
+                            brought to before anything else is done
+                            with it ([] = the rate on file, the
+                            default for each). Anti-aliased
+                            (resampleSignal: flat and free of aliases
+                            up to 0.38 x the new rate, so pick a rate
+                            at least 2.6 x the highest frequency
+                            studied); a rate at or above the one on
+                            file leaves the signal as it is. Fields
+                            left out are []: struct('LFP', 250)
   Every kind
     normalize  struct, applied to the assembled matrix (epochMatrixNormalize),
                each row's trace in each group against its own values:
@@ -4393,7 +5207,10 @@ Source: [analysis/epochMatrixSettings.m](https://github.com/dstolz/ephys_analysi
 
   ID is the cache identity of the results S gives: a struct holding data,
   ref, window, selection, the fields that apply to data (spikes: units,
-  measure, binSec, baseline, auroc; signals: signal), keepEpochs (only
+  measure, binSec, baseline, auroc; signals: signal, with downsample
+  only the rate of data, and only when it is set, so a new MUA rate
+  keeps the cached LFP parts and no rate keeps the identity the code
+  had before downsample existed), keepEpochs (only
   when true, so the identity without it is unchanged) and version,
   epochMatrixSettings' version of the part builders (see below).
   DatasetRuns.idText(ID) is its text, which is the same after a JSON
@@ -4411,7 +5228,7 @@ Source: [analysis/epochMatrixSettings.m](https://github.com/dstolz/ephys_analysi
     SaveAs     a .json file: write the checked settings returned there
 
   Errors: epochMatrixSettings:UnknownField (a field S has no place for, at
-  the top or inside units, signal, auroc or normalize; ref, window and
+  the top or inside units, signal, signal.downsample, auroc or normalize; ref, window and
   selection raise theirs as this too), epochMatrixSettings:BadValue (any
   value that does not fit, a Kind not in data, or a file that is not a
   settings file), epochMatrixSettings:SeveralData (ID or NAME asked for
@@ -4608,6 +5425,8 @@ Source: [analysis/epochMatrixRaster.m](https://github.com/dstolz/ephys_analysis/
   Fields of X
     row, label     ROW and its R.rows.label
     key, name      its dataset (R.epochs(k).key and name)
+    variables      the dataset's variables, a struct of values
+                   (X.variables.probeDepth = 1200; R.datasets' var_ columns)
     rowKind        "unit" or "channel" (R.rowKind)
     order          the Order used
     t              R.t (column, s from the event)
@@ -4703,6 +5522,9 @@ Source: [analysis/sessionData.m](https://github.com/dstolz/ephys_analysis/blob/m
 
   D fields
     key, name, folder, subject, startTime, tags
+    variables         the dataset's variables as a struct of values
+                      (D.variables.probeDepth = 1200; src.variables)
+    variableInfo      table of them with label and units (src.variableInfo)
     fs, durationSec   the recording's rate and length (NaN when unknown)
     data              the kind: "units" | "detected" | "LFP" | "MUA" |
                       "SPIKE" | "AUX"; "trials" with TrialsOnly
@@ -4712,8 +5534,14 @@ Source: [analysis/sessionData.m](https://github.com/dstolz/ephys_analysis/blob/m
                       table() for a signal)
     signal            [nSamples x nChannels] single, uV (AUX: V), row k
                       at (k-1)/signalFs ([] for spike data). Whole: a MUA
-                      at 2 kHz x 64 channels x 1 h is ~1.8 GB
+                      at 2 kHz x 64 channels x 1 h is ~1.8 GB. With a
+                      rate in S.signal.downsample.(data) below the one
+                      on file, it is brought to that rate first
+                      (resampleSignal: anti-aliased, flat to 0.38 x
+                      the new rate, t = 0 kept on row 1)
     signalFs          its rate, Hz (NaN for spike data)
+    signalFsFile      the signal's rate on file, Hz: signalFs unless
+                      downsampled (NaN for spike data)
     channels          table, one row per column of signal
                       (selectChannels' META; table() for spike data)
     events            struct: line -> [k x 2] [t_on t_off] s, digital
@@ -4791,9 +5619,11 @@ Source: [analysis/epochMatrixFieldTrip.m](https://github.com/dstolz/ephys_analys
   Both carry
     trialinfo   [resultGroup trial]: the epoch's group in R.groupLabels
                 (the same across datasets) and its trial in the session
-    cfg         dataset, name, description, event, window, groupLabels,
-                groups (R.labels.groups), trialinfoColumns and epochs (the
-                epochs' table, R.epochs(k).E)
+    cfg         dataset, name, variables (the dataset's variables, a struct
+                of values: R.datasets' var_ columns), description, event,
+                window, groupLabels, groups (R.labels.groups),
+                trialinfoColumns and epochs (the epochs' table,
+                R.epochs(k).E)
   Class="single" keeps a signal's data single.
 
   Errors: epochMatrixFieldTrip:NoEpochs, epochMatrixFieldTrip:BadFs.
@@ -4849,8 +5679,9 @@ Source: [analysis/sessionDataFieldTrip.m](https://github.com/dstolz/ephys_analys
     cfg.event   the pulses at the recording rate (sample = timestamp + 1)
     cfg.artifact the erased periods, [tStart tEnd] s
 
-  Both carry cfg.dataset, cfg.name and cfg.groups (the session's groups
-  table). Window=[pre post] (s) adds cfg.trl, the trials the Trials tab
+  Both carry cfg.dataset, cfg.name, cfg.groups (the session's groups
+  table) and cfg.variables (the dataset's variables, a struct of values:
+  cfg.variables.probeDepth = 1200). Window=[pre post] (s) adds cfg.trl, the trials the Trials tab
   keeps around Align (a column of D.trials on the digital clock,
   "TrialOnset" by default), as [beg end offset group trial]: group is the
   trial's row of cfg.groups, trial its row of D.trials; trials that run off
@@ -4920,8 +5751,9 @@ Source: [analysis/epochMatrixMTRF.m](https://github.com/dstolz/ephys_analysis/bl
   trialinfo is [resultGroup trial] (the epoch's group in R.groupLabels
   and its trial in the session) as a table; start each epoch's first
   sample on the dataset's continuous clock; cfg holds dataset, name,
-  data, description, event, window, groupLabels, groups and the epochs
-  table.
+  variables (the dataset's variables, a struct of values: R.datasets'
+  var_ columns), data, description, event, window, groupLabels, groups
+  and the epochs table.
 
   Each epoch of a signal is resampled with the others in one call and
   mirrored past its ends (mTRFExport.resample), so its first and last
@@ -5020,7 +5852,8 @@ Source: [analysis/sessionDataMTRF.m](https://github.com/dstolz/ephys_analysis/bl
   (respLabels, pos), the feature names (stimLabels), each trial's start
   on the continuous clock (start), trialinfo (segments: first and last
   sample at fs; trials: the trial's row of D.trials and its group, or
-  the pulse's index) and cfg (dataset, name, data, mode, window, align,
+  the pulse's index) and cfg (dataset, name, variables (the dataset's
+  variables, a struct of values), data, mode, window, align,
   stimulus, the options).
 
   A stimulus shorter than the response is padded with zeros (silence
@@ -5060,9 +5893,11 @@ Source: [analysis/sessionDataNeuroGLM.m](https://github.com/dstolz/ephys_analysi
 | `Units` | `double` | `[]` |  |
 | `Signal` |  | `[]` |  |
 | `DropArtifacts` | `(1,1) logical` | `true` |  |
+| `MinArtifactSec` | `(1,1) double` | `0` | `mustBeNonnegative` |
 | `Responses` | `string` | `["Hit" "Miss" "CR" "FA" "Abort"]` |  |
 | `ResponseLine` | `(1,1) string` | `""` |  |
-| `ResponseLatency` | `(1,1) string` | `"RespLatency"` |  |
+| `ResponseEdge` | `(1,1) string` | `"onset"` | `mustBeMember(opts.ResponseEdge, ["onset" "offset"])` |
+| `ResponseAfter` | `(1,1) string` | `"Trial"` |  |
 
 <details><summary>Help text</summary>
 
@@ -5075,9 +5910,14 @@ Source: [analysis/sessionDataNeuroGLM.m](https://github.com/dstolz/ephys_analysi
     timing         every digital line's pulses, "<line>_on" and
                    "<line>_off" (D.eventsContinuous: the pulses are on the
                    spikes' clock)
-                   with ResponseLine=, "response_time": that line's onset
-                   plus the trial's ResponseLatency on Hit and FA trials,
-                   TrialOffset on Miss and CR trials (when each is coded)
+                   with ResponseLine=, "response_time": the first
+                   ResponseLine ResponseEdge after each ResponseAfter
+                   onset, from the digital lines alone
+    periods        every digital line's pulses whole, "<line>_box": the
+                   [m x 2] [start stop] ms, from the trial's start, of
+                   the periods the line is on inside the trial, cut at
+                   its edges (NeuroGLMExport.designSpec's Boxcars: a
+                   kernel on the line's boxcar, not on its edges)
     values        trialIndex (the row of D.trials), group (the trial's
                    row of D.groups), the response code (D.respField),
                    every trial parameter (D.paramNames) and, with a
@@ -5103,25 +5943,34 @@ Source: [analysis/sessionDataNeuroGLM.m](https://github.com/dstolz/ephys_analysi
                 second Load whole sessions), its channels as a continuous
                 variable ([])
     DropArtifacts   drop the trials whose span touches an erased period
-                (D.artifacts; true)
+                (D.artifacts; true). The browser's trial selection
+                (Artifacts: Exclude epochs) is selection.excludeArtifacts
+    MinArtifactSec  only erased periods at least this long count for
+                DropArtifacts (0: every one; the selection's
+                minArtifactSec, "at least (s)")
     Responses   the response words (respCodeBits) a trial's "response" can
                 be, the first that matches wins; "" on a trial with none
                 (["Hit" "Miss" "CR" "FA" "Abort"])
-    ResponseLine     the digital line whose onset the response latency
-                counts from, e.g. "RespWindow" ("": no response_time)
-    ResponseLatency  the trial column holding the latency, ms
-                ("RespLatency"); a Hit or FA without a finite value has
-                no response_time
+    ResponseLine     the digital line whose edge is the response, e.g.
+                "Platform" ("": no response_time)
+    ResponseEdge     that line's "onset" (default) or "offset"
+    ResponseAfter    the digital line whose onsets the search starts
+                from, e.g. "RespWindow" ("Trial", the default: each
+                trial's onset). The search stops at the next trial's
+                onset: a trial without the edge before then has no
+                response_time. No trial column is read
 
   INFO fields: trialIndex (the row of D.trials of each expt.trial), spans
   ([start stop] s on the continuous clock), units (D.units' rows kept,
-  plus variable), lines (table: line, on, off: the variable names), values
+  plus variable), lines (table: line, on, off, box: the variable names), values
   (table: column, variable), signal (the continuous variable's name, ""),
   response, responseTime (those variables' names, ""), nDroppedEdge,
-  nDroppedArtifact. expt.param holds key, name, fs, binMs, window, align,
+  nDroppedArtifact, nDroppedSignal (trials the signal does not cover, or
+  shorter than one bin). expt.param holds key, name, variables (D.variables, the
+  dataset's variables as a struct of values), fs, binMs, window, align,
   trialLine, groups (D.groups) and the same tables and names.
 
-  Errors: sessionDataNeuroGLM:NoSpikes, :NoTrials, :NoColumn,
+  Errors: sessionDataNeuroGLM:NoSpikes, :NoTrials, :NoColumn, :NoLine,
   :SignalMismatch, :BadResponse, those of resolveEvents and
   NeuroGLMExport's.
 
@@ -5321,9 +6170,11 @@ Source: [analysis/epochMatrixCSD.m](https://github.com/dstolz/ephys_analysis/blo
                     epoch's group (E.resultGroup)
     groupLabels     R.groupLabels; nEpochs [nGroups x 1] the epochs per group
     units           "V"
-    cfg             dataset, name, data, description, event, window,
-                    groupLabels, groups (R.labels.groups), scale (what
-                    divided the result's values to give V)
+    cfg             dataset, name, variables (the dataset's variables, a
+                    struct of values; R.datasets' var_ columns), data,
+                    description, event, window, groupLabels, groups
+                    (R.labels.groups), scale (what divided the result's
+                    values to give V)
   The potentials are what R.data averages: each epoch after Detrend,
   Baseline, Magnitude and Rectify, never normalized, scaled from the
   result's unit (uV, mV or V in R.rows.units, else R.valueUnits) to V.
@@ -5391,7 +6242,8 @@ Source: [analysis/sessionDataCSD.m](https://github.com/dstolz/ephys_analysis/blo
                     (D.eventsContinuous: line -> [t_on t_off])
     units           "V"
     cfg             dataset, name, data, groups (the session's groups
-                    table), scale (what multiplied the signal to give V)
+                    table), variables (the dataset's variables, a struct
+                    of values), scale (what multiplied the signal to give V)
   and, with Window=[pre post] (s), the kept trials cut around Align (a
   column of D.trials on the digital clock, "TrialOnset" by default) as
   epochMatrixCSD gives a result's epochs:
@@ -5411,7 +6263,7 @@ Source: [analysis/sessionDataCSD.m](https://github.com/dstolz/ephys_analysis/blo
     p = P(1); i = 1:round(2 * p.fs);
     [csd, G] = kcsdEstimate(p.pos_mm, p.signal(:, i));
 
-  Errors: sessionDataCSD:NoSignal (spike data or "Load trials only"),
+  Errors: sessionDataCSD:NoSignal (spike data or "Trials Only"),
   sessionDataCSD:NoPositions, sessionDataCSD:NoColumn,
   sessionDataCSD:NoTrials (Window given, no trials with an Align column),
   sessionDataCSD:Units.
@@ -5765,12 +6617,19 @@ Source: [analysis/figureSkipReason.m](https://github.com/dstolz/ephys_analysis/b
   no numeric trial parameter), or whose param or seriesParam the trials
   lack ("no trial parameter X"); a spectrum, spectrogram or coherence
   panel without the Chronux toolbox on the path ("Chronux is not on the
-  path"). A spectrum or coherence panel on timeBase "range" is not
+  path"); a trial panel (trialDist, trialHist, trialScatter) without
+  paired trials ("no paired trials") or whose selection's groupBy, or
+  categoryParam / seriesParam (categories / series "param"), the trials
+  lack ("no trial parameter X"). A spectrum or coherence panel on timeBase "range" is not
   aligned to events: it needs none of the alignment's lines, trials or
   parameters. A layer's: "no sorted units", "no detected
   spikes", "no <SIGNAL> extract"; events: "no line X" (or of its
   sequence), "no paired trials" (trial scope or "Trial"), "no trial
-  parameter X" (offsetParam); a following layer: "AUX has no recording channel: bind
+  parameter X" (offsetParam); trials: what its measure (and a scatter's
+  x measure) needs, for the A event (from) and, for a delay or a count,
+  the B event (to): "no paired trials" (trial scope or "Trial"), "no
+  line X", "no trial parameter X" (offsetParam), and a param measure's
+  column ("no trial parameter X"); a following layer: "AUX has no recording channel: bind
   it to fixed channels" (an AUX layer following a unit, or a channel of
   another signal), "no unit or channel observed" (a dataset figure); a
   source the panel type does not draw, or events drawn as a train on a
@@ -5885,7 +6744,9 @@ Source: [analysis/figurePanelRegistry.m](https://github.com/dstolz/ephys_analysi
   REG = figurePanelRegistry() is a struct with one field per panel type
   of EphysAnalysisConfig.panelTypes() (raster, psth, continuous, heatmap,
   waveforms, probemap, corrmap, rate, tuning, spectrum, spectrogram,
-  coherence, eventTrace), each a struct with
+  coherence, itpc, eventTrace, trialDist, trialHist, trialScatter, strf,
+  legend),
+  each a struct with
     compute  @(src, panel, E, G, ctx) -> P, the panel's result: P.layers,
              one entry per layer of the panel (figurePanelLayers: name,
              source, binding, category, eventsAs, skip, R, meta). SRC is
@@ -5901,21 +6762,25 @@ Source: [analysis/figurePanelRegistry.m](https://github.com/dstolz/ephys_analysi
              P is the panel's result (F.panels(k) of computeFigure),
              LOOK what renderFigure passes (style, colors: the trial
              groups' palette, W: the panel's [pre post], spec, panel: the
-             spec's panel, panelId, isTop, isBottom, epochs, groups,
-             observation, isTime) and HK figDrawResult's struct: axes,
-             legendHandles, legendLabels, legendGroup, yName, extraAxes
-             (a coherence panel's phase axes under its magnitude)
+             spec's panel, panelId, epochs, groups, observation, isTime)
+             and HK figDrawResult's struct: axes, legendHandles,
+             legendLabels, legendGroup, yName, extraAxes (a coherence
+             panel's phase axes under its magnitude)
   EphysAnalysisRunner.computeFigure and renderFigure dispatch through it
   (no switch on the type). The functions live in analysis/private:
   computeRasterPanel, computePsthPanel, computeContinuousPanel,
   computeHeatmapPanel, computeWaveformsPanel, computeProbeMapPanel,
   computeCorrMapPanel, computeRatePanel, computeTuningPanel,
   computeSpectrumPanel, computeSpectrogramPanel, computeCoherencePanel,
-  computeEventTracePanel,
+  computeItpcPanel, computeEventTracePanel, computeTrialDistPanel, computeTrialHistPanel,
+  computeTrialScatterPanel, computeStrfPanel, computeLegendPanel,
   and drawRasterPanel, drawPsthPanel, drawContinuousPanel,
   drawHeatmapPanel, drawWaveformsPanel, drawProbeMapPanel,
   drawCorrMapPanel, drawRatePanel, drawTuningPanel, drawSpectrumPanel,
-  drawSpectrogramPanel, drawCoherencePanel, drawEventTracePanel.
+  drawSpectrogramPanel, drawCoherencePanel, drawItpcPanel, drawEventTracePanel,
+  drawTrialDistPanel, drawTrialHistPanel, drawTrialScatterPanel,
+  drawStrfPanel, drawLegendPanel. A legend panel computes and draws nothing: renderFigure
+  puts the figure's legend on its hidden axes.
 
   See also EphysAnalysisRunner.computeFigure, renderFigure, EphysAnalysisConfig.panelTypes.
 ```
@@ -5982,6 +6847,7 @@ Source: [analysis/figureCompute.m](https://github.com/dstolz/ephys_analysis/blob
 | `Check` |  | `[]` |  |
 | `Reuse` |  | `[]` |  |
 | `Latency` | `(1,1) logical` | `true` |  |
+| `CacheOnly` | `(1,1) logical` | `false` |  |
 
 <details><summary>Help text</summary>
 
@@ -6040,7 +6906,9 @@ Source: [analysis/figureCompute.m](https://github.com/dstolz/ephys_analysis/blob
   (by panel type).
 
   F fields
-    kind "figure", id, spec (SPEC), dataset (SRC.name), observation (OBS
+    kind "figure", id, spec (SPEC), dataset (SRC.name), subject (SRC.subject;
+    "" without), variables (SRC.variables, the dataset's variables as a
+    struct of values; struct() without), observation (OBS
     as a struct: kind, label, unitId, channel, column, shank, depth,
     meta, group, groupLabel), epochs (E; [] when no panel is aligned), groups (G; []
     likewise), skip ("" or why a per-group observation has no epoch),
@@ -6097,7 +6965,11 @@ Source: [analysis/figureCompute.m](https://github.com/dstolz/ephys_analysis/blob
   passes its own checkpoint while PollFcn is set, the app's preview:
   after cancel() it throws EphysAnalysisRunner:Canceled). Latency=false
   leaves the latencies out (figureSessionCompute takes them once, on the
-  rows merged across the sessions). Errors:
+  rows merged across the sessions). CacheOnly=true (with Reuse) computes
+  nothing: a step the cache lacks (the epochs, a panel's layers, a
+  unit's latency or onset) throws figureCompute:CacheMiss, naming it
+  (the skip reasons, cheap, are still taken); the app tries it first, so
+  an edit that needs no compute shows at once. Errors:
   EphysAnalysisRunner:FigureSkipped, EphysAnalysisRunner:NoObservation
   (OBS omitted and the dataset offers none), and epochTable's for the
   figure's own epochs.
@@ -6105,6 +6977,50 @@ Source: [analysis/figureCompute.m](https://github.com/dstolz/ephys_analysis/blob
   See also EphysAnalysisRunner.computeFigure, figureLatencies,
   figureObservations, figureSkipReason, figurePanelRegistry,
   EphysAnalysisConfig.figureFor, renderFigure.
+```
+
+</details>
+
+### figureDataSpec
+
+```matlab
+d = figureDataSpec(spec)
+```
+
+A figure spec without what only its drawing reads: what figureCompute's results depend on.
+
+Source: [analysis/figureDataSpec.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/figureDataSpec.m)
+
+<details><summary>Help text</summary>
+
+```text
+  D = figureDataSpec(SPEC) for a spec of EphysAnalysisConfig.figureFor
+  is SPEC without
+    the figure's   id, autoId, enabled, title, layout, aesthetics and
+                   style (the error a band takes is each panel's:
+                   figureErrorType)
+    each panel's   title, box, xLabel, yLabel, xSide, ySide, xShow, yShow,
+                   rect, note and overlays, and the options of LookOptions (the draw
+                   functions' alone: the compute functions read none of
+                   them; a trial panel keeps its testAlpha, xScale, yScale
+                   and display: the stars are computed, a scatter fits in
+                   the scale drawn, and a display change computes again,
+                   cheaply); a PSTH's latencyBox
+                   and onsetLine count only as
+                   on or off (they keep its raster rows: their looks are
+                   the drawing's), a raster's onsetLine not at all
+    each layer's   color and lineStyle
+  and with the probe block (probe) as its enabled alone: how the tiles of
+  a probe figure are picked and laid out changes no tile's compute.
+  The figure's latency block (latency) stays: the latencies are computed
+  from it (figureLatencies, keyed by the settings each rule reads).
+  figureCompute keys what it keeps with it (its Reuse): two specs with
+  the same D compute the same results, so an edit of the looks alone
+  computes nothing again. An option a compute function starts to read
+  leaves LookOptions; one left in it that only the drawing reads costs a
+  compute again, never a wrong figure.
+
+  See also figureCompute, figureErrorType, EphysAnalysisRunner.computeFigure.
 ```
 
 </details>
@@ -6130,17 +7046,18 @@ Source: [analysis/figureChronuxSettings.m](https://github.com/dstolz/ephys_analy
 
 ```text
   S = figureChronuxSettings(TYPE, OP, W, ANALYSIS) overlays the options OP
-  of a panel of TYPE ("spectrum", "spectrogram" or "coherence";
+  of a panel of TYPE ("spectrum", "spectrogram", "coherence" or "itpc";
   panelTypes().DefaultOptions) on chronuxSettings() and checks them
-  there: S.analysis = ANALYSIS (default: "spectrum", "specgram" or
-  "coherence" by TYPE; the compute passes "spikeSpectrum",
+  there: S.analysis = ANALYSIS (default: "spectrum", "specgram",
+  "coherence" or "itpc" by TYPE; the compute passes "spikeSpectrum",
   "spikeSpecgram", "spikeField" or "unitCoherence" for spike layers),
   S.window = W ([pre post] s, the
   panel's window; [] keeps the default), and from OP: timeBase, range,
   segmentSec, taperMode, TW, K, W, p, pad, fpass, err, errP, detrend,
   spikeFs, movingwin, overTime, the baseline (OP.baseline.Mode and
   .Window as baseline / baselineWindow) and display.scale / showPhase.
-  A spectrogram is always on the aligned time base. Errors are
+  A spectrogram and a phase coherence (itpc) are always on the aligned
+  time base. Errors are
   chronuxSettings' (chronuxSettings:BadValue, chronuxSettings:Baseline):
   validate reports their message as the panel's options error.
 
@@ -6183,7 +7100,7 @@ Source: [analysis/figureAurocCalls.m](https://github.com/dstolz/ephys_analysis/b
 [h, how] = renderFigure(F, spec, target, opts)
 ```
 
-Draw one computed figure: its panels laid out on its grid, with one legend and the figure's title.
+Draw one computed figure: its panels at their places on the page, with one legend and the figure's title.
 
 Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/renderFigure.m)
 
@@ -6197,6 +7114,7 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
 | --- | --- | --- | --- |
 | `Design` |  | `""` |  |
 | `UserAesthetics` | `(1,1) logical` | `true` |  |
+| `UserRules` |  | `[]` |  |
 | `Editable` |  | `"auto"` |  |
 | `OnRemember` |  | `[]` |  |
 | `OnGoto` |  | `[]` |  |
@@ -6206,6 +7124,10 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
 | `BatchYLim` |  | `[]` |  |
 | `Reuse` | `(1,1) logical` | `false` |  |
 | `InPlaceOnly` | `(1,1) logical` | `false` |  |
+| `KeptOnly` | `(1,1) logical` | `false` |  |
+| `LayoutOnly` | `(1,1) logical` | `false` |  |
+| `PlaceMoved` | `(1,1) logical` | `false` |  |
+| `RectsOnly` | `(1,1) logical` | `false` |  |
 | `Scale` | `(1,1) double` | `1` | `mustBePositive, mustBeFinite` |
 
 <details><summary>Help text</summary>
@@ -6221,20 +7143,24 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
   Layout   its own engine, not MATLAB's tiled layout: TARGET (emptied;
            a grid layout gets a panel: figureCanvas) holds one axes per
            panel, which figureLayout places in pixels once everything
-           is drawn and dressed (figureArrange: the plot areas of the
-           rows and columns line up across the grid, in the exact
-           proportions of SPEC.grid.rowHeights and colWidths; between
-           them the room the labels there take and the gap of
-           SPEC.grid.spacing, the clear space between neighboring panels'
-           labels: a preset, "none" making a stack's plot areas flush, or
-           "custom" gaps in px or %; a panel of SPEC.panels(k).size
-           smaller than its cell sits at its align / valign), and again
-           whenever TARGET changes size. An axes TARGET draws panel 1
-           only.
+           is drawn and dressed, and again whenever TARGET changes size:
+           each panel at its rect (SPEC.panels(k).rect, 0-1 of the page
+           inside a margin, from its bottom-left corner), the title over
+           the page (figureArea), each plot area moved in only as far as
+           its labels need to keep SPEC.layout.padding clear of its
+           neighbors' labels and the page's edge (figurePlace; with
+           layout.boxesMean "outer" a rect holds the panel with its
+           labels). Panels put flush stay flush; plot edges that line up
+           stay lined up. An axes TARGET draws panel 1 only.
   Panels   each panel type's draw function (figurePanelRegistry: no
-           switch on the type here) draws its layers; a skipped layer
-           says why in the panel, a panel with nothing to draw says so in
-           its middle. SPEC.panels(k).title, when set, titles the panel;
+           switch on the type here) draws its layers. A panel with
+           nothing to draw shows a "cannot draw" sign in its middle (a
+           gray square struck through in red), one that skipped some of
+           its layers a small one at its bottom left (figLayerNotes,
+           brokenGraphic): the reasons are never written in the panel;
+           they show on a click on the sign, and on hover in an app's
+           panel or tab (brokenGraphicTips: a clear image over the sign
+           with the reasons as its tooltip). SPEC.panels(k).title, when set, titles the panel;
            with a title of the figure's own (SPEC.title, which names no
            observation), the top-left panel names the observation.
   Axes     once the type has drawn, the panel's own axis sides and labels
@@ -6245,13 +7171,21 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
            PSTH, continuous, spectrum, coherence or tuning panel with
            options.stack -- which has one on each side); xLabel and yLabel, when set, replace the labels
            drawn. A color bar outside on the side an axis moves to goes
-           to the opposite side.
+           to the opposite side. Last of all (after the time stack),
+           xShow and yShow blank what the panel leaves out: "ticks" its
+           label, "label" its ticks (marks and numbers), "none" both
+           (blankAxes; every y axis of a yyaxis). A trial scatter's
+           marginal strips (its draw's extraLayout "marginals") take
+           none of this but the plot's sides (they show no tick labels);
+           its title goes on the x strip when that is over the plot,
+           and the x overlays stay on the plot.
   Time     every panel sharing the figure's time axis (sharesTime; a
            spectrogram, a coherogram on the epochs too) shows
            [SPEC.window.pre post] (set on each: no linkaxes);
-           figureTimeStack labels a column's stack of time panels once,
-           at its bottom (at its top when their x axes are on top), and
-           drops the inner x tick labels.
+           figureTimeStack labels a stack of time panels put flush one
+           on the other once, at its bottom (at its top when their x
+           axes are on top), and drops the inner x tick labels; panels
+           with a gap between them keep theirs.
   Title    SPEC.title, else "<id>: <observation> — <event> (<n> epochs)"
            (a dataset figure names no observation; a figure with no
            aligned panel no event; a figure merged across sessions,
@@ -6269,6 +7203,15 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
            taken as figureSessionSpec gives it (as it was computed). An
            observation of one trial group (a perGroup figure) names its
            group: in the observation's label, else appended ("· <group>").
+  Variables  the label variables (figureLabelVariables: {Line},
+           {Response}, {Unit}, ...) in SPEC.title, a panel's title, xLabel,
+           yLabel and note text and a layer's name are filled in for F
+           (figureLabelFill; each panel's with its own alignment and trial
+           selection) before anything is drawn. A title of the figure's
+           own that names {Unit} or {Observation} is not followed by the
+           observation on the top-left panel; one that names {Group}
+           gets no "· <group>". The right-click editor edits the texts as
+           typed, with their variables.
   Notes and overlays  each panel's (SPEC.panels(k).note, .overlays, as a
            plot's): the overlays drawn on the panel's axes (drawOverlays,
            every one on them: a panel has no raster / data choice; a
@@ -6279,29 +7222,38 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
            holding the text and the panel's labels on that side; fitted
            to the text once its looks are final, at most half the area;
            a band below or above keeps the axes' left edge and width
-           those of a plain panel; a panel with a band left or right, or
-           smaller than its cell, keeps its own time tick labels:
-           figureTimeStack), placed over the panel or at x, y it sits in
+           those of a plain panel; a panel with a band left or right
+           keeps its own time tick labels: figureTimeStack), placed over
+           the panel or at x, y it sits in
            the axes (placeNote). Their own looks are rules after the
            design's and the user's and before SPEC.aesthetics.
-  Legend   one, in a band east of the panels (Style.LegendLocation: or
-           north, south, west; "inside" in a panel; placeLegend):
-           the trial groups once (as a PSTH panel draws them, else a
-           continuous one, else a raster's bands), then the panels'
-           layer, unit, channel and mark entries, each label once. A
+  Legend   one (none with Style.LegendLocation "none"): the trial groups
+           once (as a PSTH panel draws them, else a continuous one, else
+           a raster's bands), then the panels' layer, unit, channel and
+           mark entries, each label once. It never shrinks a plot area.
+           "auto": in the figure's legend panel (type "legend": its axes
+           hidden, Tag "legendHost"; the legend at its natural size,
+           aligned in the panel's box by the panel's options), else
+           floating, centered in the page's largest free space when it
+           fits there, else inside the first panel (figureLayout: again
+           at every layout); "inside": in the first panel (placeLegend).
+           A legend panel holding no legend says so in small gray text
+           in a preview (a visible figure, or Reuse), nothing in an
+           export. A
            panel with a trial selection of its own (F.panels(k).
            ownSelection) colors its own groups (groupPalette of its
            groups) and lists its entries in a legend of its own inside
            it (placeLegend, "inside"); its title then says its grouping
            ("by <parameter>", "all trials") when it is not the figure's.
-  Style    SPEC.style: FontSize, LineWidth, ShowSEM, the Error* band
-           look, ShowZeroLine, ShowStop, ShowArtifactNote, Grid, Legend*, Colormap,
-           HeatColormap, SortShank / SortDepth, LabelShank / LabelDepth,
-           SiteSize. Its XLim, YLim and CLim are not used: the time
-           panels show the window, and each panel has its own
-           options.yLimMode / yLim / cLim (panelYLimits: a panel with
-           yLimMode "batch" takes the range BatchYLim gives it, else
-           its own).
+  Style    SPEC.style: FontSize, LineWidth, ShowZeroLine, ShowStop,
+           ShowArtifactNote, Grid, Legend*, Colormap, HeatColormap,
+           SortShank / SortDepth, LabelShank / LabelDepth, SiteSize
+           (the error a panel draws and its bands' look are the
+           panel's: options.errorType, errorResamples, band). Its
+           XLim, YLim and CLim are not used: the time panels show the
+           window, and each panel has its own options.yLimMode /
+           yLim / cLim (panelYLimits: a panel with yLimMode "batch"
+           takes the range BatchYLim gives it, else its own).
   Aesthetics  by panel type: the design's (PlotDesign)
            common rules on everything; on each panel's axes the design's
            rules for its type and the user's remembered rules for that
@@ -6311,19 +7263,35 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
            (the figure's own), the later winning. In a visible figure
            (Editable) a right-click on any component opens the aesthetics
            editor on the figure (context kind "figure"; its redraw draws
-           F again with the new SPEC.aesthetics). A panel's box ("on" /
+           F again with the new SPEC.aesthetics). A rule of
+           SPEC.aesthetics that names a panel (its panel field: a
+           panel's id) reaches that panel's components alone
+           (PlotAesthetics.apply). A panel's box ("on" /
            "off"; "auto" leaves the looks' Box) is set last, over all of them.
+           The trial panels' right-click menus also get "Copy data table"
+           and "Export data (CSV)..." (TrialDataExport.attach: their
+           per-trial values).
+           No panel shows the axes toolbar (hideAxesToolbars).
   Probe figures  F of kind "probeFigure" (figureProbeCompute's PF: the
            figure computed for every unit or channel at its site on the
            probe) is drawn by renderProbeFigure with the same options,
            before anything is cleared, and its H and HOW are returned
            (H: renderProbeFigure's fields; data tips there only with
-           DataTips=true; Reuse ignored, InPlaceOnly drawing nothing).
+           DataTips=true; Reuse ignored, InPlaceOnly and KeptOnly drawing
+           nothing).
 
   Options
     Design          "" (default): the user's design (PlotDesign.current;
                     none when UserAesthetics is false); a name; a design
     UserAesthetics  the user's design and remembered rules (default true)
+    UserRules       the user's remembered rules to draw with instead of
+                    the preferences: a struct, a field per kind, as
+                    PlotAesthetics' preference group reads whole
+                    (PlotAesthetics.userRules FROM); [] (default) = the
+                    preferences. EphysAnalysisRunner draws every page of
+                    a run with the rules (and the Design) as they were
+                    when it started, so a look remembered meanwhile is
+                    the next run's
     Editable        "auto" (default: in a visible figure), true or false
     OnRemember      called with the figure's new aesthetics rules when the
                     editor saves them with the figure (the app puts them
@@ -6344,16 +7312,18 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
                     them in its config and draws the figure again. []
                     (default): the figure is drawn again here with them
                     (they are not kept)
-    OnSelect        called with a panel's id and whether Ctrl (Cmd on a
-                    Mac) was down when the panel is clicked with Ctrl or
-                    the "alt" button (a Ctrl+Click reports "alt", as a
-                    right-click does, so the caller tells them apart:
-                    the figure's CurrentModifier is the second argument,
-                    and the app also has its own record of the key). On
-                    the panel's axes, labels and anything drawn in them;
-                    the app makes the panel the selected one of its
-                    figure editor. [] (default): the panels take no such
-                    click
+    OnSelect        called with a panel's id, whether Ctrl (Cmd on a
+                    Mac) was down and whether Shift was, when the panel
+                    is clicked with Ctrl, with Shift or with the "alt"
+                    button (a Ctrl+Click reports "alt", as a right-click
+                    does, so the caller tells them apart: the figure's
+                    CurrentModifier is the second argument, and the app
+                    also has its own record of the key; a Shift+Click
+                    reports "extend"). On the panel's axes, labels and
+                    anything drawn in them; the app makes the panel the
+                    selected one of its figure editor (Shift: adds it to
+                    the panels selected, or takes it out). []
+                    (default): the panels take no such click
     DataTips        "auto" (default: in a visible figure), true or false:
                     data tips that name the point's quantities, trial,
                     unit or channel, panel and dataset (FigureDataTips;
@@ -6365,24 +7335,38 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
     Reuse           false (default) or true (the app's preview): TARGET (a
                     figure, panel or tab) keeps what was drawn (appdata
                     FigureDrawing), and the next drawing with Reuse keeps
-                    the panels of the last one that would be drawn alike:
-                    the same result (F.panels(k), with the latencies it
-                    reads: an edit of the latency block draws again only
-                    the panels that read them), panel spec, group colors
-                    and batch range, while what every panel depends on is
-                    the same too (F but its panels, SPEC but its panels'
-                    contents, every panel's place, sides, time axis and
-                    note, the style, the design, the remembered looks, the
-                    size of TARGET). Only the other panels are drawn
-                    again; the kept ones go back to where a new panel
-                    starts and everything drawn across the panels (tick
-                    sizes, the time stack, the legend, the title, the
-                    looks, the layout) is done again over all of them, so
-                    the figure is the one a whole drawing makes. A time
-                    panel drawn again whose x limits are not the figure's
-                    window (it could change its neighbors' time axis)
-                    draws everything; so does any other change. Kept
-                    parts keep their right-click menus and data tips.
+                    each panel of the last one that would be drawn alike,
+                    found by its id (a panel removed or moved up the list
+                    leaves the others kept): the same result (F.panels(k),
+                    with the latencies it reads: an edit of the latency
+                    block draws again only the panels that read them),
+                    panel spec, group colors, batch range, the user's
+                    remembered looks of its kind, whether another time
+                    panel shares its column (inTimeColumn: a heat map's
+                    color bar goes inside it then) and the place where a
+                    new drawing of it starts (its plot area before the
+                    layout, from the rects: a panel moved or resized by
+                    an edit that is not inPlace's is drawn again), while
+                    what every panel depends on is the same too (F but
+                    its panels, SPEC but its panels' contents and its
+                    layout, neither one's id: an automatic id that
+                    follows a panel removed keeps the others; the
+                    style, the design, the remembered
+                    "figure" looks, the size of TARGET). Only the other
+                    panels are drawn again; the kept ones go back to
+                    where a new panel starts, as it was drawn (their tick
+                    values, tick labels, fonts, titles and labels as
+                    their type and panelAxes left them: dressState,
+                    restoreDress), and everything drawn across the panels
+                    (tick sizes, the time stack, blanked axes, the
+                    top-left panel's observation, the legend, the title,
+                    the looks, the layout) is done again over all of
+                    them, so the figure is the one a whole drawing makes
+                    whichever panels went or moved. A time panel drawn
+                    again whose x limits are not the figure's window (it
+                    could change its neighbors' time axis) draws
+                    everything; so does any other change. Kept parts keep
+                    their right-click menus and data tips.
                     An edit of text only -- a panel's xLabel, yLabel or
                     title, the figure's own title -- draws nothing: the
                     new text is set on the label or title drawn and the
@@ -6394,13 +7378,74 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
                     after (an empty label or title has no looks set and
                     no menu) and that nothing else decides (a time panel
                     with further axes; a title that is the type's own or
-                    names the observation) is set so; any other edit is
+                    names the observation) is set so. An edit of the
+                    panels' rects or of SPEC.layout alone (or with such
+                    text) draws nothing either: the parts go back to
+                    where a new drawing starts and figureLayout lays
+                    them out at the new rects (inPlace); one that
+                    changes which panels touch which (a time stack's
+                    labels change), the top-left panel, or the panels or
+                    their order is drawn as above. Any other edit is
                     drawn as above.
     InPlaceOnly     false (default) or true: with Reuse (implied), only
                     an edit inPlace can set is made; nothing is drawn
                     when it cannot be (HOW is "", H []), so the caller
                     can compute and draw as for any other edit (the app:
                     autoFigurePreview, with no busy card for a label)
+    KeptOnly        false (default) or true: with Reuse (implied), only a
+                    drawing that keeps every panel (HOW "kept", or
+                    "inplace") is made; when any panel would be drawn
+                    again, nothing is done (HOW "", H []; TARGET as it
+                    was), so the caller can compute and draw as for any
+                    other edit (the app: a panel removed or moved up the
+                    list settles so, with no busy card). A probe figure
+                    draws nothing with it
+    LayoutOnly      false (default) or true: lay the drawing TARGET keeps
+                    (from a drawing with Reuse) out at SPEC's rects and
+                    layout, whatever else differs: its parts go back to
+                    where a new drawing starts and figureLayout lays them
+                    out at the new places, the legend and the title
+                    with them; no text is set and nothing is drawn, so a
+                    time stack's labels and the top-left panel's title
+                    stay as drawn (HOW "layout"). SPEC may leave panels
+                    of the drawing out and give the rest in another
+                    order (by id): the panels left out are deleted (the
+                    figure's legend with its legend panel), the rest
+                    stacked in SPEC's order, and the drawing kept loses
+                    them, so the next drawing with Reuse keeps the rest by
+                    id and dresses them anew (else the drawing kept is
+                    unchanged, so the next drawing with Reuse compares
+                    with what it shows). Done only when every panel of
+                    SPEC is in the drawing with all its parts; else
+                    nothing (HOW "", H []). F is not read. The app's
+                    Arrange lays its preview out so after a drag
+                    (arrangedPreview), out of date or not, and a panel
+                    removed goes from the preview at once
+    PlaceMoved      false (default) or true: with InPlaceOnly or
+                    LayoutOnly, an edit of the panels' rects alone (no
+                    text set, the layout settings as they were) lays
+                    out only the panels whose rects changed since the
+                    last layout: their parts alone go back to where a new
+                    drawing starts, they alone are measured, and the
+                    others keep their places unless figurePlace moves
+                    them (a neighbor flush with a moved panel), with
+                    their last measures (figureLayout's Moved). Anything
+                    else, or a layout that does not fit the last one, is
+                    laid out whole as above. The app's Arrange places
+                    its panels so (arrangedPreview): a release takes a
+                    fraction of a second on a figure of many panels
+    RectsOnly       false (default) or true: with InPlaceOnly (and
+                    PlaceMoved implied), the caller says SPEC differs
+                    from the drawing TARGET keeps in its panels' rects
+                    alone (the app's Arrange, which knows it: only rects
+                    were set), so nothing else is compared or filled in
+                    (no label variables, no drawing keys): when which
+                    panels touch which and the top-left panel are as
+                    drawn (the arrange key), the panels moved are laid
+                    out as PlaceMoved lays them out, the drawing kept
+                    records the new rects and the right-click editor's
+                    context takes SPEC (HOW "inplace"); else nothing is
+                    done (HOW "", H []). F is read for that context only
     Scale           1 (default): the drawing at the sizes it is exported
                     at. S: a drawing shown S times as wide as its export
                     page at 96 dpi (the app's preview, drawn to fit its
@@ -6411,7 +7456,7 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
                     line width, marker size, error bar cap and legend
                     token times S (a scatter's marker area times S^2;
                     PlotAesthetics.scaleSizes) and the layout's px
-                    (margin, gaps, legend and note spacing) too, before
+                    (margin, padding, note spacing) too, before
                     the layout. So everything keeps the proportion to the
                     page it has in the export: whatever set the size (the
                     style, a draw function, the design, the remembered
@@ -6421,18 +7466,22 @@ Source: [analysis/renderFigure.m](https://github.com/dstolz/ephys_analysis/blob/
                     reads and sets the exported sizes
 
   HOW: "drawn" (drawn, all of it or the panels Reuse could not keep),
-  "inplace" (only text set on the drawn handles), or "" (InPlaceOnly and
-  nothing done).
+  "kept" (Reuse kept every panel: only what is drawn across the panels
+  done again), "inplace" (only text set on the drawn handles, and the
+  parts laid out again), "layout" (LayoutOnly: laid out at SPEC's
+  places), or "" (InPlaceOnly, KeptOnly or LayoutOnly and nothing done).
 
   H fields
     layout  what the figure is laid out on (TARGET, or the panel made in
             a grid layout): its axes, the hidden axes of its title (Tag
             "titleHost") and note bands, its legend ([] for an axes
-            TARGET)
+            TARGET). It keeps where everything went (appdata
+            FigureLayoutResult: figureLayout)
     axes    the panels' axes drawn, in panel order
     panels  one per SPEC.panels: id, type, axes (empty when not drawn),
             extraAxes (a coherence panel's phase axes, drawn under its
-            magnitude; dressed with the panel type's looks),
+            magnitude; a trial scatter's marginal strips, the x strip
+            then the y strip; dressed with the panel type's looks),
             note (its text, empty without one), overlays (the lines
             and patches drawn) and yExtent (a panel with yLimMode: its
             y extent in its values' units, [lo hi], the draw function's
@@ -6470,6 +7519,7 @@ Source: [analysis/figureCaption.m](https://github.com/dstolz/ephys_analysis/blob
 | `Sessions` |  | `[]` |  |
 | `Auroc` |  | `[]` |  |
 | `YShared` | `(1,1) double` | `NaN` |  |
+| `Results` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
@@ -6523,6 +7573,14 @@ Source: [analysis/figureCaption.m](https://github.com/dstolz/ephys_analysis/blob
   and the series ("a color per session", "per subject", "all sessions
   averaged") and the trial groups' handling ("trial groups pooled", "one
   figure per trial group", "trial groups by line style").
+  A trial panel (trialDist, trialHist, trialScatter) says what it draws:
+  "a distribution of Stim onset -> Platform offset (ms) per trial by
+  TrialType (mean +/- SEM); rank-sum (2 levels) or Kruskal-Wallis tests
+  across the categories in each series, all pairs adjusted by Holm,
+  alpha 0.05" (its measures' labels, trialMeasureLabel; its categories
+  and, unless one layer is its one series, its series: "a color per
+  Depth (3 bins)"; summary and error; test, pairs, adjustment and
+  testAlpha; a scatter's x measure, fit and correlation; log axes).
   A figure with a panel whose options.yLimMode is "batch" adds "y shared
   across <N> observations" (YShared=N, the run's count: figureBatchYLim's
   n), or "y shared across the run's observations" without it.
@@ -6533,6 +7591,20 @@ Source: [analysis/figureCaption.m](https://github.com/dstolz/ephys_analysis/blob
   above, and "each panel's y shared across the tiles" with
   probe.sharedY (no batch range, no trial group per figure: a probe
   figure shares y across its tiles itself and ignores perGroup).
+  A figure with trial panels (trial distribution, histogram, scatter)
+  says, per such panel ("<panel id>: " first when there are several),
+  what its SPEC asks: "trial measures: Stim onset → Platform offset (ms)"
+  (each enabled layer's measure, trialMeasureLabel; a scatter's "<y> vs
+  <x>"), "categories by TrialType; series by measure" (the figure's
+  trial groups by their groupBy parameters, a parameter (binned), the
+  session or the measure; series by measure only with several layers),
+  "mean ± SEM" (summary ± errorType), "rank-sum or Kruskal-Wallis test
+  (all pairs, holm, alpha 0.05)" (test, testPairs, adjust, testAlpha;
+  "no test" for test "none") and, on a scatter, "linear fit, Pearson
+  correlation". Results=FS (each observation's computed figure, a cell
+  or a struct array) appends what they found: trialStatsText's line per
+  trial panel, each line once (a trial panel's layers are fixed, so
+  every observation's lines are alike).
 
   See also figureObservations, addReportFigure,
   EphysAnalysisRunner.runDataset.
@@ -6590,6 +7662,304 @@ Source: [analysis/figureOutputName.m](https://github.com/dstolz/ephys_analysis/b
 
   See also figureFileName, figureObservations,
   EphysAnalysisRunner.runDataset.
+```
+
+</details>
+
+### figureLabelVariables
+
+```matlab
+[T, V] = figureLabelVariables(spec, F, opts)
+```
+
+The variables a figure's text may name, such as {Line} or {Response}: what each means, and its value for one figure.
+
+Source: [analysis/figureLabelVariables.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/figureLabelVariables.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `spec` |  | `[]` |  |
+| `F` |  | `[]` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Panel` | `(1,1) double` | `0` | `mustBeInteger, mustBeNonnegative` |
+| `PerObservation` | `(1,1) logical` | `true` |  |
+| `Variables` |  | `{}` | a cell of sets ([]: none) |
+
+<details><summary>Help text</summary>
+
+```text
+  T = figureLabelVariables() lists them: a table with a row per variable,
+  Name ("Line"), Topic ("Alignment", "Trials", "Observation", "Data",
+  "Figure"), Meaning and Example. A figure's title, a panel's title, its
+  X and Y axis labels, its layers' names (the legend) and its note may
+  name any of them in braces: "Time (s) re {Line} {Edge}", "{Response}
+  trials". renderFigure fills them in for each figure it draws
+  (figureLabelFill), so one text serves every unit, channel, trial group
+  and dataset. A name not on the list is left as typed (TeX braces, as in
+  x^{2}, are safe); names are case-sensitive. The same texts print TeX
+  character names as their characters ("\muV" is "µV":
+  figureLabelSymbols).
+
+  [T, V] = figureLabelVariables(SPEC, F, Panel=K) also gives each one's
+  value: T gets a Value column, V holds the values as a struct (a field
+  per Name, each a string) for figureFileName(TEXT, V, Kind="label").
+  SPEC is the figure (EphysAnalysisConfig.figureFor's: its ref, window
+  and selection resolved); F its computed result (figureCompute's, a
+  figure merged across sessions or a probe figure), or [] when there is
+  none: the variables that need it (the observation's, the dataset's, the
+  epochs) are then "<Name>". K is the panel whose alignment, trial
+  selection, id and bins the values follow (an index into SPEC.panels;
+  0, the default, is the figure's own: its title).
+  PerObservation=false leaves the observation's variables (Group,
+  Epochs, Unit, Observation, Channel, Shank, Depth) "<Name>" even with
+  F: a report's heading for a figure drawn for many observations.
+
+  Dataset variables (DatasetVariables: values recorded on a dataset, such
+  as probeDepth = 1200) are label variables too, named as themselves:
+  {probeDepth} prints the figure's dataset's value ("1200"; a number as
+  DatasetVariables.valueText writes it, without its units). One whose
+  name is a variable's below (a dataset variable named Depth) is
+  {var_Depth}. F holds them: F.variables (figureCompute's, a probe
+  figure's) or, for a figure merged across sessions, the var_ columns of
+  F.sessions, the values of the sessions merged joined ", " ("1200,
+  1400"). A dataset without the variable leaves its name as typed, as a
+  name not on the list. T lists them (Topic "Dataset variables", Meaning
+  the label and units, Example the values in use) with Variables=SETS,
+  a cell of the datasets' sets (DatasetVariables; outputVariables reads
+  one from a manifest), and with F those F holds.
+
+  The variables
+    Alignment    Line, Edge (the event the epochs are aligned to; with a
+                 sequence, the step aligned to), Event (eventRefLabel:
+                 the whole reference in words), Window ("-1 to 1 s")
+    Trials       Response (the response words kept, "Hit or FA"; "all"
+                 without), Filter (the filter expression; blank without),
+                 GroupBy (the grouping parameters; blank without), Group
+                 (the trial group of a figure drawn once per group; "all"
+                 otherwise), Epochs (how many are drawn)
+    Observation  Unit (its short label, as the files' {Unit}: "su12",
+                 "ch7", "dataset"), Observation (its full label), Channel,
+                 Shank, Depth (µm; blank where unknown)
+    Data         Name (the dataset; across sessions "3 sessions
+                 (SYNTH-01)"), Subject, Sessions (how many are merged; 1
+                 for one dataset)
+    Figure       Figure (its id), Panel (the panel's id), Bin and Smooth
+                 (the panel's bin width and smoothing, ms; blank for a
+                 type without bins), Measure and MeasureX (a trial
+                 panel's measure and a trial scatter's x measure,
+                 trialMeasureLabel of its first enabled trials layer's;
+                 for the figure's own text, K = 0, its first trial
+                 panel's; blank without one), Date (today, yyyy-MM-dd)
+    Dataset variables  one per variable recorded on the datasets
+                 (probeDepth, cohort, ...: see above)
+
+  See also figureFileName, renderFigure, eventRefLabel, DatasetVariables.
+```
+
+</details>
+
+### figureNeighbors
+
+```matlab
+N = figureNeighbors(rects, tol)
+```
+
+How a figure's panel rects lie to one another: shared extents, gaps, and which touch which.
+
+Source: [analysis/figureNeighbors.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/figureNeighbors.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `rects` | `(:,4) double` | *(required)* |  |
+| `tol` | `(1,1) double` | `EphysAnalysisConfig.RectTol` | `mustBeNonnegative` |
+
+<details><summary>Help text</summary>
+
+```text
+  N = figureNeighbors(RECTS, TOL), RECTS an n x 4 array of rects
+  ([x y width height] per row, y up: a panel's rect, 0-1 of the page,
+  or a layout's boxes in px) and TOL how near two edges must be to touch
+  (in RECTS' units; default EphysAnalysisConfig.RectTol), is a struct of
+  n x n arrays, row j about rect j and column k about rect k:
+    xShare   the share of the narrower of the two widths that their x
+             extents have in common (0: none; 1: one spans the other's
+             width); symmetric
+    yShare   the same of their heights
+    gapX     the space between their x extents: > 0 apart side by side,
+             0 flush, < 0 overlapping (minus the width they share);
+             symmetric
+    gapY     the same up the page
+    below    k touches j's bottom edge (k's top within TOL of j's
+             bottom) and xShare(j, k) >= 0.5: k is the panel under j
+    above    k's bottom within TOL of j's top, xShare >= 0.5: k over j
+    left     k's right edge within TOL of j's left, yShare >= 0.5
+    right    k's left edge within TOL of j's right, yShare >= 0.5
+    inColumn xShare(j, k) >= 0.5 (one column of the page, apart or not)
+    flushV   |gapY| <= TOL and their x extents share more than TOL:
+             stacked flush, one on the other (either order)
+    flushH   |gapX| <= TOL and their y extents share more than TOL:
+             side by side, flush
+  below(j, k) == above(k, j) and left(j, k) == right(k, j). On the
+  diagonal (a rect with itself) every logical is false, xShare and
+  yShare 1 and gapX and gapY NaN. A row that is not 4 finite numbers
+  (or a width or height <= 0) is nobody's neighbor: logicals false,
+  shares 0, gaps NaN.
+
+  See also EphysAnalysisConfig.rectOverlaps, EphysAnalysisConfig.panelOrder.
+```
+
+</details>
+
+### figureRectConvert
+
+```matlab
+v = figureRectConvert(v, from, to, pageCm, dpi, axis)
+```
+
+Places on a figure's page from one unit to another: 0-1 of the page, %, cm, in or px.
+
+Source: [analysis/figureRectConvert.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/figureRectConvert.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `v` | `double` | *(required)* |  |
+| `from` | `(1,1) string` | *(required)* | `mustBeMember(from, ["normalized" "%" "cm" "in" "px"])` |
+| `to` | `(1,1) string` | *(required)* | `mustBeMember(to, ["normalized" "%" "cm" "in" "px"])` |
+| `pageCm` | `double` | `[]` |  |
+| `dpi` | `double` | `150` |  |
+| `axis` | `(1,1) string` | `"rect"` | `mustBeMember(axis, ["x" "y" "rect"])` |
+
+<details><summary>Help text</summary>
+
+```text
+  V = figureRectConvert(V, FROM, TO, PAGECM, DPI, AXIS) converts the
+  values V from the units FROM to TO, each one of
+  EphysAnalysisConfig.RectUnits:
+    "normalized"  0-1 of the page (a panel's rect is stored so)
+    "%"           percent of the page (normalized x 100)
+    "cm", "in", "px"  a length on the page of PAGECM ([width height]
+                  cm, figureExportSize), from its bottom-left corner;
+                  a pixel is 1 / DPI inch (figureSizeConvert; DPI
+                  default 150, the Export section's)
+  AXIS says which side of the page a value is measured along:
+    "x"     every value along the width (an x or a width)
+    "y"     every value along the height (a y or a height)
+    "rect"  V holds rects, [x y width height] per row (n x 4): x and
+            width along the width, y and height along the height
+  "normalized" and "%" need no page (PAGECM may be []); a physical unit
+  does. Values are converted as they are, not clipped to the page:
+  converting there and back gives V again (to rounding).
+    figureRectConvert([0 0.5 1 0.5], "normalized", "cm", [18 12], 150, "rect")
+      = [0 6 18 6]
+
+  See also figureSizeConvert, figureExportSize, EphysAnalysisConfig.RectUnits.
+```
+
+</details>
+
+### figureAlign
+
+```matlab
+[rects, info] = figureAlign(rects, which, how, opts)
+```
+
+Line up some of a figure's panels, or space them evenly: by their boxes, their axes, or their axes with their labels (pure).
+
+Source: [analysis/figureAlign.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/figureAlign.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `rects` | `(:,4) double` | *(required)* |  |
+| `which` | `(1,:) double` | *(required)* | `mustBeInteger, mustBePositive` |
+| `how` | `(1,1) string` | *(required)* | `mustBeMember(how, ["left" "center" "right" "top" "middle" "bottom" "spaceX" "spaceY"])` |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Feature` | `(1,1) string` | `"box"` | `mustBeMember(opts.Feature, ["box" "axes" "labels"])` |
+| `To` | `(1,1) string` | `"selection"` | `mustBeMember(opts.To, ["selection" "first" "page"])` |
+| `Gap` | `double` | `[]` |  |
+| `Layout` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  RECTS = figureAlign(RECTS, WHICH, HOW) moves the panels WHICH of a
+  figure whose panels' rects are RECTS (a row each, [x y width height],
+  0-1 of the page from its bottom-left corner, as Panel.rect) and gives
+  all the rects back. WHICH: indices into the rows of RECTS, the first
+  the panel others can be lined up with (To "first"). Only those panels
+  move, only along one axis, and none changes size. HOW:
+    "left" "center" "right"   their left edges, centers or right edges
+                              lined up (they move across the page)
+    "top" "middle" "bottom"   their top edges, middles or bottom edges
+                              lined up (they move up or down)
+    "spaceX"   equal gaps between them across the page
+    "spaceY"   equal gaps between them up the page
+  For spacing, panels whose extents across overlap (a column, for
+  "spaceX"; a row, for "spaceY") move as one: in a grid of panels each
+  column (row) keeps its shape and the gaps between the columns (rows)
+  are made equal.
+
+  Options
+    Feature  what is lined up or spaced (default "box"):
+             "box"     the panels' boxes: their rects
+             "axes"    their plot areas as the layout draws them (the
+                       axes; a panel of several axes, all of them)
+             "labels"  their axes with the tick labels, axis labels,
+                       title and note band round them, as drawn
+             "axes" and "labels" need Layout.
+    To       what they are lined up with (default "selection"):
+             "selection"  the extent of all of them (left: the leftmost;
+                          center: the middle of their extent)
+             "first"      the first of WHICH, which does not move
+             "page"       the page (Feature "axes": the area under the
+                          figure's title, inside its margin, where the
+                          layout keeps them; "labels": that area less
+                          the layout's padding, the room it keeps
+                          between the labels and the page's edge)
+             Spacing with an even gap (Gap []): "selection" and "first"
+             keep the outermost where they are and space the ones
+             between (three or more needed); "page" spreads them from
+             one edge of the page to the other (two or more). With a
+             Gap: "selection" keeps the first in reading order where it
+             is (the leftmost; for spaceY the topmost), "first" keeps
+             the first of WHICH, "page" centers them all on the page.
+    Gap      [] (default: even gaps) or the gap between them, 0-1 of the
+             page along the axis spaced (figureRectConvert converts a
+             length)
+    Layout   [] or the layout of the figure as drawn (figureLayout keeps
+             it on the canvas: appdata FigureLayoutResult) with its
+             panels in the order of RECTS: its page, size, top, margin,
+             scale, the settings the panels were placed with (how) and
+             what each panel's labels take (cells). The panels' places
+             are worked out again from it for each try (figurePlace), so
+             a panel's labels moving it in from its rect are counted:
+             the rects are moved until the axes (or labels) line up,
+             within a quarter of a pixel.
+
+  A panel moves only as far as the page allows (its rect stays on it).
+  A panel whose axes cannot get where they should -- its labels need the
+  room by the page's edge or by a neighbor, so its plot area stays put
+  however its rect moves -- is left where its axes got as far as they
+  could and reported held.
+
+  INFO: moved (logical, one per row of RECTS: its rect changed), held
+  (logical, one per row: one of WHICH that did not get where it should,
+  by more than half a pixel), groups (spacing: how many columns or rows
+  were spaced; aligning: the number of panels), room (false when spacing
+  with a Gap or across the page does not fit: nothing moved), gap
+  (spacing: the gap left between them, 0-1 of the page along the axis;
+  NaN when nothing was spaced).
+
+  Example
+    r = [0.05 0.55 0.4 0.4; 0.5 0.6 0.4 0.35; 0.1 0.05 0.8 0.4];
+    r = figureAlign(r, [1 2], "top")              % the two upper panels' tops lined up
+    r = figureAlign(r, 1:3, "left", To="page")    % every left edge at the page's
+    r = figureAlign(r, [1 2], "spaceX", Gap=0.05) % 5% of the page's width between them
+
+  See also figureRectConvert, figureNeighbors, figurePlace, figureLayout.
 ```
 
 </details>
@@ -6696,7 +8066,8 @@ Source: [analysis/figureProbeCompute.m](https://github.com/dstolz/ephys_analysis
 
   PF fields
     kind         "probeFigure"
-    id, spec, dataset (SRC.name), created
+    id, spec, dataset (SRC.name), subject (SRC.subject), variables
+    (SRC.variables, a struct of values), created
     observation  as figureCompute's F.observation: kind "probe", label
                  what the tiles are ("23 units at their sites", "16 LFP
                  channels at their sites"; "detections" for detected),
@@ -6760,6 +8131,7 @@ Source: [analysis/renderProbeFigure.m](https://github.com/dstolz/ephys_analysis/
 | --- | --- | --- | --- |
 | `Design` |  | `""` |  |
 | `UserAesthetics` | `(1,1) logical` | `true` |  |
+| `UserRules` |  | `[]` |  |
 | `Editable` |  | `"auto"` |  |
 | `OnRemember` |  | `[]` |  |
 | `OnGoto` |  | `[]` |  |
@@ -6785,11 +8157,12 @@ Source: [analysis/renderProbeFigure.m](https://github.com/dstolz/ephys_analysis/
 
   Layout   probeTileLayout (pure): "schematic" rows of sites or
            "physical" µm, with the overlap strategy (nudge, lanes,
-           shrink, allow), in normalized units over the drawing area,
-           which figureArrange gives (a 1 x 1 grid: the title over it, the
-           legend beside it, room for the scale tile's labels left of and
-           under it and for the depth ticks right of it). Every position
-           is arithmetic: no TightInset is read, no drawnow made.
+           shrink, allow), in normalized units over the drawing area:
+           the page under the title (figureArea), less a band east of it
+           for the legend and room for the scale tile's labels left of
+           and under it and for the depth ticks right of it. Every
+           position is arithmetic: no TightInset is read, no drawnow
+           made.
   Title    the figure's (figureAutoTitle: SPEC.title, else "<id>: <n>
            units at their sites — <event> (<n> epochs)") on a hidden
            titleHost axes; the dataset as its subtitle, and a line
@@ -6806,9 +8179,11 @@ Source: [analysis/renderProbeFigure.m](https://github.com/dstolz/ephys_analysis/
            site (role "tileLeaders"). They take no clicks (HitTest off,
            PickableParts none); the tiles' axes are made after the probe
            axes, so they are on top.
-  Tiles    tile i at L.box(i, :) of the area; its panels where
-           figureArrange puts them in the tile (SPEC.grid, panels of zero
-           inset, no margin). One axes per panel (appdata FigurePanel:
+  Tiles    tile i at L.box(i, :) of the area; its panels at their
+           rects scaled into the tile (figurePlace: no insets, no
+           padding, no margin; flush panels stay flush). The tile's label
+           goes on its top-left panel (EphysAnalysisConfig.panelOrder).
+           One axes per panel (appdata FigurePanel:
            its id; ProbeTile: i; role "axes", or its type's axes role,
            named by panel id as renderFigure's), drawn by the type's draw
            function (figurePanelRegistry) with figureLookFor's LOOK; a
@@ -6819,8 +8194,11 @@ Source: [analysis/renderProbeFigure.m](https://github.com/dstolz/ephys_analysis/
            FontSize - 2): probe.labels "short" (the observation label's
            first part: the unit, "LFP ch 7"), "full" (its label), "none".
            A tile whose compute was skipped (PF.tiles(i).skip) or whose
-           every panel is skipped is one empty axes saying why (role
-           "note"). A tile without a position is not drawn. The panels'
+           every panel is skipped is one empty axes with a "cannot draw"
+           sign (brokenGraphic, role "layerNote") whose message says
+           why, on hover (brokenGraphicTips, in an app's panel) and on a
+           click; so is the probe axes when no tile has a position. A
+           tile without a position is not drawn. The panels'
            notes and overlays and their own legends are not drawn in
            tiles.
   Shared y with probe.sharedY (default), each panel id whose y is a
@@ -6839,8 +8217,9 @@ Source: [analysis/renderProbeFigure.m](https://github.com/dstolz/ephys_analysis/
            panel of another x axis keeps its own), each panel's y name
            (the type's, or the panel's yLabel), in Style.FontSize - 1.
   Legend   one, from the first drawn tile's panels (figureLegendEntries),
-           in a band beside the area (Style.LegendLocation; "inside" and
-           "none" take the east band) on a hidden legendHost axes.
+           in a band east of the area on a hidden legendHost axes
+           (Style.LegendLocation "auto" or "inside": a probe page has no
+           legend panel and no room inside a tile; "none": no legend).
   Aesthetics  the design's common rules once over the page; each panel's
            kind rules (figureKindRules, the user's PlotAesthetics.
            userRules of the type, a raster's tickWidth) applied once per
@@ -6851,13 +8230,13 @@ Source: [analysis/renderProbeFigure.m](https://github.com/dstolz/ephys_analysis/
            page; the panels' own box; Scale through PlotAesthetics.
            scaleSizes, the root keeping it (drawScale).
   Resize   the canvas keeps what places everything (appdata
-           ProbeFigureLayout: L, the grid, the parts) and figureLayout
+           ProbeFigureLayout: L, the panels' rects, the parts) and figureLayout
            chains its SizeChangedFcn as for any figure (appdata
            FigureLayout's layoutFcn): a new size places the probe axes,
            the tiles' axes, the title and the legend again. Nothing is
            redrawn.
 
-  Options: renderFigure's -- Design, UserAesthetics, Editable,
+  Options: renderFigure's -- Design, UserAesthetics, UserRules, Editable,
   OnRemember, OnGoto, OnAxisEdit, OnSelect, BatchYLim, Reuse, InPlaceOnly,
   Scale -- and DataTips, here false by default ("auto" too: a page of
   tiles gets data tips only when asked with true). Reuse is accepted and
@@ -6868,7 +8247,8 @@ Source: [analysis/renderProbeFigure.m](https://github.com/dstolz/ephys_analysis/
   title and the legend only (context.menuRoot: a menu is a web component
   each in a uifigure, and a page of tiles has many parts); an edit made
   there applies to every tile. OnSelect is called
-  with a panel's id when any tile's axes of that panel is Ctrl+Clicked.
+  with a panel's id when any tile's axes of that panel is Ctrl+Clicked
+  (or Shift+Clicked), as renderFigure's is.
 
   H fields
     canvas     what the page is drawn on (TARGET, or the panel made in a
@@ -6886,8 +8266,8 @@ Source: [analysis/renderProbeFigure.m](https://github.com/dstolz/ephys_analysis/
   Errors: renderProbeFigure:BadTarget, renderProbeFigure:Mismatch (a
   tile's panels are not SPEC's).
 
-  See also renderFigure, probeTileLayout, figureProbeCompute, figureArrange,
-  figureLayout, PlotAesthetics.
+  See also renderFigure, probeTileLayout, figureProbeCompute, figurePlace,
+  figureArea, figureLayout, PlotAesthetics.
 ```
 
 </details>
@@ -7001,13 +8381,14 @@ Source: [analysis/sessionTable.m](https://github.com/dstolz/ephys_analysis/blob/
 | `AcqDates` | `(:,1) datetime` | `NaT` |  |
 | `Folders` | `(:,1) string` | `""` |  |
 | `Tags` | `(:,1) string` | `""` |  |
+| `Variables` | `(:,1) cell` | `{}` |  |
 | `Index` | `(:,1) double` | `[]` |  |
 | `Sort` | `(1,1) logical` | `false` |  |
 
 <details><summary>Help text</summary>
 
 ```text
-  S = sessionTable(NAMES, KEYS, NamePattern=, AcqDates=, Folders=, Tags=) has one
+  S = sessionTable(NAMES, KEYS, NamePattern=, AcqDates=, Folders=, Tags=, Variables=) has one
   row per dataset (NAMES and KEYS: string vectors of one length), in the
   order given:
     index     Index= (default 1..n): the runner passes its dataset indices
@@ -7018,6 +8399,12 @@ Source: [analysis/sessionTable.m](https://github.com/dstolz/ephys_analysis/blob/
               (DatasetFavorites); false without a folder
     tags      the dataset's tags as text (Tags=; TagSet.toText with the
               export delimiter ";", "" when none)
+    var_<name> one column per dataset variable (Variables=;
+              DatasetVariables.columns), right after tags: a number
+              column when every dataset's value is a number, else a
+              string column, missing for a dataset without it; the
+              label and units are in VariableDescriptions and
+              VariableUnits. No such column without Variables=
     subject   the SubjectID token of NamePattern (subjectAndDate), "" when
               unknown
     date      datetime: AcqDates (the recording's own start) where given,
@@ -7031,7 +8418,9 @@ Source: [analysis/sessionTable.m](https://github.com/dstolz/ephys_analysis/blob/
   I/O is each folder's favorites file (a dataset's star). AcqDates and
   Folders may be one value for every row. Tags= is the text of each row's
   tags (a string vector, "" for none; one value or one per row), as the
-  runner reads them from the manifests (loadAnalysisSource).
+  runner reads them from the manifests (loadAnalysisSource). Variables=
+  is a cell with one dataset's variables per row, in the order of NAMES
+  (the set, as outputVariables reads it from a manifest; {} for none).
 
   See also combineSessions, figureSessionCompute, subjectAndDate,
   EphysAnalysisRunner.sessionTable.
@@ -7261,7 +8650,16 @@ Source: [analysis/figureSessionCompute.m](https://github.com/dstolz/ephys_analys
                        A layer's aggregate "mean" is taken again over the
                        merged tiles (figureLayerMean). An event-trace
                        layer holds every session's epochs, as a raster
-                       does, each in its series
+                       does, each in its series. A trial panel's layers
+                       (trialDist, trialHist, trialScatter) hold every
+                       session's per-trial values, each in its series
+                       (no tiles); then trialPanelStats runs again over
+                       the panel's merged layers: the categories, series
+                       and tests are over every session's values, and
+                       the "session" grouping has the sessions
+                       (R.sessions) as its levels. trialPanelStats thus
+                       runs twice for a session figure (per session in
+                       computeTrialPanel, then here); keep both
   Not merged, with the reason as the layer's (or panel's) skip: events
   drawn as marks ("event marks are not drawn across sessions"), the
   rings of a waveforms panel's probe layout, a heat map of trials, and
@@ -7370,7 +8768,8 @@ Source: [analysis/combineSessions.m](https://github.com/dstolz/ephys_analysis/bl
                  session's units on it averaged; "mapping": one tile per
                  row of Mapping. Signal results match channels by
                  recording channel; heatmap and waveforms results always
-                 pool; behavior and eventTrace have no tiles
+                 pool; eventTrace and the trial kinds (trialDist,
+                 trialHist, trialScatter) have no tiles
     Mapping      Match "mapping": a table with a column "cell" (the tile
                  names) and one column per session key (SESSIONS.key,
                  names kept as they are) holding that session's unit
@@ -7384,7 +8783,7 @@ Source: [analysis/combineSessions.m](https://github.com/dstolz/ephys_analysis/bl
                  (R.members) to draw faintly under its summary
     MinSessions  site / mapping / signal channels: a tile is kept only
                  when at least this many sessions have data on it; other
-                 matchings (and behavior, eventTrace): at least this many sessions
+                 matchings (and eventTrace, the trial kinds): at least this many sessions
                  must have a result (default 1)
     ColorOrder   "palette" (default; groupColors(1:n, false)) |
                  "sequential" (groupColors(1:n, true): in table order,
@@ -7426,16 +8825,17 @@ Source: [analysis/combineSessions.m](https://github.com/dstolz/ephys_analysis/bl
                  when it has no result), status ("done" | "missing"; a
                  status SESSIONS already holds is kept for a session
                  without a result), nItems (units or channels of its
-                 result; behavior: its epochs with a value; 0 when
+                 result; the trial kinds: its values; 0 when
                  missing) and nEpochs (rows of its epochs, after Group
-                 slicing; 0 when missing)
-    sessionSeries  struct (named so, not "series", which tuning and
-                 behavior results hold as their series labels): mode (the
+                 slicing; the trial kinds: its trials with a value; 0
+                 when missing)
+    sessionSeries  struct (named so, not "series", which tuning results
+                 hold as their series labels): mode (the
                  series used: "all" for a heatmap,
                  "session" for waveforms), error (Error), errorNote ("95%
                  CI, t" | "1.96 × SEM" for ci95 across sessions, else ""),
                  match (the matching used: "pool" | "site" | "mapping" |
-                 "channel" (signals) | "none" (behavior, eventTrace)), minSessions,
+                 "channel" (signals) | "none" (eventTrace, the trial kinds)), minSessions,
                  group (Group's label, "" for none), trialGroups
     epochs       vertcat of each session's epochs (session order) with
                  epoch renumbered 1..N and new columns session (the row of
@@ -7446,18 +8846,18 @@ Source: [analysis/combineSessions.m](https://github.com/dstolz/ephys_analysis/bl
                  nEvents, nDroppedNoValue, nDroppedNoSequence,
                  nDroppedNoStop, nDroppedEdge, nDroppedArtifact, nTrials
                  and nTrialsSelected summed, sessions (the count with a
-                 result) and dataset (R.dataset). A waveforms result has
-                 epochs []. Tuning and behavior keep every epoch of each
-                 session even when Group slices their series
+                 result) and dataset (R.dataset). A waveforms result and
+                 the trial kinds have epochs []. Tuning keeps every epoch
+                 of each session even when Group slices its series
     tiles        struct: match, key [nT x 1] ("<sessionKey>|<unitId>" for
                  pool, "ch<channel>" for site and signals, the cell for
-                 mapping, "all" for behavior and eventTrace), units {nT x nSessions} (row
+                 mapping, "all" for eventTrace and the trial kinds), units {nT x nSessions} (row
                  indices into each session's meta, i.e. its result's
                  unit / channel columns; [] where the session has none
                  there), nUnits [nT x nSessions], labels and meta (as R's),
                  channel (site / signals / mapping: each tile's recording
                  channel; pool: empty)
-    labels, meta one row per tile (behavior: none). labels: pool
+    labels, meta one row per tile (eventTrace, trial kinds: none). labels: pool
                  "<label before its first _> · <session label>" (e.g. "su12
                  · SYNTH-01 2026-09-08"); site the channel name, else
                  "ch<channel>"; mapping the cell; signals the first
@@ -7493,7 +8893,9 @@ Source: [analysis/combineSessions.m](https://github.com/dstolz/ephys_analysis/bl
                  combineSessions:Bins); rate / sem / count [nB x nT x nS]
                  (series session: copies of each session's own; subject /
                  all: the mean over member sessions and the across-session
-                 half width; count summed); nEpochs, n [nS x 1];
+                 half width; count summed); rateUnsmoothed [nB x nT x
+                 nS] (as rate's mean, when every result has it: a PSTH
+                 panel's smoothed line); nEpochs, n [nS x 1];
                  raster (1 x nT: times, epoch (rows of R.epochs), group
                  (the epoch's series); site: the units' spikes pooled);
                  epochGroup [nE x 1] (the series of each epoch),
@@ -7529,13 +8931,6 @@ Source: [analysis/combineSessions.m](https://github.com/dstolz/ephys_analysis/bl
                  series / seriesValues (the series labels), seriesParam
                  ("session" | "subject" | ""; combine: "<that>, <the base
                  plot's seriesParam>"), param
-    behavior     x (union), xIsNumeric, values (one row per value: epoch
-                 (row of R.epochs), xIndex (into x), seriesIndex (its
-                 session's series), y, session (row of R.sessions)), mean
-                 / sem / median / n [nX x nS] (series subject / all:
-                 across the member sessions' means), nEpochs, nMissing
-                 (summed), yName, units, param, series, seriesValues,
-                 seriesParam
     heatmap      (Kind "heatmap") a psth result: pool matching and one
                  series ("All sessions"; with TrialGroups "each" or
                  "combine" the trial groups, by label, are the series, so
@@ -7548,16 +8943,32 @@ Source: [analysis/combineSessions.m](https://github.com/dstolz/ephys_analysis/bl
                  per tile; note joined), n = nT, probe from the first;
                  groups = the sessions (series session), so meta.session
                  picks a tile's color
-    eventTrace   no tiles (match "none", as behavior): line, label from
+    eventTrace   no tiles (match "none"): line, label from
                  the first; every session's intervals (epoch offset to
                  rows of R.epochs, on, off) and epochs (window [nE x 2],
                  epochStop, rasterSortEvent as psth's) concatenated,
                  nEpochs their count, epochGroup [nE x 1] each epoch's
                  series; nothing averaged
+    trialDist, trialHist, trialScatter   no tiles (match "none"):
+                 values (computeTrialPanel's table) of every session
+                 stacked (columns unioned), with session (the row of
+                 R.sessions), sessionKey, layer kept, and group the
+                 merged series of the value's (session, trial group):
+                 the session's series (pool), the group's own (Group:
+                 the sliced group, each), "<session> · <group>"
+                 (combine); 0 for a value in no trial group. kind,
+                 measure, label, unit, xMeasure, xLabel, xUnit,
+                 options, params from the first; groupIndex =
+                 values.group; n = height(values); drops summed field
+                 by field, plus nNoSeries (values in no series).
+                 categories, series and stats are left out:
+                 figureSessionCompute runs trialPanelStats again over
+                 the merged values (the "session" grouping reads
+                 R.sessions)
 
   Errors: combineSessions:Kind (results of different kinds),
   combineSessions:Bins (PSTH bins differ), combineSessions:TimeBase
-  (evoked t / fs differ), combineSessions:MixedLevels (a tuning / behavior
+  (evoked t / fs differ), combineSessions:MixedLevels (a tuning
   x numeric in some sessions, text in others), combineSessions:Mapping
   (no Mapping, no cell column, or no column for a session key),
   combineSessions:TooFew (no session has a result, or no tile reaches
@@ -7599,7 +9010,9 @@ Source: [analysis/writeAnalysisData.m](https://github.com/dstolz/ephys_analysis/
   added when FILE has no extension), so load(FILE) gives S's fields back
   and S = load(FILE) the struct: for a session figure's data the
   variables schema, figure, spec, sessions, observations, results,
-  perSession, config and created. EphysDataset.saveAtomically writes it:
+  perSession, config, created and values (the trial panels' per-trial
+  table of every merged figure, TrialDataExport.resultsTable; empty
+  without trial panels). EphysDataset.saveAtomically writes it:
   to "~<name>.partial.mat" next to FILE, checked (no save warning, every
   field present) and then renamed, so a failed or canceled save never
   leaves a complete-looking file. The folder is made when it is not
@@ -7664,11 +9077,11 @@ Source: [analysis/figureSettingItems.m](https://github.com/dstolz/ephys_analysis
   row per setting, grouped under figureSettingParts' parts in the
   editor's order (the Copy figure settings window's tree):
     Key      unique: "<part>.<name>" ("observe.data", "style.LineWidth",
-             "arrangement.layout", "looks.2"), a panel's
+             "arrangement.panels", "looks.2"), a panel's
              "panel.<panel id>.<name>" ("panel.psth_1.options.yLim")
     Part     figureSettingParts' Part
     Groups   the tree's levels between the part and the setting (a
-             string row): an Appearance group ("Colors"), or the panel
+             string row): a Style group ("Colors"), or the panel
              ("psth_1  (PSTH)") and its group ("Axes and limits")
     Label    name shown in the app
     Value    FIG's value, as text
@@ -7686,18 +9099,20 @@ Source: [analysis/figureSettingItems.m](https://github.com/dstolz/ephys_analysis
              heat colors (when set) and each remembered look
   Observations: each field of observe. Alignment: ref, window,
   selection. First-spike latency: each field of the latency block (the
-  baseline window with the baseline). Arrangement: "layout" (the grid's rows, columns, sizes and
-  per-gap lists, with every panel: the panels are the grid's) and
-  "spacing" (the spacing and the custom gaps) and "page" (the figure's
-  page size, figureExportSize). Panel settings, per panel:
-  Axes and limits (box, axis sides, yLimMode, yLim, cLim, yTicks,
-  scale), Colors and lines, Display and stacks, Marks and insets (first
-  spike, latency box, onset line, waveform), Data and analysis (every
-  other option),
-  Size and alignment (size and place in its cell, its own event
-  reference / window / selection, its note's look but not its text).
-  Appearance: the Style fields a figure draws with, grouped (Lines and
-  error bands, Colors, Text and legend, Marks, Sorting and labels; Other
+  baseline window with the baseline). Arrangement: "panels" (every
+  panel, its place on the page with it: "3 panels: raster, psth,
+  continuous"), "layout" (what the panels' boxes mean and the padding
+  between them, layout.boxesMean and layout.padding) and "page" (the
+  figure's page size, figureExportSize). Panel settings, per panel:
+  Axes and limits (box, axis sides, what the axes show, yLimMode, yLim, cLim, yTicks,
+  scale, a spectrogram's freqScale, a trial panel's xScale, yScale and xLim), Colors and lines,
+  Display and stacks, Marks and insets (first spike, latency box, onset
+  line, waveform, a trial panel's summary mark, counts and tests), Data
+  and analysis (every other option),
+  Alignment and note (its own event reference / window / selection,
+  its note's look but not its text; its place goes with the panels).
+  Style: the Style fields a figure draws with, grouped (Lines,
+  Colors, Text and legend, Marks, Sorting and labels; Other
   for a field not named here), not YLim, XLim, CLim, MaxTiles,
   TileSpacing and StackSpacing (a figure does not use them). Remembered
   looks: each rule. Across sessions: each field (the dataset keys with
@@ -7725,14 +9140,14 @@ Source: [analysis/figureRoleSettings.m](https://github.com/dstolz/ephys_analysis
   KEYS = figureRoleSettings(ROLE) names, for a part's role (the roles of
   PlotAesthetics.roles), the figure editor's rows that decide how it
   looks or whether it is drawn, as a string row. A key is a formRow key
-  of buildFiguresTab ("showSEM", "fontSize"), or "@" and a section's name
+  of buildFiguresTab ("errorType", "fontSize"), or "@" and a section's name
   ("@style") for a part with no row of its own. The right-click menu's
   "Go to setting" goes to the first one the figure shows for the panel
-  (EphysAnalysisApp.gotoFigureSetting), the next when a row is hidden
+  (EphysFigGenApp.gotoFigureSetting), the next when a row is hidden
   (an option of another panel type). A role with no entry gives "@style"
-  (the Appearance section).
+  (the Style section).
 
-  See also PlotAesthetics.roles, EphysAnalysisApp.gotoFigureSetting.
+  See also PlotAesthetics.roles, EphysFigGenApp.gotoFigureSetting.
 ```
 
 </details>
@@ -7773,12 +9188,15 @@ Source: [analysis/copyFigureSettings.m](https://github.com/dstolz/ephys_analysis
   The copy is Apply to figures' (EphysAnalysisConfig.changeTargets,
   applyChanges), so a field of an alignment a figure or panel uses but
   does not have of its own becomes its own first:
-  - the figure's settings, in one go; "arrangement.layout" gives the
-    grid and every panel as they are, panel ids included
+  - the figure's settings, in one go; "arrangement.panels" gives every
+    panel as it is, its place on the page (rect) and id included, and
+    "arrangement.layout" what the boxes mean and the padding
   - the remembered looks picked are added to each figure's own
-    (PlotAesthetics.mergeRules: each replaces the rules it covers)
+    (PlotAesthetics.mergeRules: each replaces the rules it covers); a
+    look of one panel keeps its panel's id, so it reaches the panel of
+    that id in the figure copied onto (none: it shows on nothing there)
   - then each panel setting goes to the panels of each figure (after the
-    layout, when copied) that take it: an option the panel has and its
+    panels, when copied) that take it: an option the panel has and its
     type takes (EphysAnalysisConfig.panelTakes). A panel takes them from
     the panel of FROM with its id and type, else the first of its type,
     else from the first panel of FROM that gives it a setting
@@ -7824,7 +9242,8 @@ Source: [analysis/figureLookToDesign.m](https://github.com/dstolz/ephys_analysis
                         design's) is not offered
     looks.<n>           each remembered look picked, added to the
                         design's common rules (PlotAesthetics.mergeRules:
-                        it replaces the rules it covers)
+                        it replaces the rules it covers); a look of one
+                        panel goes in for every panel (a design names none)
   COPIED are the keys copied. A key FIG has that a design does not hold
   (a panel's option, the font size) is left out; an unknown key raises
   figureLookToDesign:BadSetting. D is not saved (PlotDesign.save).
@@ -7858,19 +9277,20 @@ Source: [analysis/figureExportSize.m](https://github.com/dstolz/ephys_analysis/b
   "figure", or [] when only SPEC is at hand) and EXPORT, the Export
   section of an EphysAnalysisConfig (or any struct with FigureSizeCm and
   Dpi; the defaults [18 12] cm and 150 dpi where it has none):
-    SPEC.size.source "export" (the default)  EXPORT.FigureSizeCm, taller
-        when the arrangement needs it: 3.5 cm for each row of its grid
-        and 2 cm for the title and x label, never below FigureSizeCm(2)
-        (the width stays FigureSizeCm(1))
+    SPEC.size.source "export" (the default)  EXPORT.FigureSizeCm as it
+        is: the panels' rects are parts of the page, however many there
+        are
     SPEC.size.source "own"   SPEC.size.width x height as they are, in
         SPEC.size.units: "px" (pixels of the exported PNG, so inches at
         EXPORT.Dpi), "in" or "cm"
   A probe figure's page (F from figureProbeCompute, F.kind
   "probeFigure") with SPEC.size.source "export" is FigureSizeCm(1) wide
-  and max(FigureSizeCm(2), min(80, 2 + nRows * grid.rows * 1.5)) cm
+  and max(FigureSizeCm(2), min(80, 2 + nRows * nLevels * 1.5)) cm
   tall, nRows the rows of its tiles (probeTileLayout(F, SPEC.probe);
-  0 without a tile): 1.5 cm a panel row of each row of tiles, 2 cm for
-  the title, at most 80 cm. SPEC is F.spec when not given.
+  0 without a tile) and nLevels the panels' levels in a tile (the
+  distinct top edges of their rects, to 0.01 of the page): 1.5 cm a
+  panel level of each row of tiles, 2 cm for the title, at most 80 cm.
+  SPEC is F.spec when not given.
   newExportFigure sizes the export page with it, and the Figures tab
   draws the preview at the same shape (the aspect ratio of SZ).
 
@@ -8120,7 +9540,9 @@ Source: [analysis/renderHeatmap.m](https://github.com/dstolz/ephys_analysis/blob
   H = renderHeatmap(R, TARGET, Order=, Style=) draws a spikePSTH result
   (rows = units, rate) or an evokedPotential result (rows = channels, mean)
   as an image per group, on one color scale (Style.CLim, else the range
-  of every tile) with Style.HeatColormap ("" = parula).
+  of every tile) with Style.HeatColormap ("" = parula). Style.CLim is
+  [lo hi] or text whose ends name the data ("0 max", "min 80%max":
+  colorLimits).
 
   Order
     "probe"    (default) as Style.SortShank / Style.SortDepth say: by shank,
@@ -8193,6 +9615,7 @@ Source: [analysis/renderProbeMap.m](https://github.com/dstolz/ephys_analysis/blo
 | `Waveform` |  | `struct()` |  |
 | `ColorWaveforms` | `(1,1) logical` | `false` |  |
 | `Style` |  | `struct()` |  |
+| `Band` |  | `struct()` |  |
 
 <details><summary>Help text</summary>
 
@@ -8254,8 +9677,12 @@ Source: [analysis/renderProbeMap.m](https://github.com/dstolz/ephys_analysis/blo
                 "Waveform"): mode, band, timeMs, ampScale, ampLim, width,
                 height); mode "off" (default) draws dots
     ColorWaveforms  color each glyph by its unit's value (default false)
+    Band        the look of the glyphs' bands (errorPatch,
+                EphysAnalysisConfig.defaults("ErrorBand"); default struct():
+                the defaults)
     Style       EphysAnalysisConfig.defaults("Style") fields (HeatColormap, SiteSize,
-                CLim, FontSize)
+                CLim, FontSize); CLim [lo hi] or text whose ends name
+                the values drawn ("0 max", "min 80%max": colorLimits)
 
   H: layout (tiled layout or []), axes, colorbar (empty when none),
   glyph ([width height] of a unit's glyph, um; [0 0] for dots).
@@ -8296,6 +9723,9 @@ Source: [analysis/renderCorrMap.m](https://github.com/dstolz/ephys_analysis/blob
   title gives its group, the epochs used and the mean pairwise r. A
   result made with FisherZ draws Fisher's z (R.z) instead, its color
   scale +-the largest |z| (at least 1) unless Style.CLim is set.
+  Style.CLim is [lo hi] or text whose ends name the data ("-max max",
+  "min 80%max": colorLimits), whose min and max are the unit pairs'
+  (the diagonal left out).
 
   Units are ordered by Style.SortShank / Style.SortDepth (by shank, then
   top of the probe first; neither = as listed) and labeled with their
@@ -8331,13 +9761,14 @@ Source: [analysis/renderWaveforms.m](https://github.com/dstolz/ephys_analysis/bl
 | `Page` | `(1,1) double` | `1` | `mustBePositive, mustBeInteger` |
 | `Waveform` |  | `struct()` |  |
 | `Style` |  | `struct()` |  |
+| `Band` |  | `struct()` |  |
 | `Highlight` | `(1,:) double` | `[]` |  |
 
 <details><summary>Help text</summary>
 
 ```text
   H = renderWaveforms(R, TARGET, Layout=, Page=, Waveform=, Style=,
-  Highlight=) draws
+  Band=, Highlight=) draws
   the waveforms of R.waveforms (unitWaveforms) for the units R.meta
   (selectUnits' table) as the waveform settings say
   (EphysAnalysisConfig.defaults("Waveform")):
@@ -8346,7 +9777,8 @@ Source: [analysis/renderWaveforms.m](https://github.com/dstolz/ephys_analysis/bl
                template: unitWaveforms Template=true); "off" is read as
                "both". A template (no spikes read) is drawn as the mean
                whatever the mode, and says so
-    band       the mean's error band (role "waveBand", errorPatch's look):
+    band       the mean's error band (role "waveBand", in the look of the
+               Band option: errorPatch, defaults("ErrorBand")):
                "off", "std" (the SD of the spikes the mean is over) or
                "sem"; none on a template
     timeMs     the x scale: the span drawn, [from to] ms from the spike
@@ -8411,6 +9843,7 @@ Source: [analysis/renderChronux.m](https://github.com/dstolz/ephys_analysis/blob
 | `Display` |  | `[]` |  |
 | `Page` | `double` | `[]` |  |
 | `Style` |  | `struct()` |  |
+| `Band` |  | `struct()` |  |
 | `Design` |  | `""` |  |
 | `Rules` |  | `[]` |  |
 | `Editable` |  | `"auto"` |  |
@@ -8437,7 +9870,9 @@ Source: [analysis/renderChronux.m](https://github.com/dstolz/ephys_analysis/blob
                      scale) or as is ("linear"); a baseline-normalized
                      one in its own units on a diverging colormap
                      centered on no change. One color scale for the
-                     page (clim, else from its tiles), the event at 0
+                     page (clim, else from its tiles), the event at 0.
+                     freqScale "log": a logarithmic frequency axis (the
+                     0 Hz bin left out; ticks at 2, 5, 10, 20 ... Hz)
     chronuxSpikeSpecgram  the same, a spike train in place of a channel
     chronuxCoherence, chronuxSpikeField, chronuxUnitCoherence
                      layout "grid": a tile per pair, the groups overlaid,
@@ -8462,7 +9897,10 @@ Source: [analysis/renderChronux.m](https://github.com/dstolz/ephys_analysis/blob
     Display   chronuxSettings display fields ([] = R.settings.display)
     Page      the page (default: Display.page)
     Style     EphysAnalysisConfig Style fields (FontSize, LineWidth,
-              Grid, Legend, ShowZeroLine, the error band's look ...)
+              Grid, Legend, ShowZeroLine ...)
+    Band      the error bands' look (errorPatch,
+              EphysAnalysisConfig.defaults("ErrorBand"); default struct():
+              the defaults)
     Design    "" (default): the user's design (PlotDesign.current; a
               new choice redraws the plot), a design's name, or a design
     Rules     the plot's own aesthetics rules, applied last
@@ -8518,6 +9956,53 @@ Source: [analysis/namedColor.m](https://github.com/dstolz/ephys_analysis/blob/ma
 
 </details>
 
+### colorLimits
+
+```matlab
+[out, msg] = colorLimits(spec, values, auto)
+```
+
+A map's color limits: fixed numbers, or ends taken from the data drawn (min, max, a percentage of either).
+
+Source: [analysis/colorLimits.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/colorLimits.m)
+
+<details><summary>Help text</summary>
+
+```text
+  CL = colorLimits(SPEC, VALUES, AUTO) is the color scale [lo hi] a map
+  is drawn at. SPEC is a panel's options.cLim (or a renderer's
+  Style.CLim):
+    []         automatic: AUTO, the map's own scale
+    [lo hi]    those two numbers (lo < hi)
+    "lo hi"    text: two ends, low then high, each a number or a word
+               for the data drawn (VALUES):
+                 min, max      the smallest / largest finite value
+                 P%min, P%max  P percent of it (80%max: 0.8 x the largest)
+                 -min, -max    its negative (-max max: symmetric about 0)
+               for example "0 max", "min 0.5", "min 80%max", "-max max".
+               Letter case, a comma between the ends, and a space or
+               "of" after the % ("80% of max") do not matter. Text of
+               two numbers ("0 30") is [0 30].
+  VALUES are the values the map draws (any shape; NaN and Inf are left
+  out). CL is AUTO when SPEC is automatic or not valid, when it names
+  the data and VALUES has no finite value, or when its ends do not come
+  out ascending (say "min 0" on data all above 0). AUTO may be [] (the
+  caller then picks its own scale).
+
+  [SPEC, MSG] = colorLimits(SPEC) checks and tidies SPEC as a config
+  keeps it: [] (or blank text) is [], two numbers (as numbers or as
+  text) are a 1 x 2 double, and text naming the data is a string of its
+  two ends, lowercase, a space between them and none inside an end
+  ("min 80%max"). MSG is "" for a valid SPEC, else the reason it is
+  not; an invalid SPEC comes back as given (text as one string), for
+  EphysAnalysisConfig.validate to report.
+
+  See also EphysAnalysisConfig.validate, renderHeatmap, renderProbeMap,
+  renderCorrMap, chronuxAutoLimits.
+```
+
+</details>
+
 ### newExportFigure
 
 ```matlab
@@ -8547,11 +10032,9 @@ Source: [analysis/newExportFigure.m](https://github.com/dstolz/ephys_analysis/bl
   Figures section (SPEC from figureFor, with panels; F from
   figureCompute, F.kind "figure"): figureExportSize's page -- the
   figure's own size when SPEC.size.source is "own" (px at the Export dpi,
-  in or cm), else the FigureSizeCm above, taller by 3.5 cm for each row
-  of the arrangement and 2 cm for the title and x label, never below
-  FigureSizeCm(2) (the width stays FigureSizeCm(1)). A probe figure (F
-  from figureProbeCompute, F.kind "probeFigure") gets a page as tall as
-  its rows of tiles need (figureExportSize: 1.5 cm a panel row of each
+  in or cm), else the FigureSizeCm above. A probe figure (F from
+  figureProbeCompute, F.kind "probeFigure") gets a page as tall as its
+  rows of tiles need (figureExportSize: 1.5 cm a level of panels of each
   row of tiles and 2 cm, at most 80 cm).
 
   See also exportFigure, renderFigure, EphysAnalysisRunner.runDataset.
@@ -8580,12 +10063,13 @@ Source: [analysis/drawExportPage.m](https://github.com/dstolz/ephys_analysis/blo
 | `Base` | `(1,1) string` | `""` |  |
 | `Formats` | `(1,:) string` | `"png"` |  |
 | `Dpi` | `(1,1) double` | `150` | `mustBePositive` |
-| `Kept` | `(1,:) string` | `string.empty(1, 0)` |  |
 | `BatchYLim` |  | `[]` |  |
 | `Report` |  | `[]` |  |
 | `Images` | `(1,1) logical` | `false` |  |
 | `Pages` | `(1,1) logical` | `false` |  |
 | `Design` |  | `""` |  |
+| `UserRules` |  | `[]` |  |
+| `Partial` | `(1,1) logical` | `false` |  |
 | `PrefsFile` | `(1,1) string` | `""` |  |
 
 <details><summary>Help text</summary>
@@ -8598,29 +10082,47 @@ Source: [analysis/drawExportPage.m](https://github.com/dstolz/ephys_analysis/blo
     image   the HTML report's image (reportImage; [] without Images)
     page    the PDF report's page file (reportPdfPage; "" without Pages)
     title   the page's title (renderFigure's H.title)
-  The report reuses a file just written or already on disk (Kept): an
-  Export PNG is the HTML image (at the Export Dpi), an Export PDF the
-  PDF page, so no page is written twice.
+    error   [] ; with Partial=true, the error of a report image or PDF
+            page that failed after the figure files were written (FILES:
+            those, finished), instead of throwing it
+  The report reuses a file just written (Base): an Export PNG is the
+  HTML image (at the Export Dpi), an Export PDF the PDF page, so no page
+  is written twice. A page whose files were kept (Export.Overwrite off:
+  no Base, its files left as they are) is put in the report as drawn
+  here, never as the file on disk: an earlier run drew that, maybe with
+  other settings, and the report's caption and config are this run's.
 
   EphysAnalysisRunner draws every page of a run through it, in this
-  MATLAB or on the process workers that draw the pages (Workers): a
-  worker reads none of the user's preferences, so the runner passes the
-  design (Design=, a PlotDesign struct) and a preference file holding the
-  user's remembered plot rules (PrefsFile=; AppPrefs reads it while the
-  page is drawn).
+  MATLAB or on the process workers that draw the pages (Workers), and
+  passes the user's design (Design=, a PlotDesign struct) and remembered
+  plot rules (UserRules=, the PlotAesthetics preference group as a
+  struct) as they were when the run started: every page, here or on a
+  worker, is drawn in them, though the design or a remembered look may
+  change while the run goes (the analysis app's window stays usable),
+  and a worker reads none of the user's preferences.
 
   Options
     Export     the config's Export section (newExportFigure: the page size)
     Base       the figure files' path without extension ("" = none written)
     Formats    their formats (exportFigure Format=), Dpi their PNG dpi
-    Kept       files of this page already on disk (Export.Overwrite off)
     BatchYLim  renderFigure's BatchYLim=
     Report     the report (newAnalysisReport; its options and pageFolder
                are all that is read)
     Images     make the HTML report's image; Pages: the PDF report's page
     Design     renderFigure's Design= ("" = the user's design)
+    UserRules  renderFigure's UserRules= ([] = the user's remembered plot
+               rules, read from the preferences while the page is drawn)
+    Partial    true: a report image or PDF page that fails after
+               exportFigure has written the page's files does not throw:
+               OUT.error holds the error and OUT.files the files written
+               (EphysAnalysisRunner.submitPage and pageOutput then name
+               them in the figure's row before the error goes on); false
+               (the default): it throws
     PrefsFile  an AppPrefs store to read the user's plot rules from ("" =
-               the store in use)
+               the store in use): the whole store is switched while the
+               page is drawn, so pass it only where nothing else reads
+               preferences meanwhile (a worker); UserRules does not
+               touch the store
 
   See also EphysAnalysisRunner.runDataset, exportFigure, reportImage,
   reportPdfPage.
@@ -8689,7 +10191,7 @@ Source: [analysis/figureFileName.m](https://github.com/dstolz/ephys_analysis/blo
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `Kind` | `(1,1) string` | `"file"` | `mustBeMember(opts.Kind, ["file" "folder"])` |
+| `Kind` | `(1,1) string` | `"file"` | `mustBeMember(opts.Kind, ["file" "folder" "label"])` |
 
 <details><summary>Help text</summary>
 
@@ -8706,11 +10208,57 @@ Source: [analysis/figureFileName.m](https://github.com/dstolz/ephys_analysis/blo
   pattern instead: tokens OutputFolder (the dataset's output folder),
   OutputRoot, Root, Name and Date; path values are used as they are.
 
+  TEXT = figureFileName(TEXT, VALUES, Kind="label") fills a figure's
+  label text (a title, an axis label, a layer's name, a note) with the
+  label variables (figureLabelVariables' V): each {Name} that is a field
+  of VALUES becomes its value as it is; any other brace (a name not on
+  the list, TeX's x^{2}) is left as typed, and nothing is an error.
+
+  figureFileTokens lists the tokens of each kind, with what each means.
+
   Errors: figureFileName:UnknownToken (a token this kind does not have),
   figureFileName:MissingToken (no value given), figureFileName:BadPattern
   (an unmatched brace, or a file name holding \ / : * ? " < > |).
 
-  See also exportFigure, EphysAnalysisConfig.validate.
+  See also figureFileTokens, exportFigure, EphysAnalysisConfig.validate, figureLabelVariables.
+```
+
+</details>
+
+### figureFileTokens
+
+```matlab
+T = figureFileTokens(kind)
+```
+
+The tokens an export pattern may name, such as {Name} or {Plot}: what each means.
+
+Source: [analysis/figureFileTokens.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/figureFileTokens.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `kind` | `(1,1) string` | *(required)* | `mustBeMember(kind, ["file" "folder" "title"])` |
+
+<details><summary>Help text</summary>
+
+```text
+  T = figureFileTokens(KIND) lists the tokens of one kind of pattern: a
+  table with a row per token, Name ("Plot"), Meaning, Example and Path
+  (true for a token whose value is a whole folder, used as it is).
+    "file"    a figure's file name (Export.FilenamePattern,
+              Export.Data.FilenamePattern): Name, Plot, Kind, Group,
+              Unit, Index, Date (figureOutputName fills them)
+    "folder"  a folder (Export.Folder, Export.SessionsFolder,
+              Export.Data.Folder, Report.Folder): OutputFolder,
+              OutputRoot, Root, Name, Date
+    "title"   the report's title (Report.Title): Name (the config's
+              name), Date
+  figureFileName fills the file and folder patterns and takes no other
+  token. The analysis app's "{x}" buttons on the Export tab list them.
+    T = figureFileTokens("folder");
+    "{" + T.Name(T.Path) + "}"   % "{OutputFolder}" "{OutputRoot}" "{Root}"
+
+  See also figureFileName, figureOutputName, figureLabelVariables.
 ```
 
 </details>
@@ -8752,7 +10300,10 @@ Source: [analysis/newAnalysisReport.m](https://github.com/dstolz/ephys_analysis/
               sessions", whose summary is a struct of tables of its own)
               -- and starred (the dataset is starred: DatasetFavorites;
               false for a section) -- and tags (the dataset's tags, a
-              cellstr: loadAnalysisSource's tags; {} for a section)
+              cellstr: loadAnalysisSource's tags; {} for a section) --
+              and variables (the dataset's variables as a
+              DatasetVariables set, with labels and units, from
+              loadAnalysisSource's variableInfo; struct() for a section)
     pageFolder  where the PDF report's pages are kept (reportPdfPage): a
               folder under tempdir, removed when the last copy of the
               report is cleared (pageCleanup); "" for an HTML report
@@ -8785,7 +10336,9 @@ Source: [analysis/addReportDataset.m](https://github.com/dstolz/ephys_analysis/b
   (loadAnalysisSource) with its summary tables (reportSummaryTables, when
   the report's IncludeSummary is on) and its star (starred: the
   dataset's own star, DatasetFavorites; the reports mark it) and its
-  tags (tags: SRC.tags, a cellstr; the reports show them). Figures
+  tags (tags: SRC.tags, a cellstr; the reports show them) and its
+  variables (variables: the set DatasetVariables.fromInfo makes of
+  SRC.variableInfo; the reports show them beside the tags). Figures
   added next with addReportFigure go into this section.
 
   See also newAnalysisReport, addReportFigure, reportSummaryTables,
@@ -8848,6 +10401,7 @@ Source: [analysis/addReportFigure.m](https://github.com/dstolz/ephys_analysis/bl
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Files` | `(1,:) string` | `string.empty(1,0)` |  |
+| `Kept` | `(1,:) string` | `string.empty(1, 0)` | those of Files kept from an earlier run (Export.Overwrite off) |
 | `Images` | `(1,:) cell` | `cell(1, 0)` |  |
 | `Pages` | `(1,:) string` | `string.empty(1, 0)` |  |
 | `Observations` |  | `[]` | figureObservations rows, one per page |
@@ -8858,7 +10412,7 @@ Source: [analysis/addReportFigure.m](https://github.com/dstolz/ephys_analysis/bl
 <details><summary>Help text</summary>
 
 ```text
-  REPORT = addReportFigure(REPORT, SPEC, F, Files=, Images=, Pages=,
+  REPORT = addReportFigure(REPORT, SPEC, F, Files=, Kept=, Images=, Pages=,
   Observations=, Caption=) adds the figure SPEC (figureFor's spec; its kind "figure",
   given or assumed) to the last dataset added with addReportDataset, as
   one entry for all its observations: F is a figureCompute result of it
@@ -8875,6 +10429,11 @@ Source: [analysis/addReportFigure.m](https://github.com/dstolz/ephys_analysis/bl
   without the trial group), which the reports group the pages by when
   Report.Order is "unit". Without it, or when its rows do not match the
   pages, the entry keeps none and is reported whole, in figure order.
+  Kept lists the files among Files that were on disk already and were
+  not written again (Export.Overwrite off): an earlier run drew them,
+  while the entry's images and pages are this run's drawing. The entry
+  keeps them (kept) and the HTML report names them apart ("kept from an
+  earlier run", writeHtmlReport).
 
   REPORT = addReportFigure(REPORT, SPEC, [], Status="error", Message=M)
   records a figure that could not be drawn (or Status="skipped": one
@@ -8904,8 +10463,9 @@ Source: [analysis/reportSummaryTables.m](https://github.com/dstolz/ephys_analysi
 
 ```text
   S = reportSummaryTables(SRC) for a dataset SRC (loadAnalysisSource):
-    recording  Field / Value: name, key, starred, tags, folder, rate,
-               duration, subject, session start, probe, signals, units,
+    recording  Field / Value: name, key, starred, tags, the dataset's
+               variables (a row each: "Probe Depth (um)" and its value),
+               folder, rate, duration, subject, session start, probe, signals, units,
                detections, pairing, and the starred channels and units
                (DatasetFavorites) when there are any
     lines      the digital lines (SRC.lines): Line, Count, Mean duration
@@ -8951,9 +10511,10 @@ Source: [analysis/reportImage.m](https://github.com/dstolz/ephys_analysis/blob/m
   (one page drawn by renderFigure) the way REPORT (newAnalysisReport)
   embeds images: with EmbedFormat "png" a PNG at REPORT.options.Dpi,
   base64; with "svg" the SVG text. F lists the files just exported from
-  FIG (exportFigure), or already on disk for it: an .svg (or, for "png",
-  a .png, at the dpi it was written at) among them is read instead of
-  printing FIG again. IM is a struct (format, data, title, sizeCm) for
+  FIG (exportFigure): an .svg (or, for "png", a .png, at the dpi it was
+  written at) among them is read instead of printing FIG again. The
+  runner never passes a file it kept from an earlier run (Export.Overwrite
+  off): that page is embedded as FIG draws it now. IM is a struct (format, data, title, sizeCm) for
   addReportFigure(..., Images=); T is the PNG's alt text (renderFigure's
   H.title) and sizeCm FIG's [width height] in cm, which the HTML report
   sizes its tiles by (Report.FiguresPerPage).
@@ -9040,7 +10601,9 @@ Source: [analysis/writeHtmlReport.m](https://github.com/dstolz/ephys_analysis/bl
   -- its pages embedded as PNG
   (data:image/png;base64) or inline SVG, its caption, the parameters it
   was drawn with (IncludeParameters, folded) and links to its exported
-  files -- and the config JSON at the end (IncludeConfig, folded). A starred
+  files (those kept from an earlier run, addReportFigure Kept=, on a line
+  of their own: "Kept from an earlier run (on disk already, not
+  overwritten ...)") -- and the config JSON at the end (IncludeConfig, folded). A starred
   dataset (its starred field: DatasetFavorites) has a ★ after its name,
   in the contents and over its section. No file beside it is needed;
   opening it needs only a browser.
@@ -9141,6 +10704,73 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 
 </details>
 
+### buttonIcon
+
+```matlab
+p = buttonIcon(name, variant)
+```
+
+The file of a button's or a section header's icon: analysis/icons/buttons/&lt;NAME&gt;.svg.
+
+Source: [analysis/buttonIcon.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/buttonIcon.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `name` | `(1,1) string` | *(required)* |  |
+| `variant` | `(1,1) string` | `"dark"` | `mustBeMember(variant, ["dark" "light"])` |
+
+<details><summary>Help text</summary>
+
+```text
+  P = buttonIcon(NAME) is the dark icon, for a light button or a section's
+  pale header ("Icon", buttonIcon("add")). P = buttonIcon(NAME, "light")
+  is its white twin, light/<NAME>.svg, for a dark face. A colored button
+  (styleButton "primary", "confirm" or "danger") takes the white twin by
+  itself, and goes back to the dark one when it loses the color, so a
+  builder always passes the dark one.
+
+  EphysFigGenApp, DatasetBrowser, AlignControls and EphysPipelineApp
+  (the Project tab's Tick Datasets buttons, the Artifacts plot's "?") use them.
+  tools/makeButtonIcons.py draws every icon (16 px, as the toolbar's);
+  edit them there, not the files. An unknown NAME is an error.
+
+  See also styleButton.
+```
+
+</details>
+
+### toolboxAvailable
+
+```matlab
+tf = toolboxAvailable(name, feature)
+```
+
+Whether a MathWorks toolbox is installed and licensed.
+
+Source: [analysis/toolboxAvailable.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/toolboxAvailable.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `name` | `(1,1) string` | *(required)* |  |
+| `feature` | `(1,1) string` | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  TF = toolboxAvailable(NAME, FEATURE) is true when ver(NAME) finds the
+  toolbox (NAME as ver names it: "images", "parallel", "stats") and
+  license('test', FEATURE) says it is licensed (FEATURE as license names
+  it: "Image_Toolbox", "Distrib_Computing_Toolbox",
+  "Statistics_Toolbox"). Both are needed: license('test') reports a
+  license the user holds, whether or not the toolbox is installed here,
+  so a function of it can still be missing. The answer is kept for the
+  session (ver reads every toolbox's folder: it is slow).
+
+  Example: toolboxAvailable("images", "Image_Toolbox")
+```
+
+</details>
+
 ## Private helpers
 
 | Helper | Folder | Description |
@@ -9149,11 +10779,12 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `[txt, ok] = askLabelText(fig, axisName, panel, txt)` | `analysis/private` | Ask for a panel's own x or y label in a small modal window over FIG. |
 | `a = aucOf(A, B)` | `analysis/private` | Area under the ROC curve of A against B, per column: P(a &gt; b) + P(a = b) / 2. |
 | `[counts, rel, ep] = binCounts(s, t0, edges)` | `analysis/private` | Spike counts in bins around each event, and the raster. |
+| `S = brokenGraphic(ax, msg, opts)` | `analysis/private` | A "cannot draw" sign in a figure panel, in place of a message: the message shows on hover and on a click. |
+| `n = brokenGraphicTips(root)` | `analysis/private` | Over each "cannot draw" sign in ROOT, a clear image whose tooltip is the sign's message, so hovering shows why. |
 | `callMarks(ax, R, u, colors, style)` | `analysis/private` | Unit U's auROC call in each group, at the top right of AX (the title's line), in the group's color. |
 | `cl = chronuxAutoLimits(v, signed)` | `analysis/private` | The color limits of a Chronux image: the 1st to the 99th percentile of its values. |
 | `D = chronuxBlockOf(Y, fs, meta, signal, labels)` | `analysis/private` | A signal's columns (selectChannels' output) as the block the Chronux analyses take. |
 | `[X, kept, info] = chronuxCut(D, TB, cols, detrendMode)` | `analysis/private` | The trials of time base TB cut out of a signal block D, as Chronux takes them. |
-| `[S, units] = chronuxNormalize(S, t, mode, window, winSec)` | `analysis/private` | A spectrogram against its baseline, frequency by frequency. |
 | `sp = chronuxOntoGrid(sp, tEnd)` | `analysis/private` | Cut spike trials moved onto the analysis grid [0, tEnd]. |
 | `[params, info] = chronuxParams(S, fs, T)` | `analysis/private` | The Chronux params of settings S (chronuxSettings) for data at FS Hz, trials T s long. |
 | `u = chronuxPowerUnits(u)` | `analysis/private` | The units of power of a signal in units U: µV²/Hz, V²/Hz, ... |
@@ -9162,17 +10793,25 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `TB = chronuxTimeBaseOf(src, E, G, panel, opts)` | `analysis/private` | The trials a spectral figure panel averages over: its epochs, or segments of the recording. |
 | `s = chronuxTimeSummary(TB)` | `analysis/private` | A chronuxTimeBase without its per-trial vectors, as a result keeps it. |
 | `SP = chronuxTrainsOf(st, meta, source, labels)` | `analysis/private` | Spike trains (selectUnits' output) as the trains the Chronux spike analyses take. |
+| `[out, map] = cleanIntervals(iv, stitchGapSec, refractorySec)` | `analysis/private` | A line's intervals with short gaps stitched and re-entries inside a refractory period dropped. |
 | `P = computeCoherencePanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's coherence panel: a seed layer's coherence with its partner layer (Chronux). |
 | `P = computeContinuousPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's continuous signal panel: each signal layer's epoch mean. |
 | `P = computeCorrMapPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's unit correlation panel: pairwise correlation of the layer's units' per-epoch rates. |
 | `P = computeEventTracePanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's event-trace panel: each events layer's intervals, onset to offset, in each epoch. |
 | `P = computeHeatmapPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's heat map panel: one layer's units or channels by time. |
+| `P = computeItpcPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's phase coherence panel: the inter-trial phase coherence (ITPC) of a signal over the epochs. |
+| `P = computeLegendPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's legend panel: nothing to compute (it holds the figure's legend). |
 | `P = computeProbeMapPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's probe map panel: the layer's units on the probe, colored by their value (units per site: the sites). |
 | `P = computePsthPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's PSTH panel: each point layer's peri-event rate. |
 | `P = computeRasterPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's raster panel: each point layer's spike trains over the epochs. |
 | `P = computeRatePanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's firing rate panel: each point layer's rate in every epoch window, per trial group. |
 | `P = computeSpectrogramPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's spectrogram panel: one channel's or unit's multitaper power over time from the event (Chronux). |
 | `P = computeSpectrumPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's power spectrum panel: each layer's multitaper spectra (Chronux). |
+| `P = computeStrfPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's STRF panel: the spectrotemporal receptive field of a spike train from TORC or DMR stimuli. |
+| `P = computeTrialDistPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's trial distribution panel: a trial measure per category and series. |
+| `P = computeTrialHistPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's trial histogram panel: a trial measure's distribution per series. |
+| `P = computeTrialPanel(src, panel, ctx, kind)` | `analysis/private` | A trial panel's layers: each trials layer's measure per trial, grouped, with its statistics. |
+| `P = computeTrialScatterPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's trial scatter panel: one trial measure against another, per trial. |
 | `P = computeTuningPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's tuning curve panel: each point layer's rate against a trial parameter. |
 | `P = computeWaveformsPanel(src, panel, E, G, ctx)` | `analysis/private` | A figure's unit waveforms panel: the layer's units' mean waveforms and spikes. |
 | `c = countBelow(s, x)` | `analysis/private` | Number of elements of sorted S strictly below each X. |
@@ -9183,6 +10822,8 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `hk = drawEventTracePanel(ax, P, look)` | `analysis/private` | Draw a figure's event-trace panel: a row per line, its intervals as bars or a logic level. |
 | `hk = drawHeatmapPanel(ax, P, look)` | `analysis/private` | Draw a figure's heat map panel: one layer's units or channels by time, for one trial group. |
 | `[L, hLegend] = drawImageStack(ax, x, y, Z, names, colors, spacing, role)` | `analysis/private` | Images over one x axis stacked as rows, the first on top, each with its group's color strip. |
+| `hk = drawItpcPanel(ax, P, look)` | `analysis/private` | Draw a figure's phase coherence panel: the inter-trial phase coherence (ITPC) by frequency, or over time and frequency. |
+| `hk = drawLegendPanel(ax, P, look)` | `analysis/private` | A figure's legend panel: its axes hidden, nothing drawn (renderFigure puts the figure's legend on them). |
 | `N = drawNote(h, note, style)` | `analysis/private` | A panel's descriptive text: create it, tagged "note" (renderFigure). |
 | `h = drawOnsetLines(ax, O, u, mode, colors, style, spans)` | `analysis/private` | A unit's response onset as vertical lines: one over every epoch, or each trial group's in its color. |
 | `O = drawOverlays(h, overlays)` | `analysis/private` | A panel's overlay graphics: lines and patches in data units (renderFigure). |
@@ -9190,56 +10831,65 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `hk = drawPsthPanel(ax, P, look)` | `analysis/private` | Draw a figure's PSTH panel: each layer's peri-event rate per trial group, events as latency lines. |
 | `hk = drawRasterPanel(ax, P, look)` | `analysis/private` | Draw a figure's raster panel: a row per epoch for each unit, train or layer, events as marks. |
 | `hk = drawRatePanel(ax, P, look)` | `analysis/private` | Draw a figure's firing rate panel: the trial groups along x, a bar, box or point cloud each. |
+| `[hs, yTop] = drawSigBrackets(ax, pairs, xOf, yBase, step, style, color, opts)` | `analysis/private` | Brackets over pairs of levels, each with its stars, stacked so no two on one level overlap. |
 | `hk = drawSpectrogramPanel(ax, P, look)` | `analysis/private` | Draw a figure's spectrogram panel: one channel's or unit's power over time and frequency, one trial group. |
 | `hk = drawSpectrumPanel(ax, P, look)` | `analysis/private` | Draw a figure's power spectrum panel: each layer's spectra per trial group, overlaid. |
 | `[step, base] = drawStack(ax, P, R, colors, style, look, show)` | `analysis/private` | One rate panel's groups in rows, the first on top, in the rows of a stackLayout. |
+| `hk = drawStrfPanel(ax, P, look)` | `analysis/private` | Draw a figure's STRF panel: a spectrotemporal receptive field, its ripple transfer function or a DMR's CRH. |
+| `hk = drawTrialDistPanel(ax, P, look)` | `analysis/private` | Draw a figure's trial distribution panel: one value per trial by category, as a swarm, boxes, violins, points or a line per series, with its group tests. |
+| `hk = drawTrialHistPanel(ax, P, look)` | `analysis/private` | Draw a figure's trial histogram panel: the distribution of one value per trial, per series, as bars, an outline or the cumulative distribution. |
+| `hk = drawTrialScatterPanel(ax, P, look)` | `analysis/private` | Draw a figure's trial scatter panel: one point per trial, its y measure against its x measure, per series, with fits and marginal histograms. |
 | `hk = drawTuningPanel(ax, P, look)` | `analysis/private` | Draw a figure's tuning curve panel: the rate against a trial parameter, one curve per series. |
 | `hk = drawWaveformsPanel(ax, P, look)` | `analysis/private` | Draw a figure's unit waveforms panel: the observed unit's waveform, or several units' means overlaid. |
 | `I = epochIntervals(src, E, ref)` | `analysis/private` | The intervals (onset to offset) of an event reference's events in each epoch. |
 | `[X, inside] = epochSamples(Y, base, s0, s1, cols)` | `analysis/private` | Cut one epoch of a signal, NaN where it leaves the recording. |
 | `[lo, hi] = errorBounds(X, dim, type, nBoot, stat)` | `analysis/private` | The edges of an error band around the mean (or median) of X along DIM. |
-| `hs = errorPatch(ax, t, lo, hi, color, group, style, role, alpha)` | `analysis/private` | An error band between LO and HI behind a trace, drawn as patches in the plot's look. |
+| `hs = errorPatch(ax, t, lo, hi, color, group, style, role, band)` | `analysis/private` | An error band between LO and HI behind a trace, drawn as patches in the plot's look. |
+| `[on, off, hit, line] = eventIntervals(src, ref, t, shift)` | `analysis/private` | The interval (onset and offset) of each event an event reference picked. |
+| `C = eventsNear(src, ref, tA, trialA, direction, opts)` | `analysis/private` | The events of a reference after (or before) each of a set of events, nearest first. |
 | `hk = figDrawResult(ax)` | `analysis/private` | What a figure panel's draw function returns, before it draws. |
 | `[order, name] = figEpochOrder(R, o, u)` | `analysis/private` | A result's epochs in a raster's row order, top row first, and the rows' y label. |
 | `[hs, labels] = figEventMarks(ax, P, look, groups, colorBy)` | `analysis/private` | A figure panel's events-marks layers as latency lines and a rug along the top edge. |
 | `[color, ls] = figLayerLook(L, i, groupColor)` | `analysis/private` | The color and line style of one trace of a figure panel's layer. |
-| `figLayerNotes(ax, P, look, drew, emptyText)` | `analysis/private` | Say in a figure panel why a layer, or the whole panel, is not drawn. |
+| `figLayerNotes(ax, P, look, drew, emptyText)` | `analysis/private` | Show in a figure panel that a layer, or the whole panel, is not drawn: a sign whose message says why. |
 | `ls = figSeriesStyle(R, g, ls, L)` | `analysis/private` | A figure trace's line style when its result is merged across sessions with trial groups combined. |
 | `R = figSliceGroup(R, g)` | `analysis/private` | A compute result cut to one trial group, for a renderer that draws its first group. |
 | `[M, order, grp, name] = figTrialMatrix(R, o)` | `analysis/private` | One unit's epochs by time: its raster binned as its PSTH, and the epochs in a raster's order. |
-| `L = figureArrange(sz, grid, cells, opts)` | `analysis/private` | Where a figure's panels go: their plot areas, note bands, legend and title, in pixels (renderFigure's layout; pure). |
-| `[txt, named] = figureAutoTitle(F, spec)` | `analysis/private` | The figure's title: SPEC.title, else what it shows (autoTitle); an observation of one trial group adds its group. NAMED: it observes something with a label (not the dataset). |
+| `A = figureArea(sz, opts)` | `analysis/private` | The page of a figure drawn on SZ pixels: inside its margin, and the area under its title band (pure). |
+| `[txt, named] = figureAutoTitle(F, spec, titleVars)` | `analysis/private` | The figure's title: SPEC.title, else what it shows (autoTitle); an observation of one trial group adds its group. NAMED: it observes something with a label (not the dataset). |
 | `b = figureBaselineHull(panels)` | `analysis/private` | [b0 b1] spanning the baseline windows of figure PANELS ([] = none): what epochTable must read. |
 | `lim = figureBatchFor(B, id)` | `analysis/private` | The run's shared y range for panel ID (BatchYLim: id, lim), [] when it has none. |
 | `[canvas, ax] = figureCanvas(target)` | `analysis/private` | What renderFigure lays a figure out on: TARGET emptied, or TARGET itself when it is an axes. |
 | `[X, lay] = figureChronuxLayer(src, L, lay, ctx)` | `analysis/private` | One layer of a spectral figure panel read for the Chronux analyses: a signal's columns or spike trains. |
-| `d = figureDataSpec(spec)` | `analysis/private` | A figure spec without what only its drawing reads: what figureCompute's results depend on. |
 | `[D, follows] = figureDesignFor(design, userAesthetics)` | `analysis/private` | The design to draw in, and whether it is the user's choice (a new choice redraws it). |
 | `tf = figureEditable(mode, target)` | `analysis/private` | Whether the right-click aesthetics editor goes on: "auto" = in a visible figure. |
 | `ctx = figureEditContext(F, spec, target, opts, root, design, follows, txt)` | `analysis/private` | The right-click aesthetics editor's context of F drawn with SPEC on TARGET (PlotAesthetics.enableEditing): its redraw draws them again. |
 | `P = figureEpochPlan(src, spec, LR)` | `analysis/private` | Which panels of a figure are aligned, and what their epochTable calls read. |
-| `[type, nBoot] = figureErrorType(spec, panel)` | `analysis/private` | The error a figure panel's compute makes for the bands or bars it draws. |
+| `[type, nBoot] = figureErrorType(panel)` | `analysis/private` | The error a figure panel's compute makes for the bands or bars it draws. |
 | `e = figureExtentOf(hk, ax, p)` | `analysis/private` | A panel's y extent as drawn (yLimMode panels only): the draw function's yExtent, else its axes' y limits. |
 | `[j, layers] = figureFirstLayer(layers, label)` | `analysis/private` | The one layer a single-layer panel draws: its first enabled layer. |
 | `W = figureFixedWindow(w)` | `analysis/private` | [pre post] of a fixed epoch window W, [] for any other (between events, or none). |
 | `C = figureKeep(C, kind, key, v)` | `analysis/private` | Note in a figure compute's C.K what it made now: its KIND, KEY and value V (and its size), for figureReuse. |
 | `R = figureKindRules(D, kind)` | `analysis/private` | A design's own rules for one kind of plot (its common rules apart). |
+| `[spec, F, titleVars] = figureLabelFill(F, spec)` | `analysis/private` | A figure's texts with their special characters and label variables filled in for the result F: what renderFigure draws. |
+| `txt = figureLabelSymbols(txt)` | `analysis/private` | A figure's text with its TeX character names, such as \mu or \pm, as the characters they name: "Amplitude (\muV)" is "Amplitude (µV)". |
 | `[panels, S, C] = figureLatencies(spec, panels, C)` | `analysis/private` | A figure's first-spike latencies and response onsets: once per unit and alignment, handed to every panel that reads them. |
 | `reason = figureLayerError(ME)` | `analysis/private` | A figure layer's skip reason from an error its data raised, or the error again. |
+| `F = figureLayerFilters(L)` | `analysis/private` | The filters (a SignalFilter chain) a figure layer reads its signal through: 1x0 for none. |
 | `it = figureLayerItems(L, obs, observe, chanMeta)` | `analysis/private` | What a figure layer reads for one observation: its units or its extract's columns. |
 | `M = figureLayerMean(X, t, type, nBoot, over)` | `analysis/private` | A layer's mean over its units or channels, with a band across them (aggregate "mean"). |
-| `figureLayout(canvas, S)` | `analysis/private` | Lay out a figure renderFigure drew on CANVAS: each panel's axes and note band, the legend and the title; again whenever CANVAS changes size. |
+| `r = figureLayerRate(L)` | `analysis/private` | The rate (Hz) a figure layer reads its signal at: its downsample, [] = the rate on file. |
+| `figureLayout(canvas, S, opts)` | `analysis/private` | Lay out a figure renderFigure drew on CANVAS: each panel's axes and note band at its rect, the title and the legend; again whenever CANVAS changes size. |
 | `[lh, ll] = figureLegendEntries(hks, types, G)` | `analysis/private` | The figure's legend: each group once (from the panel that draws the groups best), then the rest, each label once. |
-| `side = figureLegendSide(style)` | `analysis/private` | The side of the panels the figure's legend takes a band on: "north", "south", "east" (auto) or "west"; "" in a panel (inside). |
 | `look = figureLookFor(F, spec, p, P, style, colors, isTime)` | `analysis/private` | What a panel's draw function is given besides its result (figurePanelRegistry's LOOK). |
-| `tf = figureOverEpochs(p)` | `analysis/private` | A coherence panel drawn over time from the event (a coherogram on the aligned time base): a time panel. |
-| `C = figurePanelCells(grid, panels)` | `analysis/private` | Each panel's rows and columns (clipped to the grid), its size in its cell and its alignment there. |
-| `figurePickable(axs, fcn)` | `analysis/private` | A Ctrl+Click (or right-click) on AXS or anything drawn in them calls FCN(CTRL): CTRL is whether Ctrl was down. |
+| `tf = figureOverEpochs(p)` | `analysis/private` | A coherence or phase coherence (itpc) panel drawn over time from the event (a coherogram on the aligned time base): a time panel. |
+| `figurePickable(axs, fcn)` | `analysis/private` | A Ctrl+Click, Shift+Click (or right-click) on AXS or anything drawn in them calls FCN(CTRL, SHIFT): whether Ctrl and Shift were down. |
+| `L = figurePlace(A, panels, opts)` | `analysis/private` | Where a figure's panels go in pixels: each rect's plot area, its labels kept clear of the neighbors and the page edge (pure). |
 | `lay = figurePointLayer(src, L, lay, E, G, ctx, opts)` | `analysis/private` | One point-process layer of a raster, PSTH or heat map panel: units, detections or a line's events. |
 | `[hit, v, C] = figureReuse(C, kind, key)` | `analysis/private` | The value a figure's compute keeps for this KIND and KEY, made earlier in this compute or in an earlier one (Reuse). |
 | `lay = figureSignalLayer(src, L, lay, E, G, ctx, opts)` | `analysis/private` | One continuous layer of a continuous or heat map panel: LFP, MUA, SPIKE or AUX channels. |
 | `[C, fx] = figureTestCases(root)` | `analysis/private` | Figures computed on a small synthetic dataset, one per panel type and per layout that matters (test data). |
-| `hidden = figureTimeStack(axs, panels, isTime, labelSize, sided)` | `analysis/private` | One time axis for the time panels stacked in a figure's columns. |
+| `hidden = figureTimeStack(axs, panels, isTime, labelSize, sided)` | `analysis/private` | One time axis for the time panels stacked flush on the page. |
 | `[param, series] = figureTuningParam(options, selection, src)` | `analysis/private` | The trial parameters a figure's tuning panel draws: its x parameter and its series. |
 | `name = figureUnitsName(meta, L)` | `analysis/private` | A point layer's automatic name: the unit's label, or how many units it holds. |
 | `[ok, t] = followSequence(src, ref, x, prep)` | `analysis/private` | Which events an event reference's sequence follows, and the event aligned to. |
@@ -9250,19 +10900,26 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `C = groupPalette(G, style)` | `analysis/private` | Group colors: G.color, sampled from Style.Colormap, or one color. |
 | `G = groupsFor(E, G)` | `analysis/private` | The groups table for epochs E: the one given, or one built from E. |
 | `tf = hasLine(src, ref)` | `analysis/private` | The line of an event reference exists where the reference's scope looks for it. |
+| `hideAxesToolbars(root)` | `analysis/private` | Turn off the axes toolbar (the icons shown over a plot on hover) of every axes under ROOT. |
 | `hMain = histTrace(ax, t, e, m, base, color, look, lw, group, ls)` | `analysis/private` | One PSTH from BASE up: bars or a line, filled or not. |
 | `s = htmlEscape(s)` | `analysis/private` | Text made safe to put inside HTML (&amp; &lt; &gt; " '). |
 | `h = htmlTable(T, cls)` | `analysis/private` | A table as an HTML &lt;table&gt; (numbers to 6 significant digits, NaN as an empty cell). |
-| `tf = inTimeColumn(look)` | `analysis/private` | True when another time panel (raster, PSTH, continuous, heat map) shares a column with this one. |
+| `tf = inTimeColumn(look)` | `analysis/private` | True when another time panel (raster, PSTH, continuous, heat map, ...) shares a column of the page with this one. |
 | `tf = isAuroc(R)` | `analysis/private` | True for a spikePSTH result whose curves are auROCs (BaselineMode "auroc": R.auroc set). |
 | `tf = isOrdinalGroups(G)` | `analysis/private` | True when groups G have groupColors' ordered colors. |
 | `B = latencyBoxStats(v)` | `analysis/private` | A box plot's statistics of latencies: quartiles, median, Tukey's whiskers and the outliers. |
+| `fix = lineCleaner(src, r)` | `analysis/private` | A function that stitches and drops a line's intervals as an event reference asks. |
+| `ref = lineCleanupFrom(ref, E, alignRef)` | `analysis/private` | An events layer's reference with its panel's stitching and refractory period for the same line. |
+| `iv = lineIntervals(src, line, what)` | `analysis/private` | The [on off] intervals of a digital line over the whole recording. |
+| `[y, Z, fRow] = logFrequencyRows(f, Z, maxRows)` | `analysis/private` | A map over frequency on rows evenly spaced in log10 frequency, for a log frequency axis. |
+| `logFrequencyTicks(ax)` | `analysis/private` | Label a y axis of log10 frequency (logFrequencyRows' rows) in Hz, as a log axis is labeled. |
 | `F = makeAnalysisFixture(root, opts)` | `analysis/private` | A small synthetic project run through the pipeline (test data). |
 | `h = memberLines(ax, x, M, R, colors, style, labels)` | `analysis/private` | Each member session of a merged result (R.members) as a thin pale line, under its series' summary. |
 | `M = memberRates(R, norm, p)` | `analysis/private` | The member sessions' rates (R.members.rate [nBins x nTiles x nMembers]) divided as normalizeRates divided the series. |
 | `reason = missingStepLine(src, ref)` | `analysis/private` | "no line X" for the first step of an event reference's sequence whose line the recording lacks. |
 | `modulationWindow(ax, R)` | `analysis/private` | Shade the auROC modulation window: the windows that decide each unit's call. |
 | `[rate, sem, label, lo, hi, p] = normalizeRates(R, mode)` | `analysis/private` | R.rate / R.sem and the error band's edges divided per unit ("unitPeak") or per PSTH ("groupPeak"). |
+| `s = observationShortLabel(obs)` | `analysis/private` | An observation's short label: "su12", "ch7", "dataset", "probe". |
 | `c = paleColor(c, k, style)` | `analysis/private` | Color C taken share K of the way to the plot's ground. |
 | `s = panelTypeWords(type)` | `analysis/private` | A panel type's name in running text, before "panel(s)": "probe map", "PSTH", "event-trace". |
 | `[mode, lim] = panelYLimits(look)` | `analysis/private` | A figure panel's y-limit mode and the limits it draws at: options.yLimMode, its yLim, a run's batch range. |
@@ -9282,7 +10939,9 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `[G, rest] = reportGroups(D)` | `analysis/private` | A report section's figures grouped by observation, for Report.Order "unit". |
 | `sheets = reportSheets(counts, perSheet)` | `analysis/private` | Which pages share a sheet, for Report.FiguresPerPage. |
 | `[lo, hi, E] = resultBounds(R, meanField)` | `analysis/private` | A compute result's error band: the edges R.err holds, or R.(MEANFIELD) +/- R.sem. |
+| `v = resultVariables(R, key)` | `analysis/private` | The variables of dataset KEY in an epochMatrix result R, a struct of values (struct() when none). |
 | `[labels, name] = rowLabels(R)` | `analysis/private` | Each group's value (its groupBy columns) and the parameter names: a stack's row labels. |
+| `v = rowVariables(T, k)` | `analysis/private` | A dataset's variable values from row K of a table with var_&lt;name&gt; columns: a struct (probeDepth = 1200). |
 | `[subject, day] = runnerIdentity(runner, keys)` | `analysis/private` | Each dataset's subject and recording day, as epochMatrix and DatasetBrowser list them. |
 | `s = semOf(X, dim)` | `analysis/private` | Standard error of the mean along DIM, ignoring NaN (NaN when n &lt; 2). |
 | `labels = shortUnitLabels(labels)` | `analysis/private` | Unit labels without the recording suffix they all share. |
@@ -9293,14 +10952,23 @@ Source: [analysis/writePdfReport.m](https://github.com/dstolz/ephys_analysis/blo
 | `L = stackLayout(lo, hi, spacing, opts)` | `analysis/private` | Where a panel's stacked rows go, the first on top, and how each row's values map onto the axis. |
 | `h = stackMark(h, offset, scale)` | `analysis/private` | Note on what a stack's row drew how its values map onto the axis (appdata 'StackMap'). |
 | `s = stackYName(what, L, units)` | `analysis/private` | A line stack's y label: what its rows are, and their scale. |
+| `h = statText(ax, S, style, colors, labels, opts)` | `analysis/private` | A trial panel's group tests as text in a corner of its axes: a line per test, in its series' color. |
 | `t1 = stopTimes(src, stop, t0, trial)` | `analysis/private` | The event of STOP following each epoch event (NaN when none). |
 | `styleAxes(ax, style)` | `analysis/private` | Font size, box, grid and axis limits from a Style struct. |
 | `s = svgText(txt, prefix)` | `analysis/private` | SVG text ready to inline in HTML, its ids made unique. |
 | `h = tagPart(h, role, group, tile)` | `analysis/private` | Name what a renderer drew, for remembered aesthetics (PlotAesthetics). |
 | `tileTicks(axs, style)` | `analysis/private` | Small tiles of a grid: smaller tick labels, at most three y ticks. |
+| `edges = trialBinEdges(v, opts)` | `analysis/private` | One set of bin edges for a trial panel's values: histcounts' rule, a number of bins or a width; log-spaced on a log axis. |
+| `h = trialBins(ax, edges, counts, color, opacity, role, group, opts)` | `analysis/private` | A histogram's bins drawn as bars: a bar of width 1 per bin on a linear axis, rectangles on a log one. |
+| `D = trialDrawData(P, look)` | `analysis/private` | What a trial panel's draw function draws from: its computed layers' values stacked, the levels and their colors. |
+| `[idx, G] = trialGrouping(how, src, V, G0, opts)` | `analysis/private` | The levels of one grouping dimension of a trial panel, and each value's level. |
+| `trialNote(ax, notes, style)` | `analysis/private` | What a trial panel left out, in small gray text at its bottom right (role "layerNote"). |
+| `layers = trialPanelStats(layers, panel)` | `analysis/private` | A trial panel's grouping and statistics over all its computed layers. |
 | `s = trialParamShift(src, ref, trial)` | `analysis/private` | Each event's shift by its trial's value of REF.offsetParam, s. |
+| `S = trialStats(V, cat, ser, opts)` | `analysis/private` | A trial panel's summary statistics, group tests, fits and correlations. |
 | `labels = unitLabels(n, labels, meta)` | `analysis/private` | N labels: the ones given, else META.label, else "u1".."uN". |
+| `V = variableColumns(T, idx)` | `analysis/private` | The dataset-variable columns (var_&lt;name&gt;) of table T at rows IDX; missing where IDX is 0. |
 | `G = waveformGlyphs(W, P, X, Y, gw, gh, wave)` | `analysis/private` | Units' waveforms as glyphs centered on points: the coordinates of their lines, for a drawing on the probe. |
-| `waveformInset(ax, W, u, opt, style)` | `analysis/private` | Unit U's waveform as a box at a compass point of AX. |
+| `waveformInset(ax, W, u, opt, style, band)` | `analysis/private` | Unit U's waveform as a box at a compass point of AX. |
 | `p = waveformParts(W, u, wave)` | `analysis/private` | What a waveform drawing shows of one unit: its mean, spikes and error band, in the time span drawn. |
 | `[t, m, S] = waveformSpan(t, m, S, timeMs)` | `analysis/private` | A waveform's samples inside a time span: the x scale of a panel's waveform (options.waveform.timeMs). |

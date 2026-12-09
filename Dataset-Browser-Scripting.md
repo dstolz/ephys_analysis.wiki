@@ -31,7 +31,7 @@ B.wait();          % tick, adjust, Compute
 R = B.Result;
 ```
 
-`wait` blocks until a **Compute** or **Load whole recordings** from the window finishes (and the
+`wait` blocks until a **Compute** or **Raw Data** from the window finishes (and the
 post-processing script, when ticked, has run), `B.done()` is called, or the
 window is closed (it returns at once when the window is hidden or closed;
 `Timeout=` limits the wait). The window stays open after Compute.
@@ -85,9 +85,13 @@ R = B.compute();
 | `showProbe(B)`, `pickProbe(B, KIND, VALUE)` | the **Channels** tab with the lists' dataset's probe; a click on it: `KIND` `"site"` (a recording channel) or `"shank"`, toggled and applied ([Shanks and channels](Dataset-Browser#shanks-and-channels)) |
 | `showRasters(B, ROW)`, `X = raster(B, ROW, Order=)` | the **Trial rasters** window on row `ROW` of the result; that row trial by trial ([Trial rasters](#trial-rasters)) |
 | `[R, Rs] = compute(B, Recompute=false)` | `epochMatrix` over the ticked datasets with `B.Settings`, once per kind of data: `R` is `B.Result`, `Rs` is `B.Results` ([Several kinds of data](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetBrowser.md#several-kinds-of-data)) |
-| `[D, T] = loadSessions(B, TrialsOnly=false)` | the ticked datasets whole, in `B.Sessions` ([Load whole recordings](Dataset-Browser#load-whole-recordings)) |
+| `[D, T] = loadSessions(B, TrialsOnly=false)` | the ticked datasets whole, in `B.Sessions` ([Raw Data](Dataset-Browser#raw-data)) |
 | `[VALUES, T] = forEach(B, FN, ...)` | [your own per-dataset code, cached](#foreach) |
-| `forget(B, NAME, KEYS)`, `forgetTicked(B)` | drop kept parts |
+| `forget(B, NAME, KEYS)`, `forgetTicked(B)` | drop kept parts (`forget(B)`: all of them) |
+| `B.Caching = struct(...)`, `clearLoadedData(B)` | what is kept between runs, as the **Cache** menu sets it (a struct of some of its fields; the others stay); free the data held in memory, `B.LoadedData` ([Caching](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetBrowser.md#caching)) |
+| `DLG = editTags(B, KEYS)`, `setTags(B, KEYS, Set=, Add=, Remove=)` | the tag window on datasets (no `KEYS`: the rows selected, else the clicked one); the same edit from a script, written to the manifests ([Editing tags](Dataset-Browser#editing-tags)) |
+| `DLG = editVariables(B, KEYS)`, `setVariables(B, KEYS, Name=, Value=, Label=, Units=, Description=, Remove=)` | the variable window on datasets (a row per dataset, a column per variable); the same edit from a script, written to the manifests ([Editing variables](Dataset-Browser#editing-variables)) |
+| `DLG = editDownsample(B)` | the *Downsample signals* window (**Downsample...**): a rate per signal into `Settings.signal.downsample`; its methods `setRate`, `clearRates`, `ok` and `cancel` drive it ([Downsampling the signals](Dataset-Browser#downsampling-the-signals)) |
 | `loadSettings(B, FILE)` | read a [settings file](#settings) (no `FILE`: a file dialog) |
 | `saveSettings(B, FILE)`, `saveSettingsAs(B)` | write one (no `FILE`: `B.SettingsFile`, else a file dialog; `saveSettingsAs`: always a dialog) |
 | `TXT = exportScript(B, FILE)` | [a script](#export-a-script) that computes `B.Settings` on the ticked datasets without the browser (no `FILE`: a file dialog; `""`: the text only) |
@@ -108,7 +112,7 @@ change of `Normalize` alone does not move it), `ResultName` (read-only: the
 result's default name, `R.name`; `""` before a result), `Definitions` (read-only: the [event & trial definitions](Dataset-Browser#event--trial-definitions)), `ResultFile`, `Workers` ([Workers](Dataset-Browser#workers)), `Runs` (the `DatasetRuns` with the kept parts),
 `Runner`, `Busy`, `CancelRequested`, `Fig` and `Ctl` (the window and its
 controls). `OnChange(B, what)` is called with `"scan"`, `"filter"`,
-`"ticks"`, `"settings"`, `"definitions"`, `"result"`, `"sessions"`, `"script"`, `"done"` or `"closed"`.
+`"ticks"`, `"tags"`, `"settings"`, `"definitions"`, `"result"`, `"sessions"`, `"script"`, `"done"` or `"closed"`.
 
 ## Export a script
 
@@ -227,13 +231,13 @@ R.data(:, :, 1))` draws the first group of every row, and `R.labels`
 | Field | Type | Holds |
 | --- | --- | --- |
 | `R.data` | double [nRows x nTime x nGroups] | The values: data(row, time, group). It holds the measure (rate, count or auROC) for spikes, and the group mean or median for signals. Wherever a row's dataset has no epochs in a group, the value is NaN. With `settings.normalize.method` other than `"none"` the values are normalized ([Normalization](#normalization)). |
-| `R.rows` | table, nRows rows | One row per unit (spikes) or channel (signals), in data's first-dimension order. Columns for every kind: label, Dataset (key), Subject, Date (day), Session, Tags (";"-joined). Units add unitId, class ("su", "mua", "det", ...), channel, channelName, shank, x, y, nSpikes, and nSites/sites when merged. Channels add channel, shank, x, y, units. A column that some datasets lack is missing (missing/NaN) in their rows. |
+| `R.rows` | table, nRows rows | One row per unit (spikes) or channel (signals), in data's first-dimension order. Columns for every kind: label, Dataset (key), Subject, Date (day), Tags (";"-joined), then a `var_<name>` column per [variable](Dataset-Browser#editing-variables) (its label and units in `VariableDescriptions` and `VariableUnits`; NaN or missing where a dataset lacks it). Units add unitId, class ("su", "mua", "det", ...), channel, channelName, shank, x, y, nSpikes, and nSites/sites when merged. Channels add channel, shank, x, y, units. A column that some datasets lack is missing (missing/NaN) in their rows. |
 | `R.t` | double column, nTime | Times along data's second dimension, in s from the event. For spikes these are bin centers (auROC window centers for auroc); for signals, sample times. |
 | `R.groupLabels` | column, nGroups | Labels along data's third dimension, in settings.selection.groupOrder. Numeric when grouped by one parameter that is numeric in every dataset (e.g. Depth), otherwise string: the value's text for one parameter, "Depth = 3, Level = 2" for several. |
 | `R.rowKind` | string | "unit" or "channel". |
 | `R.valueUnits` | string | The unit of data: "spikes/s", "spikes/bin", "auROC", "uV" or "V"; normalized: "z", "%", "x baseline" or "0-1" ("subtract" keeps the unit). Use it for axis labels. |
 | `R.settings` | struct | The settings that made R (see [Settings](#settings)), e.g. R.settings.measure, R.settings.data, R.settings.window.pre. |
-| `R.datasets` | table, one row per ticked dataset | key, name, subject, date, status ("done", "cached", "skipped" or "error"), message, nRows, nEpochs, nGroups, seconds. This table answers "why is dataset X missing". |
+| `R.datasets` | table, one row per ticked dataset | key, name, subject, date, tags, the `var_<name>` columns, status ("done", "cached", "skipped" or "error"), message, nRows, nEpochs, nGroups, seconds. This table answers "why is dataset X missing". |
 | `R.keys` | string column | The datasets whose rows are in R, in row order. |
 | `R.created` | datetime | When the result was assembled. |
 | `R.name` | string | A default name for the result (`B.ResultName`), one identifier made by Compute and kept in the result file: the filter's tags (joined by `_`, by `_or_` with tag mode "any"; without filter tags, the tags every dataset of `R.keys` holds), the event the epochs are aligned to, the responses kept (`AllTrials` without any) and the measure, e.g. `ofc_perceptual_training_StimOnset_Hit_FiringRate`. |
@@ -248,10 +252,6 @@ Notes on the fields:
   dataset's name (the project's name pattern); the date is the day the
   recording started (the project's `AcqDate`) when that is known, else the
   date in the name. The browser's table gives the same.
-- `Session` is each subject's datasets numbered 1, 2, ... by date, counting
-  only the datasets that contribute rows (as the script does): the rank of
-  the dataset's date among them, so two datasets of one day share a number.
-  A NaT date gives NaN.
 - Group labels: NaN is treated as one label. The groups are ordered by
   `selection.groupOrder`: `"ascending"`, `"descending"` (reverses it) or
   `"appearance"` (as first met, dataset by dataset).
@@ -460,7 +460,7 @@ unit fields; any other option replaces its field.
 | `auroc` | spikes: the Auroc section (`aurocCurves`' settings), with `cutoff` `"none"` by default |
 | `normalize` | every kind: a struct of `method` (`"none"` default, `"subtract"`, `"ratio"`, `"percent"`, `"zscore"` or `"minmax"`), `baseline` ([b0 b1] s, b0 < b1; default [-0.5 0]; must overlap the window for a method that uses it) and `scope` (`"row"` default, or `"group"`). Applied after assembly, so not in the cache identity; see [Normalization](#normalization) |
 | `keepEpochs` | every kind: `false` (default) or `true`, keep every epoch in `R.epochs` ([Each epoch](#each-epoch-repochs)). In the cache identity only when `true`, with parts kept under `"epochMatrix/<data>/epochs"` |
-| `signal` | signals: a struct of `channels` (recording channels kept, 1-based: the probe map's `chanMap` + 1, as `units.channels`; for AUX its 1-based columns; `[]` = all), `shanks` (probe shanks kept; `[]` = all; not used for AUX), `baseline` ([b0 b1] s: each epoch's mean over it is subtracted per channel; `[]` = none), `detrend` (remove each epoch's linear trend; false), `rectify` (the absolute value before the average; false), `magnitude` (the channels' vector magnitude, one row, e.g. AUX's accelerometer; false) and `statistic` (`"mean"` default, or `"median"`) |
+| `signal` | signals: a struct of `channels` (recording channels kept, 1-based: the probe map's `chanMap` + 1, as `units.channels`; for AUX its 1-based columns; `[]` = all), `shanks` (probe shanks kept; `[]` = all; not used for AUX), `baseline` ([b0 b1] s: each epoch's mean over it is subtracted per channel; `[]` = none), `detrend` (remove each epoch's linear trend; false), `rectify` (the absolute value before the average; false), `magnitude` (the channels' vector magnitude, one row, e.g. AUX's accelerometer; false), `statistic` (`"mean"` default, or `"median"`) and `downsample` (a struct with a field per signal, `LFP`, `MUA`, `SPIKE` and `AUX`: the rate in Hz that signal is brought to first, anti-aliased, or `[]` for the rate on file, the default; fields left out are `[]`; see [Downsampling the signals](Dataset-Browser#downsampling-the-signals)) |
 
 Fields that do not apply to `data` are kept in `S`, unchecked beyond their
 form, and left out of the cache identity, so a change to an LFP option keeps
@@ -472,7 +472,9 @@ that kind of `S.data` alone (`data` = the kind; `units.source` = the kind for
 spikes), with its cache identity and parts' name. Among other kinds, `AUX`
 takes all its columns (its `signal.channels` and `signal.shanks` are cleared:
 they are the probe's pick), and `signal.magnitude` is `AUX`'s (cleared for a
-probe signal when `AUX` is in `data`). Asking for `ID` or `NAME` with several
+probe signal when `AUX` is in `data`). A signal keeps only its own
+`signal.downsample` rate (the others become `[]`), and its cache identity
+holds that rate only when it is set. Asking for `ID` or `NAME` with several
 kinds and no `Kind` raises `epochMatrixSettings:SeveralData`.
 
 **Settings files** are JSON: `{"schema": "epoch-matrix-settings", "version":
@@ -536,6 +538,14 @@ compute is kept as `"skipped"`. Any other error is not kept: the dataset
 shows `"error"` with the warning `DatasetRuns:DatasetFailed`, and is tried
 again next time.
 
+**Earlier settings.** With **Cache > Keep results of earlier settings** (on by
+default) each dataset keeps the parts of its last 5 settings
+(`B.Runs.MaxIds`; `DatasetBrowser.EarlierSettings`), not only the last
+one's: going back to settings computed before (Hit, Miss, then Hit again)
+reuses their parts. The one used least recently goes first. A changed stamp
+drops every settings' part of that dataset when it is computed again. Off,
+a new settings' part replaces the old one.
+
 **Recompute and Forget.**
 
 - `B.compute(Recompute=true)` computes every ticked dataset again. It drops
@@ -557,7 +567,7 @@ the old one. It holds
 | `schema`, `version` | `"dataset-browser-results"`, 1 |
 | `browser` | the browser's state: `root`, `outputRoot`, `namePattern`, `recordings`, `ticked` (keys), `filter` and `settings` |
 | `results` | `B.Results` (`[]` before a compute): a result per kind of data, by kind; their `labels` are made again on restore, and their `epochs` are left out and assembled again from `runs`. A version 1 file's `result` is not read |
-| `runs` | `B.Runs.toStruct()`: every kept part and `forEach` value, each with its identity, status, message, seconds and the time it was made |
+| `runs` | `B.Runs.toStruct()`: every kept part and `forEach` value, each with its identity, status, message, seconds and the time it was made. With **Cache > Save computed results in the result file** off, none (an empty `DatasetRuns`): a restored result then has no `epochs`, and its datasets are computed again |
 
 It is written after a `compute` or `forEach` that added parts (a canceled one
 too, so the finished parts survive), on `done`, and on close, when the state

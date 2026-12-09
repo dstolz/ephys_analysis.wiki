@@ -1,13 +1,16 @@
-`EphysTraceViewer` is the multichannel trace view behind the pipeline app's [Visualize tab](Visualize-Tab): it draws one [`EphysTraceSource`](API-EphysTraceSource) into an axes as stacked lanes, with spike layers over it (sorted units and detected spikes, as ticks, as recoloured traces or as stored waveforms on lanes of their own), digital events and shaded periods (artifacts). Only the window shown is read, with a window of margin each side, and each lane is reduced to one min / max pair per pixel column, so a draw costs about the same at any zoom and any recording length. A view read at full rate is at most `MaxReadSamples` (2^27 samples × channels, about 70 s of 64 channels at 30 kHz) wide; wider views, up to the whole recording, are drawn from the signal's [`EphysTraceEnvelope`](API-EphysTraceEnvelope), which the viewer builds in the background the first time it shows a source. It needs no app:
+`EphysTraceViewer` is the multichannel trace view behind the pipeline app's [Visualize tab](Visualize-Tab): it draws one [`EphysTraceSource`](API-EphysTraceSource) into an axes as stacked lanes, with spike layers over it (sorted units and detected spikes, as ticks, as recolored traces or as stored waveforms on lanes of their own), digital events and shaded periods (artifacts). Only the window shown is read, with a window of margin each side, and each lane is reduced to one min / max pair per pixel column, so a draw costs about the same at any zoom and any recording length. A view read at full rate is at most `MaxReadSamples` (2^27 samples × channels, about 70 s of 64 channels at 30 kHz) wide; wider views, up to the whole recording, are drawn from the signal's [`EphysTraceEnvelope`](API-EphysTraceEnvelope), which the viewer builds in the background the first time it shows a source. It needs no app:
 
 ```matlab
 v = EphysTraceViewer(ax, OverviewAxes=ax2);
 v.setSource(EphysTraceSource.recording(ds), 1:64);
 v.setLayers(EphysTraceViewer.unitLayer(ds.readSortedUnits()));
 v.setView(10, 2);            % 10 .. 12 s
+v.exportSVG("view.svg");     % the view shown, as vectors
 ```
 
-**Source:** [`pipeline/EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceViewer.m). Tested by [`test_EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysTraceViewer.m), without the app.
+`v.exportSVG(file)` saves the view shown as an SVG of vectors (a path per lane, the spikes on top, the events, the scale bar and the axes; not the shaded periods), and `fig = v.exportFigure()` draws the same into an invisible figure for `exportgraphics` (delete it when done). With `v.UnitFootprint = true`, a unit's spike is recolored on every lane its template reaches, not only on its peak channel; that needs the units read with every channel's template, `ds.readSortedUnits(FullTemplates=true)`.
+
+**Source:** [`pipeline/EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceViewer.m)
 
 ## Reference
 
@@ -35,6 +38,8 @@ v.setView(10, 2);            % 10 .. 12 s
   - [EphysTraceViewer.envelopeNote](#ephystraceviewerenvelopenote)
   - [EphysTraceViewer.eventLines](#ephystraceviewereventlines)
   - [EphysTraceViewer.eventPalette](#ephystraceviewereventpalette)
+  - [EphysTraceViewer.exportFigure](#ephystraceviewerexportfigure)
+  - [EphysTraceViewer.exportSVG](#ephystraceviewerexportsvg)
   - [EphysTraceViewer.handleKey](#ephystraceviewerhandlekey)
   - [EphysTraceViewer.handleScroll](#ephystraceviewerhandlescroll)
   - [EphysTraceViewer.isOver](#ephystraceviewerisover)
@@ -60,6 +65,7 @@ v.setView(10, 2);            % 10 .. 12 s
   - [EphysTraceViewer.setSpacing](#ephystraceviewersetspacing)
   - [EphysTraceViewer.setView](#ephystraceviewersetview)
   - [EphysTraceViewer.setVisibleLanes](#ephystraceviewersetvisiblelanes)
+  - [EphysTraceViewer.signedExtreme](#ephystraceviewersignedextreme)
   - [EphysTraceViewer.unitLayer](#ephystraceviewerunitlayer)
   - [EphysTraceViewer.zoomTime](#ephystraceviewerzoomtime)
 
@@ -103,6 +109,7 @@ v.setView(10, 2);            % 10 .. 12 s
 | `CacheSamples` | `(1,1) double` = `2^26` |  | samples x channels kept at full rate |
 | `PieceSamples` | `(1,1) double` = `2^23` |  | samples x channels per read |
 | `MaxWaveforms` | `(1,1) double` = `4000` |  | more spikes in view: ticks |
+| `UnitFootprint` | `(1,1) logical` = `false` |  | units' waveforms on every channel of their footprint, not only the peak's |
 | `RenderDelay` | `(1,1) double` = `0.03` |  | merge interactions this close (s); 0 = draw at once |
 | `BuildEnvelope` | `(1,1) logical` = `true` |  | build a source's envelope in the background when it has none |
 | `ViewChangedFcn` | = `[]` |  | f(viewer) after the view changes |
@@ -126,14 +133,11 @@ v.setView(10, 2);            % 10 .. 12 s
 | `ScaleLine` | = `gobjects(0)` | Access=private |  |
 | `ScaleText` | = `gobjects(0)` | Access=private |  |
 | `Message` | = `gobjects(0)` | Access=private |  |
-| `OvView` | = `gobjects(0)` | Access=private |  |
-| `OvRate` | = `gobjects(0)` | Access=private |  |
-| `OvSignal` | = `gobjects(0)` | Access=private | the signal in the overview strip, from the envelope |
-| `OvBand` | = `[]` | Access=private | what it draws: key, x, y |
-| `OvShade` | = `gobjects(0, 1)` | Access=private |  |
+| `Overview` | = `[]` | Access=private | EphysTraceOverview on OverviewAxes ([] = none) |
 | `Env` | = `[]` | Access=private | reduced samples: key, b, r0, mn, mx, offset, set, level (0: from full rate) |
 | `Cache` | = `[]` | Access=private | processed full-rate samples: key, r0, X, set |
 | `Drawn` | = `[]` | Access=private | what the axes show: span, b |
+| `LastDraw` | = `[]` | Access=private | the last draw's trace samples T, lanes, vis, span (exportSVG) |
 | `Timer` | = `[]` | Access=private |  |
 | `AxesListener` | = `[]` | Access=private | deletes the viewer with its axes |
 | `Drag` | = `[]` | Access=private |  |
@@ -159,6 +163,8 @@ v.setView(10, 2);            % 10 .. 12 s
 | [`dragTo(obj, point)`](#ephystraceviewerdragto) | Pan so the content follows the pointer to POINT (figure pixels). |
 | [`moved = endDrag(obj)`](#ephystraceviewerenddrag) | Finish a pan; MOVED is false for a click that did not move. |
 | [`s = envelopeNote(obj)`](#ephystraceviewerenvelopenote) | What the status line says of the source's envelope ("" when nothing). |
+| [`fig = exportFigure(obj, opts)`](#ephystraceviewerexportfigure) | The view shown, in an invisible figure of its own, for export. |
+| [`file = exportSVG(obj, file, opts)`](#ephystraceviewerexportsvg) | Save the view shown as an SVG of vectors. |
 | [`tf = handleKey(obj, key, mods)`](#ephystraceviewerhandlekey) | Act on KEY (a KeyData.Key) with modifiers MODS; TF = taken. |
 | [`handleScroll(obj, count, mods, t)`](#ephystraceviewerhandlescroll) | A wheel turn of COUNT notches with modifiers MODS at time T. |
 | [`tf = isOver(obj, fig, ax)`](#ephystraceviewerisover) | True when FIG's pointer is inside AX (default the trace axes). |
@@ -196,6 +202,7 @@ v.setView(10, 2);            % 10 .. 12 s
 | [`E = eventLines(events, eventFs, opts)`](#ephystraceviewereventlines) | Event lines from a digital-input events struct. |
 | [`P = eventPalette()`](#ephystraceviewereventpalette) | Colors of the event lines, apart from the spikes' palette. |
 | [`s = niceSpacing(v)`](#ephystraceviewernicespacing) | V rounded up to 1, 2 or 5 times a power of ten. |
+| [`E = signedExtreme(mn, mx)`](#ephystraceviewersignedextreme) | Of each bin's minimum MN and maximum MX, the one farther from zero. |
 | [`L = unitLayer(units, opts)`](#ephystraceviewerunitlayer) | A spike layer of sorted units (the readSortedUnits / readPhyUnits struct). |
 
 #### Non-public methods
@@ -208,7 +215,6 @@ v.setView(10, 2);            % 10 .. 12 s
 | `k = dataKey(obj)` | private | Changes whenever the processed samples would. |
 | `drawBreaks(obj, span, lanes, vis)` | private |  |
 | `drawEvents(obj, span, S)` | private | Each event line shown: its onsets (solid) and offsets (dotted) |
-| `drawOverviewSignal(obj)` | private | The signal in the overview strip, once the envelope is built: |
 | `drawShading(obj, span, lanes)` | private |  |
 | `R = drawSpikes(obj, T, lanes, vis, span, R)` | private | Ticks and waveforms of every layer: per palette color one |
 | `drawTraces(obj, T, lanes, vis)` | private | The visible trace lanes: one line per lane color, or the heatmap. |
@@ -231,10 +237,11 @@ v.setView(10, 2);            % 10 .. 12 s
 | `X = readProcessed(obj, a, z, set)` | private | Rows [A, Z) of the channels SET, display-referenced and filtered. |
 | `[mn, mx, didRead] = reduceRows(obj, a, z, b, set, key)` | private | Rows [A, Z) of the channels SET, processed, as min / max per B rows. |
 | `restack(obj)` | private | Front to back: text, scale, selection, spike waveforms, ticks |
+| `[P, R] = spikeGeometry(obj, T, lanes, vis, span, R, by)` | private | The spikes of every layer drawn over SPAN, as pieces: BY |
 | `S = stripRows(obj, vis)` | private | The lanes' bottom and top edges (bottom, base) and the TTL rows |
 | `syncEnvelope(obj)` | private | The envelope of the source shown: kept while the source reads |
 | `[T, R] = traceSlice(obj, span, vis, lanes, R)` | private | The samples of the visible trace lanes over SPAN, reduced to |
-| `updateOverview(obj)` | private |  |
+| `updateOverview(obj)` | private | The strip: the time axis, the signal (from the envelope, once |
 | `updateOverviewView(obj)` | private |  |
 | `updateRate(obj)` | private | Forget the spike density; the next draw works it out (rate). |
 | `s = widthNote(obj)` | private | Why the view is no wider, when it is as wide as one full-rate |
@@ -301,7 +308,9 @@ Source: [pipeline/EphysTraceViewer.m](https://github.com/dstolz/ephys_analysis/b
   with no display Filter and Reference "none"; with either, the view
   stays within one full-rate read), and the overview strip draws the
   signal itself: per pixel column the median, over the lanes'
-  channels, of each channel's min and max about its own middle.
+  channels, of each channel's min and max about its own middle. The
+  strip (OverviewAxes) is an EphysTraceOverview: the signal, the
+  spike density, the shaded periods and the view.
 
   Lanes
   -----
@@ -329,8 +338,17 @@ Source: [pipeline/EphysTraceViewer.m](https://github.com/dstolz/ephys_analysis/b
                  waveforms (LastRender.notes gives it), not the
                  traces' Spacing. More than MaxWaveforms spikes in
                  view, or a trace below 10 kHz, fall back to ticks
-                 (LastRender.notes says so)
+                 (LastRender.notes says so). With UnitFootprint, a
+                 sorted unit's spike is recolored on every trace lane
+                 of its footprint (the channels its template reaches,
+                 unitLayer), not only on its peak channel's
   Each unit or channel takes a color of Palette.
+
+  exportSVG(FILE) saves the view shown as an SVG of vectors: a path
+  per trace lane, a path per unit or channel on top of them, the
+  event lines, the scale bar and the axes; not the shaded periods.
+  exportFigure draws the same into an invisible figure of its own
+  (for exportgraphics to another format, or edits first).
 
   Events (setEvents, eventLines): digital-input lines, each drawn
     over the traces   (EventOverlay) a solid line at every onset and
@@ -517,6 +535,65 @@ P = eventPalette()
 ```
 
 Colors of the event lines, apart from the spikes' palette.
+
+##### EphysTraceViewer.exportFigure
+
+```matlab
+fig = exportFigure(obj, opts)
+```
+
+The view shown, in an invisible figure of its own, for export.
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Size` | `(1,2) double` | `[NaN NaN]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  FIG = V.exportFigure() draws the window and lanes on screen
+  into a new invisible figure (delete it when done): the
+  traces, one line per lane (Tag "trace", DisplayName the
+  lane's name; in heatmap mode the heatmap, as an image); the
+  spikes on top of them, one line per unit or channel shown
+  (Tag "<layer kind>:<ticks|waveforms>", DisplayName its label;
+  its ticks or waveforms in its color, as drawn, with
+  UnitFootprint on every lane of the footprint); the event
+  lines over the traces and the TTL rows above them; the
+  dotted lane breaks, the scale bar, the lane names and the
+  time axis. Every line is cut at the window's edges. The
+  shaded periods (artifacts), a selection being made, the
+  overview strip and the ticks' halo are left out. Size=
+  [width height] in pixels (default the plot's on screen).
+```
+
+</details>
+
+##### EphysTraceViewer.exportSVG
+
+```matlab
+file = exportSVG(obj, file, opts)
+```
+
+Save the view shown as an SVG of vectors.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `file` | `(1,1) string` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Size` | `(1,2) double` | `[NaN NaN]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  V.exportSVG(FILE) writes exportFigure's picture of the view
+  to FILE (".svg" added when missing) and returns FILE.
+  Size= as exportFigure.
+```
+
+</details>
 
 ##### EphysTraceViewer.handleKey
 
@@ -795,6 +872,24 @@ setVisibleLanes(obj, n)
 
 Show N lanes at once.
 
+##### EphysTraceViewer.signedExtreme
+
+```matlab
+E = signedExtreme(mn, mx)
+```
+
+Of each bin's minimum MN and maximum MX, the one farther from zero.
+
+<details><summary>Help text</summary>
+
+```text
+  What a heatmap of a min / max envelope colors a bin by, so a
+  peak of either sign keeps its size and its sign (the
+  viewer's heatmap, and the Artifacts plot's in the app).
+```
+
+</details>
+
 ##### EphysTraceViewer.unitLayer
 
 ```matlab
@@ -810,6 +905,7 @@ A spike layer of sorted units (the readSortedUnits / readPhyUnits struct).
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Order` | `(1,:) double` | `[]` |  |
+| `FootprintFraction` | `(1,1) double` | `0.25` | `mustBeInRange(opts.FootprintFraction, 0, 1)` |
 | `Name` | `(1,1) string` | `"Sorted units"` |  |
 | `Style` | `(1,1) string` | `"ticks"` |  |
 | `Placement` | `(1,1) string` | `"channels"` |  |
@@ -822,7 +918,12 @@ A spike layer of sorted units (the readSortedUnits / readPhyUnits struct).
   then id). Each unit's lane label is its class and id
   ("su042"); its channel is its peak recording channel; its
   waveform is its template on the peak channel, and its
-  wfPeak the template's largest absolute value.
+  wfPeak the template's largest absolute value. With every
+  channel's template (units.templateFull, readSortedUnits
+  FullTemplates=true), its footprint is the recording channels
+  (units.channelMap) whose template is at least
+  FootprintFraction of the peak channel's peak to peak, the
+  peak channel first; without it, just the peak channel.
 ```
 
 </details>

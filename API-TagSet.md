@@ -1,10 +1,12 @@
-`TagSet` holds every rule about dataset tags. A tag is a short lowercase label (`pilot`, `2-shank`) that sorts datasets into groups, filters the datasets tables and is read in the exports; a set holds at most 12. It is a static class that works on cell rows of tags and knows nothing of what they belong to, so the apps, the tables, the filter and the exports all go through it. `EphysDataset.Tags` runs every assignment through `TagSet.require`, and the tags are saved in the dataset's manifest. See the [Project tab](Project-Tab) for the app side and [Working with datasets](Working-with-Datasets) for the scripted side.
+`TagSet` holds every rule about dataset tags. A tag is a short lowercase label (`pilot`, `2-shank`) that sorts datasets into groups, filters the datasets tables of the pipeline app, the analysis app and the dataset browser, and is carried into the outputs; a set holds at most 12. It is a static class that works on cell rows of tags and knows nothing of what they belong to, so the apps, the tables, the filters and the outputs all go through it. `EphysDataset.Tags` runs every assignment through `TagSet.require`, and the tags are saved in the dataset's manifest. [`writeManifestTags`](API-Functions#writemanifesttags) sets a dataset's tags in its manifest without the dataset object or its recording, `outputTags` reads them from a [`DatasetOutputs`](API-DatasetOutputs), and `LabLocator.sessions(Tags=)` finds recordings by them in the [lab database](Lab-Database). See the [Project tab](Project-Tab#dataset-tags) for the app side and [Working with datasets](Working-with-Datasets#tags) for the scripted side; [`DatasetVariables`](API-DatasetVariables) does the same for the values you record on a dataset.
 
 ```matlab
 t = TagSet.fromText(' Pilot , draft', TagSet.EntryDelimiter);   % {'draft','pilot'}
 t = TagSet.add(t, 'shared');                                    % {'draft','pilot','shared'}
 TagSet.toText(t, TagSet.DisplayDelimiter)                       % "draft, pilot, shared"
 ds.Tags = TagSet.remove(ds.Tags, 'draft');                      % a dataset's tags
+keep = TagSet.matches({P.Datasets.Tags}, "pilot", "any");       % which of a project's datasets have it
+writeManifestTags("S:\outputs\subjA_260101_120000", ["ofc" "cohort-3"]);   % without the dataset object
 ```
 
 ## Reference

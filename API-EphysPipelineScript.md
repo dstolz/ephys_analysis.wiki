@@ -27,13 +27,13 @@ Both return the script text and write the file when `File=` is given. `standalon
 | Shape | loads the JSON config, builds an `EphysPipeline`, calls `checkRun()` (`run()`'s checks: a config error or a blocking plan row stops the script) and prints the plan, then one `pipe.<step>()` call per step | every parameter written out as MATLAB literals, in `%%` sections |
 | Disabled steps | written commented out | written inside `if false ... end` (`% set to true to run this step`) |
 | Needs the config file | yes, keep it next to the script | no; the config JSON is embedded in the header comment |
-| Mentions the runner | yes | never builds it (`EphysPipeline(`, `EphysPipelineConfig.load(` and `pipe.` are all absent, and a test enforces it); with `Probe.AutoAssign` and probe rules it calls the static `EphysPipeline.assignProbeRules` |
-| Calls | pipeline step methods | `EphysProject` (with `Recursive` and the `Acquisition` section as a `readerOptions` literal passed as `ReaderOptions`) + `refresh` and `unitIdentities`, then `EphysDataset` methods directly: `artifactIntervals`, `runKilosort` (+ `launchSorting` and `waitForSortingSlot` for background runs), `toMat`, `spikesToMat`, `readSortedUnits` / `unitQuality`, `exportNWB` (when `Export.Formats` has it), `pairTrials` / `autoApproveTrialPairing` / `setTrialPairing` / `behaviorToMat`, and the Epsych2 functions |
+| Mentions the runner | yes | never builds it (`EphysPipeline(`, `EphysPipelineConfig.load(` and `pipe.` are all absent); with `Probe.AutoAssign` and probe rules it calls the static `EphysPipeline.assignProbeRules` |
+| Calls | pipeline step methods | `EphysProject` (with `Recursive` and the `Acquisition` section as a `readerOptions` literal passed as `ReaderOptions`) + `refresh` and `unitIdentities`, then `EphysDataset` methods directly: `artifactIntervals`, `runKilosort` (+ `launchSorting` and `waitForSortingSlot` for background runs), `toMat`, `spikesToMat`, `readSortedUnits` / `unitQuality`, `exportNWB` (when `Export.Formats` has it), `pairTrials` / `autoApproveTrialPairing` / `setTrialPairing` / `behaviorToMat`, and the Epsych2 functions; the Analysis step's config written out as its JSON and run with an `EphysAnalysisRunner`; the Transfer as an `OutputTransfer` once every step is done |
 | Override hints | output root, selection, execution mode and the background runs at once, as comments | the literals themselves |
 
 Each step of the standalone form does what the runner's does: the behavior step pairs and approves trials as `checkBehavior` does (a TDT block's epoc trials included), the default probe is used without being assigned (unless `WriteDefaultToManifest`), for sorting and to place the derived signals' bad channels, and each dataset's export inputs are read once (only the extract files of `Export.Signals`) and passed to the export with their `Sources`. The runner's cache of artifact detections and its plan checks are left out.
 
-Both produce the same output files for the same config: `_spikes.mat`, `_behavior.mat` and the dry run's `settings.json` match (timestamps and paths aside), which the test suite checks; its runs leave the Signals step off, so no `_extract.mat` is compared.
+Both produce the same output files for the same config: `_spikes.mat`, `_behavior.mat` and the dry run's `settings.json` match (timestamps and paths aside).
 
 The standalone form still calls `EphysPipelineConfig`'s **option builders** (`signalOptions`, `spikeChannels`, `exportOptions`) to turn settings into method options, so it is not free of the config class, only of the runner. The other settings (`artifactConfig`, `trialConfig`, `parallelOptions`, `detectOptions`, `ks4Settings`) are written out as struct literals.
 
@@ -52,8 +52,6 @@ The standalone form still calls `EphysPipelineConfig`'s **option builders** (`si
 | `EphysPipelineScript:NoConfigFile` | `compact` was called without `ConfigFile=` on a config that has never been saved |
 | `EphysPipelineScript:CannotWrite` | the file could not be written |
 | `EphysPipelineScript:Literal` | a value cannot be rendered as a literal |
-
-Tested by [`test_EphysPipelineScript.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysPipelineScript.m), which also checks both scripts are `checkcode`-clean and produce identical outputs, and [`test_PipelineScriptSave.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_PipelineScriptSave.m) (the script a run saves).
 
 ## Reference
 
@@ -128,6 +126,13 @@ Source: [pipeline/@EphysPipelineScript/EphysPipelineScript.m](https://github.com
   Both return the script text; pass File= to write it (write()).
   standalone(cfg, Note=) adds comment lines to its header (a pipeline
   run's saved script names the run there; EphysPipeline.writeScript).
+  With ICA.Enabled the standalone script carries the ICA section
+  (artifactConfig.ICA, stepOptions.ICA), stops before any step on a
+  dataset a run must not read (EphysPipeline.requireICA: with
+  Selection "manual", components never chosen) and settles each
+  dataset's ICA model and components (EphysDataset.prepareICA) before
+  the steps, as the runner does; with it off, nothing of ICA is
+  written but the config listing.
 
   The literal(value) helper renders strings, string lists, numbers
   (including Inf / NaN / []), logicals and structs so that

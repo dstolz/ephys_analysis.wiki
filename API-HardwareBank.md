@@ -6,7 +6,7 @@ E = bank.list("headstage", Channels=32);       % entries of a kind
 e = bank.get("neuronexus/H32");                % HardwareBank:NotFound when missing
 ```
 
-**Source:** [`pipeline/HardwareBank.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/HardwareBank.m).
+**Source:** [`pipeline/HardwareBank.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/HardwareBank.m)
 
 ## Reference
 

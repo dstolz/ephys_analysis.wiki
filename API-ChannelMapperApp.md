@@ -12,7 +12,7 @@ ChannelMapperApp(Mapping="H32_A1x32_RHD2132")  % a saved mapping
 
 The walkthrough (the workflow, the bank, the mating convention, what is written) is [documentation/ChannelMapperApp.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ChannelMapperApp.md). The mapper's **Help → Documentation** opens that file from the repository, or this page when the file is not there.
 
-**Source:** [`pipeline/@ChannelMapperApp/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40ChannelMapperApp). Tested by [`test_ChannelMapper.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ChannelMapper.m), headlessly.
+**Source:** [`pipeline/@ChannelMapperApp/`](https://github.com/dstolz/ephys_analysis/tree/main/pipeline/%40ChannelMapperApp)
 
 ## Reference
 

@@ -1,4 +1,4 @@
-`EphysDataset` is the core class of the pipeline: one object is one recording folder, and every processing step (reading, filtering, the common reference, artifacts, spike detection, sorting, derived signals, the NWB export, behavior, manifest) is a method on it. Everything above it — `EphysProject`, `EphysPipeline`, the pipeline app, the tracker — acts on recordings through this class. This page is the developer reference for its concepts and conventions; the full property and option tables are in the [Reference](#reference) section at the end.
+`EphysDataset` is the core class of the pipeline: one object is one recording folder, and every processing step (reading, filtering, the common reference, artifacts, spike detection, sorting, derived signals, the NWB export, behavior, manifest) is a method on it. Everything above it — `EphysProject`, `EphysPipeline`, the pipeline app, the tracker — acts on recordings through this class. This page explains its concepts and conventions for a script that uses it; the full property and option tables are in the [Reference](#reference) section at the end.
 
 <!-- toc -->
 **Contents**
@@ -54,6 +54,7 @@
   - [exportNWB](#exportnwb)
 - [Behavior and trials](#behavior-and-trials)
 - [Manifest](#manifest)
+  - [Tags and variables](#tags-and-variables)
 - [Probe layout](#probe-layout)
 - [Helpers, statics and constants](#helpers-statics-and-constants)
 - [Error identifiers](#error-identifiers)
@@ -134,7 +135,7 @@ A folder that does not exist raises `EphysDataset:NoFolder`. An empty `folder` r
 | Property | Meaning |
 | --- | --- |
 | `Fs` | amplifier sample rate (Hz) |
-| `NumChannels` | amplifier channel count |
+| `NumChannels` | amplifier channel count (Intan traditional files: the channels every file holds, see `DroppedChannels`) |
 | `ChannelNames` / `NativeNames` | custom / native (hardware) name per amplifier channel |
 | `ChannelNumbers` | 0-based hardware number per amplifier channel (Intan `"A-012"` → 12, Open Ephys `"CH13"` → 12, TDT `Ch13` → 12), reported with the sorted units as `channelNumber`. Not what a probe `chanMap` indexes: its values are `.bin` rows (positions) |
 | `DigInNames` / `DigInNativeNames` | digital-line custom / native names (`DIGITAL-IN-04`, `TTL4`, a TDT epoc store such as `PC0_`); formats without custom names (Open Ephys, TDT) repeat the native name. These are the reader's names, before [line naming](#digital-line-naming) |
@@ -142,6 +143,8 @@ A folder that does not exist raises `EphysDataset:NoFolder`. An empty `folder` r
 | `AcqDate` | recording start, from the reader: the time in the Intan RHX name (else worked back from a file's modification time), `recording.json`'s `acq_date`, the Open Ephys Software Time message, or the TDT block start |
 | `NumFiles` | number of recording files or parts (1 for the split Intan layouts, a binary recording and a TDT block; one per recording for Open Ephys) |
 | `PerFile` | struct array, one element per file or part: `name`, `bytesPerBlock`, `numDataBlocks`, `numAmplifierSamples`, `recordTime`, `numAmplifierChannels`, `numBoardDigIn`, `headerBytes`, `datenum`, `partialBlock`, `dataPresent` (Open Ephys adds `experiment`, `recording`, `numGaps`; a TDT block has one entry with `store`, `storage`, `numAmplifierSamples`) |
+| `Gaps` | one element per jump of the acquisition clock the rows hide: `file`, `row` (the first row after the jump) and `samples` (positive when samples are missing, negative when the clock went back); empty when there is none. Written to the manifest's `metadata.gaps` |
+| `DroppedChannels` | one element per amplifier channel left out of every read because the recording's files do not all hold it (Intan traditional files: a channel switched off, or on, in RHX during the recording): `native`, `name`, `file` (the first file that differs on it) and `row` (that file's first recording row); empty when the files agree. Written to the manifest's `metadata.dropped_channels`. See [API: Readers](API-Readers#intanreader) |
 
 **Per-dataset state** — written to `<Name>_manifest.json` and restored by `applyManifest`, so a rescan recovers prior work
 
@@ -151,6 +154,11 @@ A folder that does not exist raises `EphysDataset:NoFolder`. An empty `folder` r
 | `ExcludeChannels` | `[]` | 1-based amplifier channels to drop from sorting; they also stay out of the common reference and of artifact detection |
 | `ReferenceExclude` | `[]` | 1-based channels left out of the common reference (they are still referenced); see [Common reference](#common-reference) |
 | `ReferenceExcludeSource` | `""` | where `ReferenceExclude` came from: `""` (never set: the first referenced read suggests it), `"suggested"` or `"manual"` |
+| `BadChannels`, `BadChannelsSource` | `[]`, `""` | 1-based bad channels, left out of every step while `ArtifactConfig.ExcludeBadChannels` is on, and where they came from (`""` never set: the first such read suggests them; `"suggested"`; `"manual"`); see [Common reference](#common-reference) |
+| `Tags` | `{}` | the user's labels on the dataset (`pilot`, `2-shank`), at most 12; every assignment goes through [`TagSet.require`](API-TagSet). Metadata only: no step reads them |
+| `Variables` | `struct()` | read-only; the user's [variables](#tags-and-variables) on the dataset (a probe's depth, a dose), a field per name. Set with `setVariables` or `writeManifestVariables` |
+| `Custom` | `struct()` | the manifest's `custom` block, the fields a script added with `addToManifest` |
+| `Processing` | empty records | how each output was made, as its writer recorded it: `artifacts`, `bin`, `sorting`, `signals`, `spikes`, `behavior`, `nwb` (each `[]` until written). Written to the manifest's `processing` block, never applied back; with the [lab database](Lab-Database) turned on, each record is also queued for it |
 | `ManualArtifacts` | `zeros(0,2)` | `[tStart tEnd)` seconds, recording-relative, half-open |
 | `ArtifactAdjustments` | `zeros(0,4)` | detected artifacts whose bounds were moved by hand, `[detStart detEnd tStart tEnd]` seconds ([Moved bounds](#moved-bounds)) |
 | `SortingDir` | `""` | an explicit sorted-output folder; `""` = the Kilosort4 output under `kilosortDir()` |
@@ -298,11 +306,13 @@ Y = ds.filterContinuous(X, Type="bandpass", Cutoff=[300 5000], Order=4, Fs=ds.Fs
 | `"none"` (default) | nothing: the recording as stored |
 | `"car"` | common average reference: the mean across the reference channels (Ludwig et al. 2009, *J Neurophysiol* 101:1679) |
 | `"cmr"` | common median reference: their median, which a large spike or artifact on a few channels cannot drag along |
+| any other (`"wcar"`, the adaptive weighted CAR, since removed) | an error that says so (`EphysDataset:applyReference:BadMode`), before anything is written; choose `"none"`, `"car"` or `"cmr"` |
 
 - `readChunkUV` and `readWindowUV` apply it (`X = ds.applyReference(X)`), so artifact detection, `noiseLevels`, `toBin`, `detectSpikes` and the app's views all see the referenced signal. The `"commonmode"` artifact detector, which looks for the very mean the reference subtracts, measures each chunk before it. Each sample is referenced on its own, so chunk and window reads agree. `readData` returns the recording as stored.
 - `toBin` writes the reference into the `.bin` (`info.reference` and the sidecar's `reference`: `mode`, `channels`), so `runKilosort` turns Kilosort4's own `do_CAR` off and the recording is referenced once.
 - `deriveSignals` subtracts the same reference (`r = ds.referenceTrace(X)`, the `[nSamples x 1]` trace) from the signals its `referenceSignals` option names: MUA and SPIKE by default, the LFP taken as recorded (the pipeline's `Signals.LFP_Reference` / `MUA_Reference` / `SPIKE_Reference`).
-- `ch = ds.referenceChannels()` is every channel except `ExcludeChannels` and `ReferenceExclude`. A channel left out is still referenced; it only stays out of the average.
+- `ch = ds.referenceChannels()` is every channel except `excludedChannels()` and `ReferenceExclude`. A channel left out is still referenced; it only stays out of the average.
+- `[ch, bad] = ds.excludedChannels()` is `ExcludeChannels` plus the bad channels in force: with `ArtifactConfig.ExcludeBadChannels` on, `BadChannels` stay out of the reference, artifact detection, spike detection, the sorter and the derived signals, as `ExcludeChannels` do; the recording is never changed. `ds.prepareBadChannels()` settles them the first time: it takes the channels `suggestReferenceExclude` finds, marks them `"suggested"` and writes the manifest. A list set by hand (`"manual"`) is never replaced.
 - `[bad, info] = ds.suggestReferenceExclude(Name=Value)` suggests the channels to leave out: those whose noise floor lies outside `ReferenceBadLow` (0.3) to `ReferenceBadHigh` (2) times the **median** across the channels. The noise floor is the robust SD of the **unreferenced** signal above `CutoffHz` (default `NoiseBandHz`, 300 Hz), on `MaxChunks` (8) chunks spread over the recording. Options `Low`, `High`, `CutoffHz`, `MaxChunks`, `ProgressFcn`. It changes nothing.
 - `tf = ds.prepareReference()` runs before any chunk is read (`toBin`, `artifactIntervals`, `analyzeArtifacts`, `noiseLevels`, `detectSpikes`, `deriveSignals`). With a reference on and `ReferenceExcludeSource` still `""`, it takes the suggestion, marks it `"suggested"` and writes the manifest. A suggestion that would leave fewer than `MinReferenceChannels` (5) channels is not applied (`EphysDataset:prepareReference:SuggestionNotApplied`) but still marked `"suggested"`. A `"manual"` list is never replaced. A reference over fewer than 5 channels warns (`:FewChannels`); over none it is an error (`EphysDataset:applyReference:NoChannels`).
 
@@ -398,7 +408,7 @@ A detected artifact's onset or offset can be moved by hand (the Artifacts tab). 
 
 ### Explicit interval lists and the silencing limit
 
-`toBin`, `runKilosort` and `spikesToMat` take an `ArtifactIntervals` option resolved by the private helper `explicitIntervals`: the default `NaN` means "work it out from the dataset" (`artifactIntervals()`, or for `toBin` the manual periods plus its own detector), `[]` means "erase nothing", and anything else must be a `[k x 2]` list of seconds (`EphysDataset:BadArtifactIntervals`). The default is a scalar `NaN` because every empty `k x 2` matrix compares equal, so an empty default could not be told apart from an explicit empty list. `detectSpikes` and `deriveSignals` take a plain list (default none).
+`toBin`, `runKilosort` and `spikesToMat` take an `ArtifactIntervals` option: the default `NaN` means "work it out from the dataset" (`artifactIntervals()`, or for `toBin` the manual periods plus its own detector), `[]` means "erase nothing", and anything else must be a `[k x 2]` list of seconds (`EphysDataset:BadArtifactIntervals`). `detectSpikes` and `deriveSignals` take a plain list (default none).
 
 `[share, covered] = EphysDataset.silencedFraction(iv, duration)` (static) clips the intervals to `[0 duration]` and returns the covered seconds of their union and that as a share of `duration` (`NaN` when the duration is unknown). Sorting refuses to erase more than `EphysDataset.MaxSilencedFraction` (0.5) of a recording, because Kilosort4 then finds no spikes and fails deep inside its template SVD: `runKilosort` raises `EphysDataset:runKilosort:MostlySilenced` before it writes the `.bin`.
 
@@ -410,6 +420,8 @@ A detected artifact's onset or offset can be moved by hand (the Artifacts tab). 
 | --- | --- | --- |
 | `Reference` | `"none"` | the [common reference](#common-reference): `"none"`, `"car"` or `"cmr"` |
 | `ReferenceBadLow`, `ReferenceBadHigh` | `0.3`, `2` | noise-floor band, as a multiple of the median across channels, outside which `suggestReferenceExclude` leaves a channel out of the reference |
+| `ExcludeBadChannels` | `false` | leave `BadChannels` out of every step |
+| `CommonModeUnreferenced`, `CommonModeThreshold` | `true`, `1500` | under a common reference, `artifactIntervals` also flags the samples where the unreferenced mean across the channels exceeds the threshold (µV) |
 | `Enabled` | `false` | `toBin` blanks, and `artifactIntervals` includes auto detections, only when true |
 | `Method` | `"rms"` | detector method |
 | `Threshold` | `9` | robust SDs (microvolts for `"microvolts"` / `"commonmode"`) |
@@ -496,7 +508,7 @@ How well detection finds spikes is measured against synthetic ground truth by [`
 
 ### Parallel chunk processing
 
-`UseParallel=true` runs the chunks on a process pool (the open one, else one sized to the cap). The result is identical to the serial run, because both go through the same per-chunk function. The worker cap is derived in one place, [`parallelChunkPool`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/%40EphysDataset/private/parallelChunkPool.m), from memory: roughly `copies` double-precision chunks per in-flight chunk (5 for artifact detection and noise levels, 6 for spike detection, which also reads context), reserving `max(2 GB, 10% of available)` for the client, then capped by `MaxWorkers` and by the pool size. On a 32 GB machine with 60-second 64-channel chunks that is 4-5 workers, well below a default 12-worker pool.
+`UseParallel=true` runs the chunks on a process pool (the open one, else one sized to the cap). The result is identical to the serial run, because both go through the same per-chunk function. The worker cap comes from memory: roughly `copies` double-precision chunks per in-flight chunk (5 for artifact detection and noise levels, 6 for spike detection, which also reads context), reserving `max(2 GB, 10% of available)` for the client, then capped by `MaxWorkers` and by the pool size. On a 32 GB machine with 60-second 64-channel chunks that is 4-5 workers, well below a default 12-worker pool.
 
 It falls back to serial, with `EphysDataset:<method>:SerialFallback` naming the reason, when a chunk's sample count is unknown, the channel count is unknown, `MaxWorkers < 2`, the Parallel Computing Toolbox is missing, memory allows fewer than two workers, no pool could be opened, the open pool is a thread pool (refused rather than run slowly), or the pool has one worker. A **single-chunk plan runs serially with no warning**: the callers only consult the pool helper when there is more than one chunk.
 
@@ -549,7 +561,7 @@ The run folder:
 `info = ds.toBin(Name=Value)` streams the recording to `BinFile` (or a `BinFile=` override; a bare file name goes in `outputFolder()`): a headerless little-endian file with the channel index varying fastest, one chunk in RAM at a time. Per chunk, in order:
 
 1. read microvolts (`readChunkUV`, with the common reference subtracted; for `"commonmode"` detection the mean of the channels taking part is taken before it);
-2. check the channel count (`EphysDataset:toBin:ChannelMismatch` if it changes, because a flat `.bin` cannot represent a mid-recording change);
+2. check the channel count (`EphysDataset:toBin:ChannelMismatch` if it changes between chunks, because a flat `.bin` cannot represent a mid-recording change; an Intan recording whose files differ never gets here, as its reader returns the channels every file holds);
 3. reorder / subset with `ChannelOrder` (`:BadChannelOrder` when out of range);
 4. filter, if `Filter=true` — **off** by default, since Kilosort4 filters internally;
 5. find the samples to erase: the automatic detector's, if `Blank=true` or `ArtifactConfig.Enabled` and no `ArtifactIntervals` is given (see the caveat above; `ExcludeChannels` take no part), and those of the `ArtifactIntervals` list when given, else of `ManualArtifacts`, mapped with the running sample offset;
@@ -573,13 +585,13 @@ A noise fill first measures the level (`noiseLevels` on up to 16 chunks spread o
 `result = ds.runKilosort(Name=Value)` checks the prerequisites (`PythonExe`, an existing probe that Kilosort4 can read: `probeMapProblems`, else `EphysDataset:runKilosort:BadProbe` listing every reason). Unless `BinFile` names an existing `.bin` to sort as is (`EphysDataset:runKilosort:BinMissing` when it does not exist) or `DryRun=true`, it then writes `BinFile` from the recording: it resolves `ArtifactIntervals` (default `NaN` = `ds.artifactIntervals()`, `[]` = none), refuses a list covering more than `MaxSilencedFraction` of the recording (`EphysDataset:runKilosort:MostlySilenced`) and calls `toBin(ArtifactIntervals=iv)`. It writes `settings.json` and `run_ks4.py` into `ResultsDir` (default `kilosortDir()`) and, unless `DryRun` or `Launch=false`, starts the run with `launchSorting`.
 
 - A dry run writes no `.bin` and puts its `settings.json` and `run_ks4.py` into `<ResultsDir>\dryrun` (`result.runDir`), never over the files of a run already there; its `settings.json` still names `ResultsDir` as `results_dir`. It is the cheapest way to check a configuration.
-- Kilosort4's own reference (`do_CAR`, the median across the probe's channels) is turned off in `settings.json`, whatever `ExtraSettings` says, when the `.bin` carries the common reference (`ArtifactConfig.Reference` `"car"` / `"cmr"`; for a given `BinFile`, the reference its sidecar records). With `"none"` it is Kilosort4's to apply, on by default.
+- Kilosort4's own reference (`do_CAR`, the median across the probe's channels) is turned off in `settings.json`, whatever `ExtraSettings` says, when the `.bin` carries the common reference (`ArtifactConfig.Reference` `"car"` or `"cmr"`; for a given `BinFile`, any reference but `"none"` its sidecar records). With `"none"` it is Kilosort4's to apply, on by default.
 - `settings.json` records `bin_scale`, the `.bin`'s units per µV (`binScale()` when this call writes the `.bin`, else the sidecar's `scale`), which `readPhyUnits` needs to give templates in µV; a given `.bin` without a readable sidecar warns (`EphysDataset:runKilosort:BinMetaUnknown`). `run_ks4.py` does not pass it to Kilosort4.
 - Computing `ArtifactIntervals` with `ArtifactConfig.Enabled` scans the **whole recording in MATLAB** before Python is launched, even for a background run.
-- The probe's `chanMap` indexes `.bin` rows (0-based) directly; sites are not matched to channels by `ChannelNumbers`, so a recording with a channel disabled at acquisition needs a probe that already accounts for the gap.
+- The probe's `chanMap` indexes `.bin` rows (0-based) directly; sites are not matched to channels by `ChannelNumbers`, so a recording with a channel disabled at acquisition (or switched off during it, `DroppedChannels`) needs a probe that already accounts for the gap.
 - `n_chan_bin` and `fs` resolve in this order: options, then the `.bin` JSON sidecar, then `NumChannels` / `Fs` (`EphysDataset:runKilosort:UnknownBinMeta` when none gives them). A probe channel count that disagrees with `n_chan_bin` only warns (`:ProbeChannelMismatch`).
 - `data_dtype` in `settings.json` is `ds.Dtype`, so a `.bin` written with a `Dtype=` override needs a matching dataset `Dtype`.
-- `run_ks4.py` passes `run_kilosort` keyword arguments found in the settings (`do_CAR`, `invert_sign`, `bad_channels`, ...) as arguments, drops keys Kilosort4 does not recognise (logged, and listed as `dropped_params` in `ks4_status.json`) and records `num_units`. A `torch_device` in the settings, or `--device` (which wins), becomes `run_kilosort`'s `device`.
+- `run_ks4.py` passes `run_kilosort` keyword arguments found in the settings (`do_CAR`, `invert_sign`, `bad_channels`, ...) as arguments, drops keys Kilosort4 does not recognize (logged, and listed as `dropped_params` in `ks4_status.json`) and records `num_units`. A `torch_device` in the settings, or `--device` (which wins), becomes `run_kilosort`'s `device`.
 - Options: `PythonExe`, `CondaEnv`, `ProbeFile`, `ExcludeChannels`, `BinFile`, `ResultsDir`, `NChanBin`, `Fs`, `ExtraSettings`, `ArtifactIntervals`, `DryRun`, `Wait`, `Device`, `Launch`, `Provenance`.
 - `result` fields: `status`, `command`, `driverCommand`, `stdoutLog`, `scriptPath`, `settingsPath`, `resultsDir` (where Kilosort4 writes), `runDir` (`resultsDir`, or its `dryrun` folder), `binFile`, `probeFile` (the probe Kilosort4 sorts with), `trueProbeFile` (the probe whose positions the output has), `shankSpacing`, `excludeChannels`, `nExcludedChannels`, `dryRun`, `wait`, `statusFile`, `background`, `device`, `launched`, `previousDir`.
 
@@ -605,7 +617,7 @@ Background runs, `stopSortRun` and `sortRunProcesses` are tested on Windows only
 
 ### Channel exclusions
 
-`ExcludeChannels` holds 1-based indices into the recording's amplifier channels (the `.bin` row order). `runKilosort` writes a **derived probe** `<probe>_excluded.json` into the run folder with every site whose `chanMap + 1` is excluded removed from `chanMap`, `xc`, `yc` and `kcoords`. `n_chan` is unchanged, the channels stay in the `.bin`, and the original probe file is never modified. The derived probe is written by [`writeProbeMap`](API-Functions#writeprobemap), so a single site left is still a list Kilosort4 reads; excluding every site is refused (`EphysDataset:runKilosort:AllExcluded`). There is no automatic bad-channel detection. Excluded channels also stay out of the common reference and of artifact detection.
+`ExcludeChannels` holds 1-based indices into the recording's amplifier channels (the `.bin` row order). `runKilosort` writes a **derived probe** `<probe>_excluded.json` into the run folder with every site whose `chanMap + 1` is excluded removed from `chanMap`, `xc`, `yc` and `kcoords`. `n_chan` is unchanged, the channels stay in the `.bin`, and the original probe file is never modified. The derived probe is written by [`writeProbeMap`](API-Functions#writeprobemap), so a single site left is still a list Kilosort4 reads; excluding every site is refused (`EphysDataset:runKilosort:AllExcluded`). Excluded channels also stay out of the common reference and of artifact detection. With `ArtifactConfig.ExcludeBadChannels` on, the `BadChannels` are dropped from the sort the same way ([Common reference](#common-reference)).
 
 ### Shank spacing
 
@@ -742,7 +754,7 @@ Processing order:
 5. **LFP** — `resample` to `LFP_Fs`, then, only when `LFP_bpLoHi` is not `[0 Inf]` or `LFP_NotchHz` is non-empty, a 4th-order Butterworth high-/low-/band-pass and a 2nd-order band-stop per notch frequency, designed and applied **at `LFP_Fs`** with `filtfilt` as second-order sections.
 6. **MUA** — 4th-order Butterworth band-pass `MUA_bpLoHi` at the original rate (`filtfilt`), `abs`, `resample` to `MUA_Fs`, then `movmean` with a window of `round(MUA_Fs / MUA_IntegrationHz)` samples.
 7. **SPIKE** — `resample` to `SPIKE_Fs` (skipped when `Inf` or equal to the original rate), then a 4th-order Butterworth band-pass `SPIKE_bpLoHi` designed at `SPIKE_Fs`.
-8. **Bad channels** — the listed columns of the kept data are replaced in every derived signal by interpolation from the probe geometry (`channelLayout` of the `probeFile` option, else of `ProbeFile`; the pipeline passes the probe it sorts with): the inverse-distance weighted mean of the 4 nearest good sites on the same shank. Without a probe layout, and for a channel off the probe or with no good site on its shank, `EphysDataset:deriveSignals:BadChannelGeometry` warns and the channel is interpolated across the neighbouring columns (`fillmissing(..., 'makima', 2)`). A negative scalar `-z` auto-flags channels with `abs(zscore(rms(Y.LFP))) > z`, computed on the LFP after any LFP filtering, so it requires `"LFP"` (else `:AutoBadChannelsNeedLFP`) and `zscore`.
+8. **Bad channels** — the listed columns of the kept data are replaced in every derived signal by interpolation from the probe geometry (`channelLayout` of the `probeFile` option, else of `ProbeFile`; the pipeline passes the probe it sorts with): the inverse-distance weighted mean of the 4 nearest good sites on the same shank. Without a probe layout, and for a channel off the probe or with no good site on its shank, `EphysDataset:deriveSignals:BadChannelGeometry` warns and the channel is interpolated across the neighboring columns (`fillmissing(..., 'makima', 2)`). A negative scalar `-z` auto-flags channels with `abs(zscore(rms(Y.LFP))) > z`, computed on the LFP after any LFP filtering, so it requires `"LFP"` (else `:AutoBadChannelsNeedLFP`) and `zscore`.
 9. **Remap** — `channelRemap` reorders the columns of LFP, MUA and SPIKE, and `info.labels` is reordered to match.
 
 Steps 8 and 9 do **not** touch `Y.AUX`: the aux inputs are unaffected by `keepAmpChannels`, `badChannels` and `channelRemap`.
@@ -776,7 +788,7 @@ Errors: `EphysDataset:toMat:Exists` when any target exists and `Overwrite` is of
 
 ## Spikes file and exports
 
-Every writer records where its output came from (`ephysProvenance`: the code version, and the run and config when the pipeline wrote it) in the file: `conversion.provenance` in `.mat` outputs, the JSON of the `.bin` sidecar, `settings.json` and the NWB `notes`. The writers take a `Provenance=` option; the pipeline passes its run's ([Provenance](File-Formats#provenance)).
+Every writer records where its output came from (`ephysProvenance`: the code version, and the run and config when the pipeline wrote it) in the file: `conversion.provenance` in `.mat` outputs, the JSON of the `.bin` sidecar, `settings.json` and the NWB `notes`. The writers take a `Provenance=` option; the pipeline passes its run's ([Provenance](File-Formats#provenance)). The `conversion` struct of the `.mat` outputs also carries the dataset's `tags`, `variables` (a struct of the values) and `variableInfo` (a table of their definitions), and the NWB `notes` hold the tags and variables as JSON ([Tags and variables](#tags-and-variables)).
 
 ### spikesToMat
 
@@ -855,8 +867,8 @@ The manifest is a JSON state file at `<Folder>/<Name>_manifest.json` — in the 
 | Method | Behavior |
 | --- | --- |
 | `f = ds.manifestFile()` | the path |
-| `m = ds.manifestStruct()` | the snapshot: `schema`, `name`, `folder`, `recording_format`, `reader` (`"intan"`, `"binary"`, `"openephys"`, `"tdt"`), `updated`, `metadata`, `probe`, `exclude_channels`, `reference_exclude` (`channels`, `source`), `manual_artifacts`, `artifact_adjustments`, `artifacts` (`artifactsManifest()`), `bin`, `kilosort` (the run in `kilosortDir()`, `DatasetTracker.kilosortRunAt`), `sorting` (`sortingStruct()`) and `behavior` (`behaviorManifest()`). The associations (probe, sorting, behavior) are written as recorded, with `exists` saying whether their file or folder is there now |
-| `tf = ds.writeManifest()` | writes it through `writeJsonFile` (temp file + rename); `tf` is true when it did. A manifest file it cannot read (not JSON, or an unknown schema such as a newer version's) is never replaced: it warns `EphysDataset:writeManifest:Kept`. Other failures only warn (`:Failed`). The file's `custom` block ([`addToManifest`](Working-with-Datasets#add-your-own-fields-to-the-manifest)) is carried over as it is |
+| `m = ds.manifestStruct()` | the snapshot: `schema`, `name`, `folder`, `recording_format`, `reader` (`"intan"`, `"binary"`, `"openephys"`, `"tdt"`), `updated`, `metadata` (with `gaps` and `dropped_channels`), `probe`, `exclude_channels`, `tags`, `variables`, `variable_history`, `reference_exclude` (`channels`, `source`), `bad_channels`, `manual_artifacts`, `artifact_adjustments`, `artifacts` (`artifactsManifest()`), `processing` (from `Processing`), `bin`, `kilosort` (the run in `kilosortDir()`, `DatasetTracker.kilosortRunAt`), `sorting` (`sortingStruct()`), `behavior` (`behaviorManifest()`) and `custom` when there is one. The associations (probe, sorting, behavior) are written as recorded, with `exists` saying whether their file or folder is there now |
+| `tf = ds.writeManifest()` | writes it through `writeJsonFile` (temp file + rename); `tf` is true when it did. A manifest file it cannot read (not JSON, or an unknown schema such as a newer version's) is never replaced: it warns `EphysDataset:writeManifest:Kept`. Other failures only warn (`:Failed`). When another session (the app, another MATLAB, `writeManifestTags`) saved the file since this object last read or wrote it, the file is read back first and what this object did not change since (tags, variables one by one, manual periods, probe, exclusions, pairing, sorting folder, `Custom`, each `Processing` record) takes the file's value. The file's `custom` block ([`addToManifest`](Working-with-Datasets#add-your-own-fields-to-the-manifest)) is carried over as it is |
 | `[tf, why] = ds.applyManifest()` | restores state from the file; `tf` is true when one was found and read, `why` says why one was ignored (`"not valid JSON"`, `"unknown schema ..."`, with the warning `EphysDataset:applyManifest:Unreadable` or `:Schema`) |
 | `[m, why] = EphysDataset.readManifest(file)` | static; decodes a manifest, or says why it cannot be used (`"missing"`, `"not valid JSON"`, `"unknown schema ..."`) |
 | `s = ds.artifactsManifest()` | the `artifacts` block: the interval file `artifactsFile()` (`<outputFolder>/<Name>_artifacts.json`, the pipeline's cache of the detection) with its counts, the numbers of manual and moved artifacts, and `handling` (`ArtifactHandling`) |
@@ -867,14 +879,35 @@ The manifest is a JSON state file at `<Folder>/<Name>_manifest.json` — in the 
 | --- | --- |
 | `ProbeFile` | the path is non-empty (restored as recorded, even while the file is not there) |
 | `ExcludeChannels` | always (parsed with `parseChannelList`) |
+| `Tags` | always; invalid tags are dropped with the warning `EphysDataset:applyManifest:Tags` |
+| `Variables` (and their history) | always; invalid variables are dropped with the warning `EphysDataset:applyManifest:Variables` |
 | `ReferenceExclude`, `ReferenceExcludeSource` | `reference_exclude` has `channels` and a `source` of `""`, `"suggested"` or `"manual"` |
+| `BadChannels`, `BadChannelsSource` | `bad_channels` has `channels` and a valid `source` |
 | `ManualArtifacts` | the stored value is a `[k x 2]` numeric array (a single period stored as `[t0 t1]` is accepted) |
 | `ArtifactAdjustments` | the stored value is a `[k x 4]` numeric array (a single row is accepted) |
 | `SortingDir` | `sorting.source` is `"manual"` and `results_dir` is non-empty (restored even while the folder is not there; `sortingMissing()`) |
 | `BehaviorFile` | the path is non-empty (restored even while the file is not there) |
 | `TrialPairing` | `behavior.pairing` normalizes to a usable record |
+| `Processing`, `Custom` | the `processing` records and the `custom` block, as written |
 
-Nothing else is restored. Header metadata is always re-parsed rather than trusted, `ArtifactConfig` belongs to the pipeline config, and the `artifacts` block is written for reading only. Schema `/1` manifests (probe and exclusions only) are still read (`ManifestSchemasAccepted`).
+Nothing else is restored. Header metadata is always re-parsed rather than trusted, `ArtifactConfig` belongs to the pipeline config, and the `artifacts` block is written for reading only; the `processing` records say what was applied to each output and are never applied back. Only schema `/2` is read: a manifest of another schema is left as it is (`EphysDataset:writeManifest:Kept`) for you to fix or delete.
+
+### Tags and variables
+
+Tags and variables are metadata the user puts on a dataset; no step reads them, and they are written beside the other per-dataset metadata in every output. `ds.Tags` holds short lowercase labels ([`TagSet`](API-TagSet) keeps every rule); `ds.Variables` holds named values, each with a `label`, a `value` (one number or text), optional `units` and `description`, and when it was created and last updated ([`DatasetVariables`](API-DatasetVariables) keeps every rule). Only the latest value is kept; the manifest's `variable_history` notes each change and who made it. The apps edit them in [`TagDialog`](API-TagDialog) and [`VariableDialog`](API-VariableDialog).
+
+```matlab
+ds.Tags = TagSet.add(ds.Tags, 'pilot');
+s = ds.Variables;
+s.probeDepth = DatasetVariables.entry("Probe Depth", 1200, Units="µm");
+ds.setVariables(s);                  % logged as created; Renamed=[old new] logs a rename
+ds.writeManifest();
+
+% the same in the manifest alone (a dataset, its folder or the file; no recording needed)
+writeManifestTags("S:\outputs\subjA_260101_120000", ["ofc" "cohort-3"]);
+writeManifestVariables("S:\outputs\subjA_260101_120000", Name="probeDepth", Value=1250);
+writeManifestVariables(ds, Remove="probeDepth");
+```
 
 ## Probe layout
 
@@ -916,7 +949,7 @@ Constants:
 | Constant | Value | Use |
 | --- | --- | --- |
 | `ManifestSchema` | `"intan-dataset-manifest/2"` | written by `manifestStruct` |
-| `ManifestSchemasAccepted` | `/1` and `/2` | the manifest schemas `applyManifest` will read |
+| `ManifestSchemasAccepted` | `ManifestSchema` | the only manifest schema `applyManifest` reads |
 | `DefaultNamePattern` | `"{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}"` | the default `NamePattern` (Intan RHX names); Open Ephys folders and TDT blocks use their reader's `DefaultNamePattern` |
 | `DefaultScale` | `1/0.195` | `.bin` units per microvolt when the recording's own resolution cannot be used |
 | `UnitNotesFile` | `"cluster_notes.tsv"` | the per-unit notes file next to a sort |
@@ -931,9 +964,11 @@ Errors raised by the reader layer carry that reader's prefix, not `EphysDataset:
 | Identifier | Raised when |
 | --- | --- |
 | `EphysDataset:NoFolder` | the constructor folder does not exist |
-| `EphysDataset:NoReader` | no registered reader recognises the folder (`requireReader`) |
+| `EphysDataset:NoReader` | no registered reader recognizes the folder (`requireReader`) |
 | `EphysDataset:readData:NoFiles`, `EphysDataset:toBin:NoFiles`, `EphysDataset:detectSpikes:NoFiles`, `EphysDataset:analyzeArtifacts:NoFiles`, `EphysDataset:noiseLevels:NoFiles`, `EphysDataset:deriveSignals:NoFiles` | the folder holds no recording files |
-| `IntanReader:refreshMetadata:ChannelMismatch`, `EphysDataset:toBin:ChannelMismatch`, `EphysDataset:noiseLevels:ChannelMismatch` | the amplifier channel count changes between files or chunks |
+| `IntanReader:refreshMetadata:RateMismatch` | the sample rate changes between files |
+| `IntanReader:refreshMetadata:ChannelsDropped` | warning: the files do not all hold the same amplifier channels; those not in every file are left out (`DroppedChannels`) |
+| `EphysDataset:toBin:ChannelMismatch`, `EphysDataset:noiseLevels:ChannelMismatch` | the amplifier channel count changes between chunks |
 | `IntanReader:refreshMetadata:PartialBlock` | warning: a truncated trailing data block; only whole blocks are counted |
 | `IntanReader:readData:NoData` | warning: a traditional file with no amplifier data was skipped |
 | `IntanReader:splitLayout:NoHeader` / `NoAmplifier` / `NoChannels` / `NotSplit` | a split recording is incomplete |
@@ -980,9 +1015,8 @@ Errors raised by the reader layer carry that reader's prefix, not `EphysDataset:
 | `EphysDataset:behaviorStruct:Pairing`, `EphysDataset:pairTrials:Cuts` | a pairing that does not fit the session, or bad `Cuts` |
 | `EphysDataset:associateFolderBehavior:SeveralBehaviorFiles`, `EphysDataset:setTrialPairing:BehaviorFile`, `EphysDataset:digitalEvents:Cache` | warnings: several session files in the folder, a behavior file that could not be rewritten, or an events cache that could not be written |
 | `EphysDataset:channelLayout:BadProbe` | warning: a probe without a usable layout |
-| `EphysDataset:applyManifest:Schema` / `Unreadable`, `EphysDataset:writeManifest:Kept` / `Failed` | warnings: a manifest that is ignored or kept, or could not be written |
-
-Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysDataset.m), [`test_BinScale.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinScale.m), [`test_CommonReference.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_CommonReference.m), [`test_DeriveSignals.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_DeriveSignals.m), [`test_ThresholdScope.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ThresholdScope.m), [`test_SortedUnits.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_SortedUnits.m), [`test_SortingConcurrency.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_SortingConcurrency.m), [`test_UnitQuality.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_UnitQuality.m), [`test_UnitLabels.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_UnitLabels.m), [`test_TrialPairing.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TrialPairing.m), [`test_NWBExport.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_NWBExport.m) and the reader suites ([`test_IntanReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_IntanReader.m), [`test_BinaryReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinaryReader.m), [`test_OpenEphysReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_OpenEphysReader.m), [`test_TDTReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TDTReader.m)).
+| `EphysDataset:applyManifest:Schema` / `Unreadable` / `Tags` / `Variables`, `EphysDataset:writeManifest:Kept` / `Failed` | warnings: a manifest that is ignored or kept, invalid tags or variables dropped, or a manifest that could not be written |
+| `DatasetVariables:BadName` / `BadLabel` / `BadValue` / `BadUnits` / `BadDescription` / `Duplicate` | `setVariables` or `writeManifestVariables` got a variable that is not valid; nothing changes |
 
 ## Related
 
@@ -992,6 +1026,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 - [File formats](File-Formats) — every schema this class writes.
 - [Kilosort4 notes](Kilosort4-Notes), [Python drivers](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md) — the sorting driver, `shank_spacing` and `whitening_range`, and the NWB driver.
 - [Behavior and trial pairing](Behavior-and-Trial-Pairing), [Analysis toolbox exports](Analysis-Toolbox-Exports), [DatasetOutputs](API-DatasetOutputs), [ManifestViewerApp](API-ManifestViewerApp).
+- [TagSet](API-TagSet), [DatasetVariables](API-DatasetVariables) — the rules for tags and variables.
 
 ## Reference
 
@@ -1009,7 +1044,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `NumChannels` | `(1,1) double` = `NaN` | SetAccess=protected | amplifier channel count |
 | `ChannelNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected | custom channel names |
 | `NativeNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected | native (hardware) channel names |
-| `ChannelNumbers` | `(1,:) double` = `double.empty(1,0)` | SetAccess=protected | 0-based hardware numbers (units.channelNumber); probe chanMap values are .bin rows, not these |
+| `ChannelNumbers` | `(1,:) double` = `double.empty(1,0)` | SetAccess=protected | 0-based hardware numbers (units.channelNumber); probe chanMap values are .bin rows, matched to these when channels were disabled at acquisition (recordedProbe) |
 | `DigInNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected | digital-line custom names |
 | `DigInNativeNames` | `(1,:) string` = `string.empty(1,0)` | SetAccess=protected | digital-line native names (DIGITAL-IN-04, TTL4) |
 | `Duration` | `(1,1) double` = `NaN` | SetAccess=protected | total recording duration (s) |
@@ -1017,13 +1052,19 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `NumFiles` | `(1,1) double` = `0` | SetAccess=protected | number of recording files / parts |
 | `PerFile` | `struct` = `struct([])` | SetAccess=protected | per-file (per-part) summary (struct array) |
 | `Gaps` | `struct` = `struct('file', {}, 'row', {}, 'samples', {})` | SetAccess=protected | jumps of the acquisition clock the rows hide (EphysReader.Gaps) |
+| `DroppedChannels` | `struct` = `struct('native', {}, 'name', {}, 'file', {}, 'row', {})` | SetAccess=protected | channels the files do not all hold, left out (EphysReader.DroppedChannels) |
 | `ProbeFile` | `(1,1) string` = `""` |  | existing KS4 probe .json (validated, never generated) |
 | `ExcludeChannels` | `(1,:) double` = `double.empty(1,0)` |  | Amplifier channels to exclude from Kilosort4 sorting, as 1-based indices into this recording's channels (matching the .bin row order written by toBin, i.e. probe chanMap value + 1). |
 | `Tags` | = `{}` |  | The user's tags on this dataset: a cellstr row, unique, sorted and lowercase, {} when there are none. |
-| `ReferenceExclude` | `(1,:) double` = `double.empty(1,0)` |  | Channels left out of the common reference (ArtifactConfig.Reference "car" / "cmr", and the plain CAR the weighted CAR "wcar" weighs), 1-based like ExcludeChannels, which are left out too. |
+| `ReferenceExclude` | `(1,:) double` = `double.empty(1,0)` |  | Channels left out of the common reference (ArtifactConfig.Reference "car" / "cmr"), 1-based like ExcludeChannels, which are left out too. |
 | `ReferenceExcludeSource` | `(1,1) string {mustBeMember(ReferenceExcludeSource, ["" "suggested" "manual"])}` = `""` |  | Where ReferenceExclude came from: |
+| `LocalReferenceMap` | = `struct('reference', {}, 'channels', {})` |  | set.LocalReferenceMap normalizes ([] = none) |
+| `LocalReferenceProbe` | `(1,1) string` = `""` |  | The probe file LocalReferenceMap was drawn on ("" = none): a run refuses a map drawn on another probe than the dataset's own. |
 | `BadChannels` | `(1,:) double` = `double.empty(1,0)` |  | Bad channels, 1-based like ExcludeChannels: while ArtifactConfig.ExcludeBadChannels is on they are left out of every step as ExcludeChannels are (excludedChannels): the common reference, artifact detection, spike detection, the sorter's chanMap (they stay in … |
 | `BadChannelsSource` | `(1,1) string {mustBeMember(BadChannelsSource, ["" "suggested" "manual"])}` = `""` |  | Where BadChannels came from: |
+| `ICARemove` | `(1,:) double {mustBeInteger, mustBePositive}` = `double.empty(1,0)` |  | The ICA components removed from every read while ArtifactConfig.ICA.Enabled is on (applyICA, before the local and the common reference): the component numbers of the model prepareICA fitted (ICAState), sorted, none = nothing removed. |
+| `ICARemoveSource` | `(1,1) string {mustBeMember(ICARemoveSource, ["" "suggested" "manual"])}` = `""` |  | Where ICARemove came from: |
+| `ICAModelKey` | `(1,1) string` = `""` |  | The key of the model ICARemove was chosen on ("" = no choice). |
 | `PythonExe` | `(1,1) string` = `""` |  | python/conda exe path for KS4 spawn |
 | `CondaEnv` | `(1,1) string` = `""` |  | conda env name (uses `conda run -n` when set) |
 | `Scale` | `(1,1) double` = `NaN` |  | .bin units per microvolt. |
@@ -1045,8 +1086,10 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `ArtifactHandling` | = `[]` |  | How the steps treat the artifact periods, as the pipeline config says (EphysPipelineConfig.artifactHandling, set with the rest of the config by EphysPipeline.applyConfigToDatasets). |
 | `Processing` | `(1,1) struct` = `EphysDataset.emptyProcessing()` |  | How each output was made, as its writer recorded it while writing it: artifacts (the automatic artifact detection, artifactIntervals), bin (toBin), sorting (runKilosort, runSpikeInterface), signals (toMat), spikes (spikesToMat), behavior (behaviorToMat) and … |
 | `Custom` | `(1,1) struct` = `struct()` |  | The manifest's "custom" block: the fields a script added with addToManifest, as jsondecode returns them. |
+| `Variables` | `(1,1) struct` = `struct()` | SetAccess=private | The user's variables on this dataset (a probe's depth, a dose, a cohort): a set as DatasetVariables keeps it, a struct with a field per name (label, value, units, description, created, updated); struct() when none. |
+| `VariableHistory` | `struct` = `DatasetVariables.emptyHistory()` | SetAccess=private, Hidden | When each variable was created, updated, renamed or removed, oldest first (DatasetVariables: time, action, name, which part changed, who), never what it held: only the latest value is kept (Variables). |
 | `Reader` | = `[]` | SetAccess=protected | The acquisition reader for Folder (an EphysReader subclass such as IntanReader or BinaryReader), chosen by EphysReader.forFolder in discoverFiles. [] when no registered reader recognizes the folder. |
-| `WCARState` | = `[]` | SetAccess=protected | The streamed weighted CAR's state checkpoints (prepareWCAR), [] until a read with ArtifactConfig.Reference "wcar" needs them. |
+| `ICAState` | = `[]` | SetAccess=protected | The ICA model and how it was fitted (prepareICA), [] until a read with ArtifactConfig.ICA.Enabled needs it. |
 | `ReaderSearched` | `(1,1) logical` = `false` | Access=private | True once discoverFiles has asked the readers about Folder with the current ReaderOptions, so an empty Reader means no reader claims it (see hasRecording). |
 | `ManifestSeen` | = `[]` | Access=private | The manifest as this object last read or wrote it: stamp (the file's "updated" value and size, manifestStamp) and state (the editable properties then, editableState). writeManifest compares the file's stamp with it to see that another session has saved since, … |
 | `BehaviorMetaCache` | = `[]` | Access=private | The session details behaviorManifest read from BehaviorFile, with the file's size and time they were read at: writeManifest runs several times per dataset in a run, and opening a session .mat on a share costs a good part of a second. [] until read. |
@@ -1075,8 +1118,10 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`addArtifact(obj, t0, t1)`](#ephysdatasetaddartifact) | Add a manual artifact period [t0 t1] (s), merging overlaps. |
 | [`[iv, adjusted, row] = adjustArtifacts(obj, iv)`](#ephysdatasetadjustartifacts) | Detected artifacts with the bounds moved by hand. |
 | [`summary = analyzeArtifacts(obj, opts)`](#ephysdatasetanalyzeartifacts) | Summarize automatic artifact detection over the recording. |
+| [`X = applyICA(obj, X)`](#ephysdatasetapplyica) | Take the chosen ICA components out of [nSamples x nChan] data. |
+| [`X = applyLocalReference(obj, X)`](#ephysdatasetapplylocalreference) | Subtract each group's local reference channel from [nSamples x nChan] data. |
 | [`[tf, why] = applyManifest(obj)`](#ephysdatasetapplymanifest) | Restore the editable per-dataset state from the |
-| [`X = applyReference(obj, X)`](#ephysdatasetapplyreference) | Subtract the common reference from [nSamples x nChan] data. |
+| [`X = applyReference(obj, X)`](#ephysdatasetapplyreference) | Subtract the local, then the common reference from [nSamples x nChan] data. |
 | [`[iv, detected] = artifactIntervals(obj, opts)`](#ephysdatasetartifactintervals) | Merged artifact periods (seconds) erased before sorting. |
 | [`f = artifactsFile(obj)`](#ephysdatasetartifactsfile) | Path of the artifact-interval file (&lt;outputFolder&gt;/&lt;Name&gt;_artifacts.json). |
 | [`s = artifactsManifest(obj)`](#ephysdatasetartifactsmanifest) | Manifest block describing the dataset's artifacts. |
@@ -1101,12 +1146,19 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`tf = hasKilosortResults(obj)`](#ephysdatasethaskilosortresults) | True when the sorting results dir holds spike |
 | [`tf = hasPhyOutput(obj)`](#ephysdatasethasphyoutput) | True when the sorting results dir holds a params.py |
 | [`tf = hasRecording(obj)`](#ephysdatasethasrecording) | True when a registered reader claims Folder: the recording is there. |
+| [`h = icaHash(obj)`](#ephysdataseticahash) | A hash of the ICA choice as the dataset holds it: "" when there is none. |
+| [`tf = icaOn(obj)`](#ephysdataseticaon) | ArtifactConfig.ICA.Enabled: true when every denoised read takes the ICA projection (applyICA). |
+| [`p = icaProblems(obj)`](#ephysdataseticaproblems) | Why a run cannot take the ICA denoising of this dataset as it stands. |
+| [`r = icaRecord(obj)`](#ephysdataseticarecord) | The ICA projection the denoised reads take, for provenance. |
 | [`tf = isOwnSource(obj, folder)`](#ephysdatasetisownsource) | Whether FOLDER, the source folder an output recorded, is this recording's. |
 | [`tf = isRecordingFile(obj, files)`](#ephysdatasetisrecordingfile) | True when any of FILES (full paths) is one of the recording's own files. |
 | [`p = kilosortDir(obj)`](#ephysdatasetkilosortdir) | Default Kilosort4 run folder (outputFolder/kilosort4). |
 | [`p = kilosortResultsDir(obj)`](#ephysdatasetkilosortresultsdir) | Folder that actually holds the KS4 phy output. |
 | [`result = launchSorting(obj, result, opts)`](#ephysdatasetlaunchsorting) | Start a sort run that runKilosort or runSpikeInterface prepared. |
 | [`[labelField, lineNames] = lineNaming(obj, labelField, lineNames)`](#ephysdatasetlinenaming) | LabelField / LineNames, falling back to TrialConfig ("" / []). |
+| [`tf = localReferenceOn(obj)`](#ephysdatasetlocalreferenceon) | ArtifactConfig.LocalReference: true when every referenced read subtracts LocalReferenceMap first. |
+| [`[p, notes] = localReferenceProblems(obj, opts)`](#ephysdatasetlocalreferenceproblems) | Why the local reference cannot be used as it stands. |
+| [`ch = localReferenceZeroed(obj)`](#ephysdatasetlocalreferencezeroed) | The channels the local reference makes all zeros. |
 | [`f = manifestFile(obj)`](#ephysdatasetmanifestfile) | Path to this dataset's JSON manifest (in the folder). |
 | [`m = manifestStruct(obj)`](#ephysdatasetmanifeststruct) | Snapshot of this dataset (metadata, probe, channel |
 | [`mask = manualArtifactMask(obj, nSamp, sampleOffset, Fs, iv)`](#ephysdatasetmanualartifactmask) | Logical mask of ManualArtifacts for one streamed block. |
@@ -1117,8 +1169,8 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`o = outputs(obj, varargin)`](#ephysdatasetoutputs) | A DatasetOutputs over this dataset's processed files. |
 | [`P = pairTrials(obj, opts)`](#ephysdatasetpairtrials) | Pair the associated Epsych2 trials, in order, with the trial digital line. |
 | [`[tf, info] = prepareBadChannels(obj)`](#ephysdatasetpreparebadchannels) | Settle the bad channels before any step reads the recording. |
-| [`tf = prepareReference(obj, opts)`](#ephysdatasetpreparereference) | Settle the channels of the common reference before a read. |
-| [`st = prepareWCAR(obj, opts)`](#ephysdatasetpreparewcar) | The streamed weighted CAR's state checkpoints, worked out once per recording. |
+| [`st = prepareICA(obj, opts)`](#ephysdatasetprepareica) | The ICA model of the recording, fitted once and kept, and the components' choice settled. |
+| [`tf = prepareReference(obj)`](#ephysdatasetpreparereference) | Settle the channels of the common reference before a read. |
 | [`s = processingManifest(obj)`](#ephysdatasetprocessingmanifest) | Manifest block: how each output was made (Processing). |
 | [`[trials, info, meta] = readBehavior(obj)`](#ephysdatasetreadbehavior) | Load the trials of this dataset: its Epsych2 session, or its TDT epocs. |
 | [`X = readChunkUV(obj, chunk, opts)`](#ephysdatasetreadchunkuv) | One streamPlan chunk as [nSamp x nChan] double microvolts. |
@@ -1127,16 +1179,19 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`[units, info] = readSortedUnits(obj, opts)`](#ephysdatasetreadsortedunits) | Sorted units associated with this dataset. |
 | [`X = readWindowUV(obj, sampleOffset, nSamp, opts)`](#ephysdatasetreadwindowuv) | Bounded random-access read (readers that support it). |
 | [`recordDetection(obj, settings, auto, ref, opts)`](#ephysdatasetrecorddetection) | Note in Processing.artifacts how the automatic artifact detection ran. |
+| [`[P, info] = recordedProbe(obj, P)`](#ephysdatasetrecordedprobe) | The probe as this recording's channels sit on it: sites matched by hardware number. |
 | [`ch = referenceChannels(obj, opts)`](#ephysdatasetreferencechannels) | The channels averaged into the common reference. |
 | [`r = referenceInfo(obj)`](#ephysdatasetreferenceinfo) | The common reference the dataset's streamed reads subtract. |
-| [`mode = referenceMode(obj)`](#ephysdatasetreferencemode) | ArtifactConfig.Reference: "none" \| "car" \| "cmr" \| "wcar". |
+| [`mode = referenceMode(obj)`](#ephysdatasetreferencemode) | ArtifactConfig.Reference: "none" \| "car" \| "cmr". |
 | [`r = referenceTrace(obj, X, opts)`](#ephysdatasetreferencetrace) | The common reference of [nSamples x nChan] data, per sample. |
 | [`refreshMetadata(obj)`](#ephysdatasetrefreshmetadata) | Fill header metadata for the recording (no data read). |
 | [`requireReader(obj, what)`](#ephysdatasetrequirereader) |  |
 | [`result = runKilosort(obj, opts)`](#ephysdatasetrunkilosort) | Run Kilosort4 on the recording via system(). |
 | [`result = runSpikeInterface(obj, opts)`](#ephysdatasetrunspikeinterface) | Sort the recording with a SpikeInterface sorter via system(). |
 | [`setArtifactAdjustment(obj, detected, bounds)`](#ephysdatasetsetartifactadjustment) | Move a detected artifact's bounds by hand, or put them back. |
+| [`r = setProcessing(obj, kind, r, opts)`](#ephysdatasetsetprocessing) | Keep R as the record of how output KIND was made (Processing.(KIND)). |
 | [`[file, saved] = setTrialPairing(obj, P, status, opts)`](#ephysdatasetsettrialpairing) | Record (or approve) a trial pairing in the manifest. |
+| [`added = setVariables(obj, s, opts)`](#ephysdatasetsetvariables) | Make S the dataset's variables, logging each change in VariableHistory. |
 | [`tf = sortingMissing(obj)`](#ephysdatasetsortingmissing) | True when the hand-picked SortingDir holds no sorted output now. |
 | [`p = sortingResultsDir(obj)`](#ephysdatasetsortingresultsdir) | Folder holding the sorted units for this dataset. |
 | [`s = sortingStruct(obj)`](#ephysdatasetsortingstruct) | Manifest block describing the sorted-output association. |
@@ -1152,6 +1207,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`[units, Q] = unitQuality(obj, units, info, opts)`](#ephysdatasetunitquality) | Add quality metrics to this dataset's sorted units. |
 | [`files = writeExtractEvents(obj, D)`](#ephysdatasetwriteextractevents) | Bring the derived events in the extract's events up to date. |
 | [`tf = writeManifest(obj)`](#ephysdatasetwritemanifest) | Write/refresh this dataset's JSON manifest on disk. |
+| [`rec = writeSortBin(obj, opts)`](#ephysdatasetwritesortbin) | Write the .bin a sort reads, its artifact intervals blanked. |
 
 #### Static methods
 
@@ -1159,28 +1215,36 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | --- | --- |
 | [`rows = artifactSamples(iv, Fs, nSamp)`](#ephysdatasetartifactsamples) | The samples [k x 2] artifact periods replace. |
 | [`cfg = defaultArtifactConfig()`](#ephysdatasetdefaultartifactconfig) | Default automatic artifact-detection settings. |
+| [`c = defaultICA()`](#ephysdatasetdefaultica) | The ICA denoising options (ArtifactConfig.ICA; the config's ICA section). |
 | [`cfg = defaultTrialConfig()`](#ephysdatasetdefaulttrialconfig) | Default trial-pairing and line-naming settings. |
-| [`w = defaultWCAR()`](#ephysdatasetdefaultwcar) | The weighted CAR's options for Reference "wcar" (ArtifactConfig.ReferenceWCAR). |
 | [`fmt = detectFormat(folder, opts)`](#ephysdatasetdetectformat) | RecordingFormat of the reader that claims FOLDER. |
 | [`o = detectionSettings(acfg)`](#ephysdatasetdetectionsettings) | The fields of an ArtifactConfig that decide |
 | [`p = emptyProcessing()`](#ephysdatasetemptyprocessing) | Processing before anything is written: a [] |
 | [`s = formatChannelList(ch)`](#ephysdatasetformatchannellist) | Compact a channel vector to "1,3,5-8" form. |
+| [`c = icaCompactRecord(rec)`](#ephysdataseticacompactrecord) | An ICA record (icaRecord) without UR, AR and the measures. |
 | [`rows = intervalRows(iv, Fs, nRows)`](#ephysdatasetintervalrows) | The rows of a signal at any rate that periods touch. |
 | [`tf = isSpikeInterfaceSorter(name)`](#ephysdatasetisspikeinterfacesorter) | True for a name runSpikeInterface can run. |
 | [`tf = isTorchDevice(s)`](#ephysdatasetistorchdevice) | Whether S names a torch device a Kilosort4 run can use. |
 | [`c = labelCounts(resultsDir)`](#ephysdatasetlabelcounts) | How many clusters of the sort in RESULTSDIR carry each label. |
+| [`G = localReferenceRecord(M)`](#ephysdatasetlocalreferencerecord) | A local reference map as the manifest gives it. |
+| [`s = localReferenceText(M)`](#ephysdatasetlocalreferencetext) | A local reference map as one line of text: "2: 1-2; 3: 3-4". |
 | [`iv = mergeIntervals(iv)`](#ephysdatasetmergeintervals) | Sorted union of [k x 2] half-open second intervals. |
 | [`id = nameIdentity(name, pattern)`](#ephysdatasetnameidentity) | Subject and recording start encoded in a dataset name. |
 | [`cfg = normalizeArtifactConfig(cfg)`](#ephysdatasetnormalizeartifactconfig) | Fill missing fields from the defaults. |
+| [`c = normalizeICA(c)`](#ephysdatasetnormalizeica) | The ICA options (ArtifactConfig.ICA) filled from defaultICA. |
+| [`M = normalizeLocalReferenceMap(M)`](#ephysdatasetnormalizelocalreferencemap) | A local reference map in its one form, or an error. |
 | [`p = normalizeTrialPairing(p)`](#ephysdatasetnormalizetrialpairing) | A TrialPairing record from a manifest block. |
 | [`h = optionsHash(options)`](#ephysdatasetoptionshash) | A hash of an options struct: 16 hexadecimal digits. |
 | [`o = optionsRecord(o)`](#ephysdatasetoptionsrecord) | Options as the manifest's processing block holds them. |
 | [`tf = overlapsIntervals(tStart, tStop, iv)`](#ephysdatasetoverlapsintervals) | Which [tStart tStop] windows touch a period. |
 | [`ch = parseChannelList(s)`](#ephysdatasetparsechannellist) | Parse "1,3,5-8" / "1 3 5:8" / "[1:4 9]" / [] into channel indices. |
 | [`[natives, names] = parseLineNames(lineNames)`](#ephysdatasetparselinenames) | Split "native=name" line-name entries. |
+| [`M = parseLocalReferenceRecord(G)`](#ephysdatasetparselocalreferencerecord) | The map a manifest's local_reference.groups holds (localReferenceRecord's inverse). |
+| [`M = parseLocalReferenceText(s)`](#ephysdatasetparselocalreferencetext) | The map a line of text gives (localReferenceText's inverse). |
 | [`k = pathKey(p)`](#ephysdatasetpathkey) | Paths as comparable keys: "/" separators, no trailing |
 | [`tf = phyCurated(resultsDir)`](#ephysdatasetphycurated) | True when phy saved the unit labels in RESULTSDIR. |
 | [`s = phyStatus(resultsDir)`](#ephysdatasetphystatus) | What phy has done in the sorted-output folder RESULTSDIR. |
+| [`[P, info] = probeOnChannels(P, channelNumbers)`](#ephysdatasetprobeonchannels) | A probe with its sites matched to a recording's channels by hardware number. |
 | [`r = processingRecord(fileKey, file, prov, options)`](#ephysdatasetprocessingrecord) | The head of a Processing record. |
 | [`[m, why] = readManifest(file)`](#ephysdatasetreadmanifest) | A dataset manifest decoded, or why it cannot be used. |
 | [`[units, info] = readPhyUnits(resultsDir, opts)`](#ephysdatasetreadphyunits) | Read sorted units from a Kilosort4 / phy results folder. |
@@ -1201,7 +1265,9 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | [`[state, message] = sortRunState(statusFile)`](#ephysdatasetsortrunstate) | How a background Kilosort4 run stands. |
 | [`[sorters, info] = spikeInterfaceSorters(opts)`](#ephysdatasetspikeinterfacesorters) | The SpikeInterface sorters installed in a Python. |
 | [`[stopped, message] = stopSortRun(statusFile)`](#ephysdatasetstopsortrun) | Stop a background Kilosort4 run that is going. |
+| [`[M, lost] = translateLocalReferenceMap(M, fromChannels, toChannels)`](#ephysdatasettranslatelocalreferencemap) | A local reference map moved to another recording's channels. |
 | [`[units, Q] = unitQualityOf(units, info, opts)`](#ephysdatasetunitqualityof) | Add quality metrics to sorted units, given the recording's length. |
+| [`c = validateICA(c)`](#ephysdatasetvalidateica) | The ICA options (ArtifactConfig.ICA) normalized and checked. |
 | [`file = writeUnitNotes(resultsDir, unitIds, notes)`](#ephysdatasetwriteunitnotes) | Save per-unit notes next to a sort (cluster_notes.tsv). |
 
 #### Non-public methods
@@ -1213,12 +1279,21 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `r = artifactChunk(obj, chunk, chanOrder, filt, det, Fs)` | private folder | Detect artifacts in one streaming chunk (worker body). |
 | `out = artifactRun(obj, plan, chanOrder, filt, det, Fs, run)` | private folder | The automatic artifact detection over a streamPlan, as one list. |
 | `[score, rmsWindowMs] = artifactScore(X, method, Fs, rmsWindowMs, base)` | private folder | The per-sample statistic an artifact detection method thresholds. |
+| `summary = artifactSummary(res, det, Fs, channelNames, files)` | private folder | What one automatic artifact detection found, as the Artifacts tab shows it. |
 | `bg = backgroundCommand(command, logFile, exitFile, launcher, title)` | private folder | Wrap COMMAND to run detached with output redirected to LOG. |
+| `badReferenceMode(obj, mode)` | private folder | Error on a common reference MODE other than "none", "car" or "cmr". |
 | `X = bridgeRuns(X, on, off, N, center, ctx, w, skip)` | private folder | Fill each run of rows with a line between its edges (plus noise). |
 | `checkProbeChannels(probeFile, nChanBin, who)` | private folder | Warn when the probe's channel count differs from n_chan_bin. |
 | `[primary, eventId, nCopies, neighbors] = coincidentEvents(idx, amp, pos, radiusUm, jitterSamples)` | private folder | The copies of one spike that neighboring sites detected. |
 | `[trials, info, meta] = epocBehavior(obj, store)` | private folder | Trials of a TDT block from its epocs, shaped like readEpsychSession's. |
 | `[iv, given] = explicitIntervals(v)` | private folder | Resolve an ArtifactIntervals option. |
+| `n = highpassPad(hpHz, Fs, tol)` | private folder | Samples after which the zero-phase high-pass has forgotten an edge. |
+| `c = icaCopies(obj)` | private folder | The extra copies of one chunk a denoised read holds. |
+| `[inputs, ch, fp] = icaFingerprint(obj, c, ~)` | private folder | What decides dataset DS's ICA model. |
+| `st = icaInForce(obj)` | private folder | The ICA state whose projection the denoised reads take, or []. |
+| `tf = icaMayApply(obj)` | private folder | Whether the denoised reads may take an ICA projection, without fitting anything. |
+| `s = icaModelOptions(c)` | Hidden, Static | The ICA options that decide which model a fit gives, as fingerprints and hashes take them. |
+| `[st, loaded] = icaStateAtHand(obj, c, useCache)` | private folder | Dataset DS's ICA state, held or cached, without fitting. |
 | `R = mapChunks(fcn, names, opts)` | private folder | R{i} = fcn(i) for every chunk, serially or on a process pool. |
 | `[events, info, changed] = mergeDerivedEvents(events, info, D)` | private folder | An extract's events with the derived events marked InDataset. |
 | `mergeManifest(obj, m, f)` | private | Read back what another session saved into the manifest. |
@@ -1227,13 +1302,13 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `noteManifest(obj, f, m)` | private | Note the manifest FILE (decoded or written as M) as this object has it. |
 | `[pool, nWorkers] = parallelChunkPool(plan, nChan, maxWorkers, copies, who)` | private folder | Process pool and in-flight cap for mapping PLAN's chunks. |
 | `refuseRecordingFiles(obj, targets, who)` | private folder | Error before a writer would open one of the recording's files. |
-| `[nChanBin, fsVal, binScale, binRef] = resolveBinMeta(binFile, opts, obj, who)` | private folder | n_chan_bin, fs, units per uV and the common reference |
+| `requireICA(obj, who)` | private folder | Stop before a step reads the recording when its ICA denoising cannot be used. |
+| `[nChanBin, fsVal, binScale, binRef, binLocal] = resolveBinMeta(binFile, opts, obj, who)` | private folder | n_chan_bin, fs, units per uV and the common reference |
 | `in = resolveExportInputs(obj, opts, who)` | private folder | Input resolution for the export&lt;Format&gt; methods (exportNWB). |
 | `settleSortRun(obj, result)` | private | Take the record of a sort run that has ended into Processing.sorting. |
 | `[M, units] = templateConversion(folder, nC)` | private folder | X * M puts [nS x nC] whitened Kilosort4 data in UNITS. |
-| `c = wcarCopies(obj, plan)` | private folder | The extra copies of one chunk a weighted-CAR read holds. |
-| `X = wcarRows(obj, st, a, nWant)` | private folder | Samples a+1..a+nWant of the recording, weighted-CAR referenced. |
 | `[derivedFile, nExcluded] = writeExcludedProbe(probeFile, excludeCh, resultsDir, nChanBin, who)` | private folder | Write a probe .json with excludeCh removed from the map. |
+| `derivedFile = writeRecordedProbe(ds, probeFile, runDir, nChanBin)` | private folder | Write the probe as the recording's channels sit on it, when channels were disabled. |
 
 #### Method details
 
@@ -1293,7 +1368,7 @@ Source: [pipeline/@EphysDataset/EphysDataset.m](https://github.com/dstolz/ephys_
   Construction
   ------------
     ds = EphysDataset(folder)                       % auto-refresh metadata
-    ds = EphysDataset(folder, AutoMetadata=false)   % cheap; defer parsing
+    ds = EphysDataset(folder, AutoMetadata=false)   % inventory the folder only; metadata later
     ds = EphysDataset(folder, ProbeFile=..., PythonExe=..., OutputDir=...)
 
   Typical workflow
@@ -1486,6 +1561,109 @@ Source: [pipeline/@EphysDataset/analyzeArtifacts.m](https://github.com/dstolz/ep
 
 </details>
 
+##### EphysDataset.applyICA
+
+```matlab
+X = applyICA(obj, X)
+```
+
+Take the chosen ICA components out of [nSamples x nChan] data.
+
+Source: [pipeline/@EphysDataset/applyICA.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/applyICA.m)
+
+<details><summary>Help text</summary>
+
+```text
+  Y = ds.applyICA(X): X holds all of the recording's amplifier channels,
+  in recording order, as stored (microvolts, double or single). While
+  ArtifactConfig.ICA.Enabled is on and ICARemove names components, the
+  fitted channels (ICAState.channels, prepareICA) lose those components'
+  share, sample by sample:
+      Y(:, ch) = X(:, ch) - (X(:, ch) * UR') * AR'
+  with UR = U(ICARemove, :) and AR = A(:, ICARemove) of the model
+  (icaProjection), the same as X(:, ch) * P' with P = I - AR * UR. The
+  other channels (ExcludeChannels and the bad channels in force when the
+  model was fitted) are returned unchanged. No mean is subtracted: the
+  projection is linear and memoryless, so the result does not depend on
+  how the recording is cut into chunks or windows. The products are
+  taken channel by channel in a fixed order (element-wise), so a row of
+  Y is the same, to the last bit, whatever the rows read with it.
+
+  The projection is computed as (all in double; g = numel(ch), r =
+  numel(ICARemove); no matrix product, whose rounding can depend on the
+  number of rows):
+      Xg = double(X(:, ch));  S = zeros(n, r);
+      for k = 1:g, S = S + Xg(:, k) .* UR(:, k).'; end
+      for i = 1:r, Xg = Xg - S(:, i) .* AR(:, i).'; end
+      X(:, ch) = cast(Xg, class(X));
+  Each element is one IEEE multiply and one add per term, in that
+  order: S(t, i) = (...((0 + x1*u1) + x2*u2) ...) + xg*ug, then
+  y(t, j) = (...(x(t, j) - s1*a1) ...) - sr*ar. deriveSignals repeats it.
+
+  X is returned unchanged while ICA is off or no component is removed.
+  It settles the model and the choice first (prepareICA: it may fit the
+  model, void a choice made on another model, or suggest the components
+  under Selection "auto"); with nothing chosen and nothing to suggest it
+  fits nothing.
+
+  readChunkUV and readWindowUV call it on the recording as stored, before
+  the local and the common reference (applyReference), unless Denoise is
+  false.
+
+  A component ICARemove names that the model does not have is an error
+  (EphysDataset:applyICA:BadComponents), and so is an X without the
+  recording's NumChannels columns (EphysDataset:applyICA:BadChannels) or
+  of an integer class (EphysDataset:applyICA:NotFloat).
+
+  See also EphysDataset.prepareICA, icaProjection, EphysDataset.readChunkUV,
+  EphysDataset.applyReference, EphysDataset.icaHash.
+```
+
+</details>
+
+##### EphysDataset.applyLocalReference
+
+```matlab
+X = applyLocalReference(obj, X)
+```
+
+Subtract each group's local reference channel from [nSamples x nChan] data.
+
+Source: [pipeline/@EphysDataset/applyLocalReference.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/applyLocalReference.m)
+
+<details><summary>Help text</summary>
+
+```text
+  Y = ds.applyLocalReference(X): while ArtifactConfig.LocalReference is
+  on, each group of LocalReferenceMap has its reference channel
+  subtracted, sample by sample, from the group's channels. X holds all
+  of the recording's amplifier channels, in recording order
+  (microvolts). The reference columns are taken from X before any
+  column is changed, so a reference channel that is itself in another
+  group is subtracted as it is in X. A reference channel in its own
+  group becomes zeros, so every step leaves it out
+  (localReferenceZeroed, excludedChannels). Channels in no group are
+  returned unchanged (channels off the probe; localReferenceProblems
+  requires every channel on the probe to be in a group). While
+  LocalReference is off, or for an empty X, X is returned unchanged.
+  Each sample is referenced on its own, so the result does not depend
+  on how the recording is cut into chunks or windows.
+
+  applyReference calls it before the common reference, so readChunkUV
+  and readWindowUV subtract it first, and deriveSignals does the same:
+  the common reference (CAR / CMR) is taken over the locally referenced
+  channels.
+
+  With LocalReference on and no group, it is an error
+  (EphysDataset:LocalReference:NotSet), and so is a group channel past
+  the columns of X (EphysDataset:LocalReference:BadChannels).
+
+  See also EphysDataset.applyReference, EphysDataset.localReferenceProblems,
+  EphysDataset.localReferenceZeroed, LocalReferenceDialog.
+```
+
+</details>
+
 ##### EphysDataset.applyManifest
 
 ```matlab
@@ -1504,7 +1682,9 @@ Restore the editable per-dataset state from the
   detected artifacts' bounds moved by hand, an
   explicit ("manual") sorting folder, the behavior file and the
   records of how each output was made (Processing) and the
-  custom block (Custom, addToManifest). The object notes the
+  custom block (Custom, addToManifest) and the variables with their
+  history (Variables, VariableHistory; invalid ones are dropped
+  with a warning, EphysDataset:applyManifest:Variables). The object notes the
   file's "updated" value and size and the state it restored,
   which writeManifest compares to see that another session has
   saved since. The
@@ -1528,14 +1708,17 @@ Restore the editable per-dataset state from the
 X = applyReference(obj, X)
 ```
 
-Subtract the common reference from [nSamples x nChan] data.
+Subtract the local, then the common reference from [nSamples x nChan] data.
 
 Source: [pipeline/@EphysDataset/applyReference.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/applyReference.m)
 
 <details><summary>Help text</summary>
 
 ```text
-  Y = ds.applyReference(X) subtracts, sample by sample, one global
+  Y = ds.applyReference(X) first subtracts the local reference while
+  ArtifactConfig.LocalReference is on (applyLocalReference: each group's
+  reference channel from the group's channels), then, sample by sample,
+  one global
   reference from every channel of X (all of the recording's amplifier
   channels, in recording order, microvolts), as ArtifactConfig.Reference
   says:
@@ -1548,7 +1731,8 @@ Source: [pipeline/@EphysDataset/applyReference.m](https://github.com/dstolz/ephy
   ExcludeChannels and ReferenceExclude. Those channels are still
   referenced; they only stay out of the average. Each sample is referenced
   on its own, so the result does not depend on how the recording is cut
-  into chunks or windows.
+  into chunks or windows. With the local reference on, the common
+  reference is taken over the locally referenced channels.
 
   readChunkUV and readWindowUV call this on every read, so the reference
   comes before artifact detection, the noise levels of the artifact fill,
@@ -1559,13 +1743,8 @@ Source: [pipeline/@EphysDataset/applyReference.m](https://github.com/dstolz/ephy
   subtracts and so reads the chunk unreferenced. readData itself returns
   the recording as stored.
 
-  The weighted CAR ("wcar") is not taken sample by sample: its weights
-  depend on all the recording before X, so readChunkUV and readWindowUV
-  take it from its state checkpoints (prepareWCAR) and this refuses it
-  (EphysDataset:applyReference:Positional).
-
   See also EphysDataset.referenceTrace, EphysDataset.referenceChannels,
-  EphysDataset.suggestReferenceExclude,
+  EphysDataset.suggestReferenceExclude, EphysDataset.applyLocalReference,
   EphysDataset.prepareReference.
 ```
 
@@ -1623,8 +1802,11 @@ Source: [pipeline/@EphysDataset/artifactIntervals.m](https://github.com/dstolz/e
 
   [IV, DETECTED] = ds.artifactIntervals(...) also returns how the detection
   ran, for toBin's report: struct(channelCounts [1 x nChan], samples each
-  channel exceeded its threshold; rmsWindowMs, the window as resolved). Its
-  channelCounts is [] and its rmsWindowMs NaN when nothing was detected on.
+  channel exceeded its threshold; rmsWindowMs, the window as resolved;
+  summary, the whole of it as analyzeArtifacts returns it, which the
+  pipeline's artifact cache keeps for the Artifacts tab). Its
+  channelCounts and summary are [] and its rmsWindowMs NaN when nothing
+  was detected on.
 
   Auto intervals are found with the same streamPlan + artifactChunk loop the
   Artifacts-tab preview uses (analyzeArtifacts), one chunk in memory at a time
@@ -1636,7 +1818,7 @@ Source: [pipeline/@EphysDataset/artifactIntervals.m](https://github.com/dstolz/e
   and the running RMS, so the result depends on neither UseParallel nor
   MaxChunkSamples (artifactRun). A reference that a derived signal does not
   take (the LFP, by default) would hide a broad artifact the reference
-  cancels: so under a common reference (CAR / CMR / weighted CAR) the
+  cancels: so under a common reference (CAR / CMR) the
   recording as recorded is also tested for a common mode above
   CommonModeThreshold (see below).
   ExcludeChannels take no part in the detection: a dead or broken site
@@ -1963,7 +2145,8 @@ Source: [pipeline/@EphysDataset/behaviorToMat.m](https://github.com/dstolz/ephys
     pairing     a copy of behavior.pairing (the pairing summary: status,
                 cuts, drops, fingerprint ...), small, so setTrialPairing
                 can tell what a file carries without loading the trials
-    conversion  provenance: tool, created, dataset, tags, sourceFolder,
+    conversion  provenance: tool, created, dataset, tags, variables,
+               variableInfo, sourceFolder,
                 behaviorFile
 
   The file is written as -v7 (compressed, loads in milliseconds even with
@@ -2154,15 +2337,19 @@ Source: [pipeline/@EphysDataset/channelLayout.m](https://github.com/dstolz/ephys
               Probe tab draws it), then left to right; channels not on
               the probe last, in recording order
     shanks    [1 x k] the shanks holding at least one channel, ascending
+    connected [1 x nChan] true where the channel's site is on the probe
+              and connected (the probe's connected field; every site
+              when it has none), false off the probe
   Probe chanMap values are .bin rows, 0-based: channel c (in recording
   order) sits at the site whose chanMap value is c - 1, as Kilosort4 and
-  readPhyUnits read the probe. The hardware numbers (ChannelNumbers) play
-  no part, so a recording with a channel disabled at acquisition needs a
-  probe that accounts for the gap, as for sorting. Without a usable probe
-  every channel is off it and ORDER is 1:nChan. The file is read on every
-  call.
+  readPhyUnits read the probe. A recording with channels disabled at
+  acquisition is placed by hardware number first (recordedProbe): the
+  sites of the channels not recorded are left out, the others keep their
+  channel. Without a usable probe every channel is off it and ORDER is
+  1:nChan. The file is read on every call.
 
-  See also EphysDataset.runKilosort, EphysDataset.readPhyUnits, EphysPipeline.probeFor.
+  See also EphysDataset.recordedProbe, EphysDataset.runKilosort,
+  EphysDataset.readPhyUnits, EphysPipeline.probeFor.
 ```
 
 </details>
@@ -2201,13 +2388,51 @@ Default automatic artifact-detection settings.
   reference subtracted from every read before anything else
   (applyReference): "none", "car" (mean) or "cmr" (median) of
   the channels whose noise floor lies within [Low High] times
-  the median across channels (suggestReferenceExclude), or
-  "wcar", the adaptive weighted CAR of that mean (weightedCAR,
-  Khorasani et al. 2019; streamed with prepareWCAR), with the
-  options ReferenceWCAR (Order, Alpha1k, DriftPerSec, Q - NaN =
-  automatic -, HighpassHz, Estimate). The pipeline sets them
-  from its config's Reference section (Mode, BadLow, BadHigh,
-  WCAR_*; EphysPipelineConfig.artifactConfig).
+  the median across channels (suggestReferenceExclude). The
+  pipeline sets them from its config's Reference section
+  (Mode, BadLow, BadHigh; EphysPipelineConfig.artifactConfig).
+  LocalReference
+  (Reference.Local) subtracts the dataset's LocalReferenceMap
+  first, a reference channel per shank or per probe
+  (applyLocalReference); the common reference is then taken
+  over the locally referenced channels. ICA (defaultICA; the
+  config's ICA section) takes the dataset's ICA components
+  ICARemove out of the recording as stored before both
+  references (prepareICA, applyICA).
+```
+
+</details>
+
+##### EphysDataset.defaultICA
+
+```matlab
+c = defaultICA()
+```
+
+The ICA denoising options (ArtifactConfig.ICA; the config's ICA section).
+
+<details><summary>Help text</summary>
+
+```text
+  Enabled (false): every denoised read takes out the dataset's
+  ICARemove components (applyICA). Method "picard" | "rica"
+  (icaFit). NumComponents NaN = the fit sample's numerical
+  rank. The fit sample (prepareICA): segments of FitSegmentSec
+  seconds spread evenly over the recording, high-passed at
+  FitHighpassHz (0 = none), max(FitSamples, 30 x channels^2)
+  rows. Tolerance: the fit's convergence threshold (icaFit's
+  Tolerance; NaN = the method's own, 1e-7 for picard, 1e-6 for
+  rica). MaxIterations: the most iterations the fit may take
+  before it is an error (icaFit's MaxIterations; NaN = the
+  method's own, 500 for picard, 1000 for each of rica's
+  fits). Device "cpu" | "gpu": where picard's fit runs
+  (icaFit's Device; rica always on the CPU). Selection
+  "manual" (a run stops on a dataset whose components were
+  not chosen, icaProblems) | "auto" (icaSuggest chooses for a
+  dataset never reviewed). LineHz and the
+  Suggest_* thresholds are icaFit's line ratio and icaSuggest's
+  rules (Breadth, CarCorr, LineRatio, Kurtosis, ArtifactRatio;
+  NaN = rule off).
 ```
 
 </details>
@@ -2235,24 +2460,6 @@ Default trial-pairing and line-naming settings.
                   added by behaviorStruct (struct array, see
                   deriveEvents; default none)
   TrialLine and InvertedLines use the final names.
-```
-
-</details>
-
-##### EphysDataset.defaultWCAR
-
-```matlab
-w = defaultWCAR()
-```
-
-The weighted CAR's options for Reference "wcar" (ArtifactConfig.ReferenceWCAR).
-
-<details><summary>Help text</summary>
-
-```text
-  weightedCAR's defaults: Order 1, Alpha1k 1, DriftPerSec 1,
-  HighpassHz 0.5, Estimate "prior"; Q NaN = automatic (see
-  prepareWCAR and deriveSignals).
 ```
 
 </details>
@@ -2287,8 +2494,7 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
 | `invertedLines` |  | `[]` | `mustBeNameList` |
 | `probeFile` | `(1,1) string` | `""` |  |
 | `referenceSignals` | `(1,:) string` | `["MUA" "SPIKE"]` |  |
-| `referenceMethod` | `(1,1) string` | `"common"` | `mustBeMember(opts.referenceMethod, ["common" "weighted"])` |
-| `wcarOptions` | `(1,1) struct` | `struct()` |  |
+| `icaSignals` | `(1,:) string` | `["LFP" "MUA" "SPIKE"]` |  |
 | `artifactIntervals` | `(:,2) double` | `zeros(0, 2)` | `mustBeFinite` |
 | `lineNoise` | `(1,1) struct` | `struct()` |  |
 | `memoryLimit` | `(1,1) double` | `NaN` |  |
@@ -2306,10 +2512,17 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
   referenceSignals names (MUA and SPIKE by default; the LFP is taken as
   recorded), as the .bin and spike detection take it, and the artifact
   periods (artifactIntervals) are erased after it, so every signal derives
-  from the cleaned recording. With ArtifactConfig.Reference "wcar" (or
-  referenceMethod "weighted", whatever ArtifactConfig.Reference says)
-  those signals take the adaptive weighted CAR (weightedCAR, Khorasani
-  et al. 2019) instead, run once over the whole recording in memory.
+  from the cleaned recording. While ArtifactConfig.LocalReference is on,
+  those signals take the local reference first (applyLocalReference:
+  each group's reference channel, as recorded, from its channels), and
+  the common reference is taken over the locally referenced channels;
+  it is on alone when Reference is "none".
+  While ArtifactConfig.ICA is on and the dataset removes components
+  (ICARemove), the signals icaSignals names (all three by default) take
+  the ICA projection first, on the recording as stored: the removed
+  components' share is subtracted from every channel the model was
+  fitted on (prepareICA, icaProjection), and the local and the common
+  reference of those signals are taken over the cleaned channels.
   This is the implementation behind INTAN2MATLAB, which is a thin wrapper
   around it: option names, processing and outputs are the same.
 
@@ -2350,8 +2563,10 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
           (amplifier labels from labelField, in the column order of Y), origFs,
           invertedLines (the lines whose events are low runs), badChannels
           (the interpolation, see below), LFP/MUA/SPIKE sub-structs (Fs,
-          nSamples, reference: the common reference subtracted from that
-          signal, "none" | "car" | "cmr" | "wcar"; LFP also bpLoHi, NotchHz,
+          nSamples, reference: the reference subtracted from that
+          signal, "none" | "car" | "cmr", or with the local reference
+          first "local" (alone) or "local+car" / "local+cmr"; LFP also
+          bpLoHi, NotchHz,
           NotchBW and a text description of the filter applied; MUA also
           IntegrationHz and bpLoHi) for the requested types, AUX (Fs, nSamples, labels,
           units) when present, and importOptions (the options used, with
@@ -2364,13 +2579,13 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
           geometry column's weights over the kept columns, summing to 1;
           zero for a "columns" fill).
           INFO.reference: the common reference: mode ("none" | "car" |
-          "cmr" | "wcar"), channels (the recording channels it was taken
-          over, referenceChannels) and signals (the derived signals it was
+          "cmr"), channels (the recording channels it was taken over,
+          referenceChannels) and signals (the derived signals it was
           subtracted from). mode is "none", with no channels or signals,
-          when it was subtracted from none of them. With "wcar" it also
-          holds wcar: weightedCAR's INFO (the parameters, alpha and V per
-          sample, the weights per column) with Q the value used and QAuto
-          true when it was worked out (wcarOptions.Q NaN).
+          when it was subtracted from none of them. While the local
+          reference was subtracted (ArtifactConfig.LocalReference), it also
+          holds local: the LocalReferenceMap (reference, channels per
+          group), and mode is the common reference that followed it.
           INFO.artifacts: the artifactIntervals option, what was erased
           before any signal was derived: intervals ([k x 2] [tStart tEnd)
           seconds on the recording's continuous clock, merged; zeros(0,2)
@@ -2381,6 +2596,14 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
           removeLineNoise's settings as run (LineHz, Harmonics, WindowSec,
           MaxDeviationHz, Tracking, Gate, MinSNR) with the median
           frequency and SNR it found.
+          INFO.ica (only when a signal took the ICA projection; absent
+          otherwise, so the files of a run without it are as they were):
+          EphysDataset.icaRecord (method, key, remove, source, channels,
+          UR and AR, which rebuild the projection: a fitted channel's
+          cleaned value is x - (x(channels) * UR') * AR(row, :)', options,
+          varianceRemoved) plus signals, the signals that took it. Then
+          INFO.<type>.ica (true | false) says, per amplifier signal,
+          whether it did.
 
   Options
   -------
@@ -2414,9 +2637,11 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
                        other bad channel's interpolation; so are the
                        dataset's excludedChannels that the columns keep.
                        With a reference the automatic detection runs
-                       first, on the LFP as recorded (before the
+                       first, on the LFP as recorded (before ICA and the
                        reference, with the artifact periods erased), so
-                       the reference is taken without them.
+                       the reference is taken without them; without one,
+                       on the LFP as derived (after ICA when the LFP
+                       takes it).
     LFP_Fs             Hz  1000
     LFP_bpLoHi         [low high] Hz  [0 Inf]  LFP band limits. low = 0 means
                        no high-pass, high = Inf means no low-pass, so [0 Inf]
@@ -2459,35 +2684,36 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
                        passes the probe it sorts with (probeFor), the config's
                        default for a dataset without a probe of its own
     referenceSignals   string array  ["MUA" "SPIKE"]  the signals the
-                       dataset's common reference (ArtifactConfig.Reference;
-                       nothing for "none") is subtracted from, sample by
+                       dataset's reference (the local reference while
+                       ArtifactConfig.LocalReference is on, then
+                       ArtifactConfig.Reference; nothing for neither) is subtracted from, sample by
                        sample: any of "LFP", "MUA", "SPIKE" ([] = none, the
                        recording as stored, readChunkUV's Reference=false).
                        The reference is taken over every channel of the
                        recording, so with one all channels are read and
                        keepAmpChannels picks from them. Reported in
                        INFO.reference and INFO.<type>.reference
-    referenceMethod    "common" | "weighted"  "common"  what the
-                       referenceSignals take. "common": the dataset's
-                       ArtifactConfig.Reference, as above (for "wcar" the
-                       weighted CAR). "weighted": the adaptive weighted
-                       CAR (weightedCAR), each kept column minus its own
-                       Kalman-tracked share of the plain CAR over
-                       referenceChannels, even when ArtifactConfig.Reference
-                       is "none" (the ReferenceExclude suggestion then
-                       runs as for "car") or "car" / "cmr", which the
-                       sorting .bin, spike detection and the viewer then
-                       keep.
-    wcarOptions        struct  struct()  weightedCAR's options for the
-                       weighted CAR: any of Order, Alpha1k, DriftPerSec, Q,
-                       HighpassHz, Estimate, W0, P0, over the dataset's
-                       ArtifactConfig.ReferenceWCAR (missing ones take
-                       those, then weightedCAR's defaults). Q NaN =
-                       automatic: the median over the reference channels
-                       of (1.4826 * MAD(z_i - CAR))^2, the residual
-                       high-passed at HighpassHz (MAD over at most 2^22
-                       evenly spaced samples), the paper's q = E[s_i^2]
-                       for the plain-CAR residual
+    icaSignals         string array  ["LFP" "MUA" "SPIKE"]  the signals
+                       that take the ICA projection (ArtifactConfig.ICA,
+                       the components ICARemove names; prepareICA fits
+                       the model once and keeps it), before the local
+                       and the common reference: any of "LFP", "MUA",
+                       "SPIKE" ([] = none). Nothing is done, and nothing
+                       recorded, while ICA is off, ICARemove is empty or
+                       no signal derived is listed; a dataset ICA cannot
+                       be applied to (icaProblems: components not
+                       reviewed, a model they were not chosen on, a
+                       choice made by hand that a refit voided) is an
+                       error (EphysDataset:ICA:Problems), before the
+                       read and before any fit. The projection
+                       spans every fitted channel, so with it all
+                       channels are read and keepAmpChannels picks
+                       from them; a channel the
+                       model was not fitted on passes through unchanged.
+                       A signal that takes the reference but not ICA,
+                       next to one that takes ICA, costs a second read
+                       of the recording (see Order). Reported in
+                       INFO.ica and INFO.<type>.ica
     artifactIntervals  [k x 2] seconds  zeros(0,2)  artifact periods
                        (EphysDataset.artifactIntervals: recording-relative,
                        half-open) erased in the amplifier data before any
@@ -2503,13 +2729,14 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
                        that keeps them off the artifact's skirt: 1 ms
                        less the padding the detection added
                        (ArtifactConfig.PadMs), none when that is 1 ms or
-                       more. The weighted CAR tracks its weights through
-                       the recording as recorded, the periods included,
-                       and the periods are erased after it.
+                       more.
     lineNoise          struct  struct()  mains interference removed, before
-                       the reference and so from every signal and from the
-                       reference itself: removeLineNoise on the amplifier
-                       data, the artifact periods left out of its fits.
+                       ICA and the reference and so from every signal and
+                       from the reference itself: removeLineNoise on the
+                       amplifier data as read (on both reads when the
+                       recording is read twice), the artifact periods
+                       left out of its fits. The ICA model was fitted on
+                       the recording with its line noise.
                        Fields (all optional): Enabled (false by default),
                        Hz (the nominal line frequency, 60), Harmonics
                        (1:3), and removeLineNoise's WindowSec,
@@ -2555,26 +2782,32 @@ Source: [pipeline/@EphysDataset/deriveSignals.m](https://github.com/dstolz/ephys
   keepAmpChannels every channel is read, so the kept columns are copied
   out of the whole recording once. A SPIKE band taken as recorded next to
   a referenced signal cannot overwrite the amplifier data, so it costs one
-  more copy of the recording. The weighted CAR works in place too, one
-  column at a time; its gains ([Order x nSamples] double) are held whole.
+  more copy of the recording.
+  ICA adds the removed components' time courses ([nSamples x r] double,
+  r components) from the read until the kept columns are cleaned, in
+  place; a second read (see Order) holds the signals derived from the
+  first while it reads.
 
-  Weighted CAR and artifact periods: the weights are tracked through the
-  recording before the periods are erased, so a large artifact can leave
-  a weight transient that outlasts its erased period by the adaptation
-  time (longer for smaller DriftPerSec). When the signals taken as recorded
-  are derived first and the periods erased in them, the samples of the
-  periods are kept (they are small) and put back before the weighted CAR,
-  so the weights see the recording whole, as when every signal takes the
-  reference.
+  Order: for each signal, the read (as stored) -> line-noise removal
+  (lineNoise) -> ICA (icaSignals) -> the local reference -> the common
+  reference (referenceSignals) -> the artifact periods erased -> the
+  signal's own filters and resampling. A signal is so in one of four
+  states: as recorded, ICA only, ICA and the reference, or the reference
+  only. The first three are reached in place on one read, in that order.
+  The fourth cannot follow ICA in place (adding the removed share back
+  would not be exact in single precision), so next to a signal that
+  takes ICA the recording is read a second time for it (the same read,
+  the line noise removed again) and it is derived from that read as
+  without ICA; the progress names that read. Without such a pair the
+  recording is read once, as without ICA.
 
   Requires the Signal Processing Toolbox (BUTTER, FILTFILT, RESAMPLE);
-  automatic bad-channel detection also needs MAD, and the weighted CAR
-  MAD and PRCTILE (Statistics and Machine Learning Toolbox); the weighted
-  CAR runs its columns on a thread pool when the Parallel Computing
-  Toolbox is there.
+  automatic bad-channel detection also needs MAD (Statistics and Machine
+  Learning Toolbox).
 
   See also INTAN2MATLAB, EphysDataset.toMat, EphysDataset.readData,
-  EphysDataset.channelLayout, EphysDataset.filterContinuous, weightedCAR.
+  EphysDataset.channelLayout, EphysDataset.filterContinuous,
+  EphysDataset.prepareICA, icaProjection.
 ```
 
 </details>
@@ -2730,6 +2963,13 @@ The fields of an ArtifactConfig that decide
 ```text
   which periods the automatic detection finds: all but the fill
   (Fill, NoiseBandHz, NoiseSeed), which says how they are erased.
+  LocalReference only while it is on, so the settings (and the
+  hashes of them) of a configuration without it stay as they were;
+  the map itself is in the reference record (referenceInfo).
+  Never ICA: the projection a detection read through is in the
+  reference record (referenceInfo's ica, its model key and the
+  components removed), and the settings of a configuration
+  without ICA stay as they were.
 ```
 
 </details>
@@ -3255,7 +3495,14 @@ Source: [pipeline/@EphysDataset/excludedChannels.m](https://github.com/dstolz/ep
   [CH, BAD] = ds.excludedChannels() also returns the BadChannels in force
   (none while ExcludeBadChannels is off).
 
-  See also EphysDataset.prepareBadChannels, EphysDataset.referenceChannels.
+  While ArtifactConfig.LocalReference is on, the channels the local
+  reference makes all zeros (localReferenceZeroed: a reference channel in
+  its own group) are bad channels in force too, in CH and BAD, whatever
+  ExcludeBadChannels says: every step leaves them out as it does the bad
+  channels.
+
+  See also EphysDataset.prepareBadChannels, EphysDataset.referenceChannels,
+  EphysDataset.localReferenceZeroed.
 ```
 
 </details>
@@ -3342,10 +3589,12 @@ Source: [pipeline/@EphysDataset/exportNWB.m](https://github.com/dstolz/ephys_ana
     general             session_description, session_start_time (the
                         recording's start in Metadata.TimeZone),
                         session_id = Name, the subject, experimenter, lab
-                        and institution (Metadata), notes = the dataset's
-                        tags (a JSON array; the keywords stay the config's)
-                        and the provenance as JSON, source_script = the
-                        code version
+                        and institution (Metadata), notes = JSON with the
+                        dataset's tags (an array), its variables (an object
+                        with a field per variable: label, value, units,
+                        description, created, updated; DatasetVariables)
+                        and the provenance (the keywords stay the config's),
+                        source_script = the code version
 
   One clock. The digital inputs count rows (t = row/Fs) while signals and
   spikes put row r at (r-1)/Fs. NWB holds one clock, so every trial and
@@ -3555,6 +3804,153 @@ True when a registered reader claims Folder: the recording is there.
   metadata comes from them (refreshMetadata), but nothing that
   reads the recording can run. The readers are asked once per
   ReaderOptions.
+```
+
+</details>
+
+##### EphysDataset.icaCompactRecord
+
+```matlab
+c = icaCompactRecord(rec)
+```
+
+An ICA record (icaRecord) without UR, AR and the measures.
+
+<details><summary>Help text</summary>
+
+```text
+  C = EphysDataset.icaCompactRecord(REC): enabled and, while
+  REC is enabled, method, key, and remove and channels as
+  compact lists (formatChannelList). What the manifest's
+  records and the caches' fingerprints keep: the key names
+  the model, so key and remove name the projection. Not the
+  choice's source (the manifest's ica block has it): marking
+  the same components "manual" changes no output.
+```
+
+</details>
+
+##### EphysDataset.icaHash
+
+```matlab
+h = icaHash(obj)
+```
+
+A hash of the ICA choice as the dataset holds it: "" when there is none.
+
+<details><summary>Help text</summary>
+
+```text
+  H = ds.icaHash() is "" while ArtifactConfig.ICA.Enabled is
+  off or ICARemove is empty; else optionsHash of ICAModelKey
+  and ICARemove. A pure query of the properties: it fits
+  nothing, settles nothing and writes nothing, so it names the
+  projection the reads take only once prepareICA has settled
+  the choice (it voids a choice made on another model and
+  suggests under Selection "auto"); call prepareICA first
+  where that matters.
+```
+
+</details>
+
+##### EphysDataset.icaOn
+
+```matlab
+tf = icaOn(obj)
+```
+
+ArtifactConfig.ICA.Enabled: true when every denoised read takes the ICA projection (applyICA).
+
+##### EphysDataset.icaProblems
+
+```matlab
+p = icaProblems(obj)
+```
+
+Why a run cannot take the ICA denoising of this dataset as it stands.
+
+Source: [pipeline/@EphysDataset/icaProblems.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/icaProblems.m)
+
+<details><summary>Help text</summary>
+
+```text
+  P = ds.icaProblems() returns a sentence per problem (a string row; none
+  when a run may go on, and none while ArtifactConfig.ICA.Enabled is off,
+  the recording is not there or an ICA option is out of its range, which
+  EphysPipelineConfig.validate reports and prepareICA refuses,
+  EphysDataset.validateICA):
+    - the model is neither held nor cached and the reader cannot read a
+      window of the recording, which the fit needs;
+    - the components were chosen on another model than the one a run
+      takes (ICAModelKey not "" and not the key of the model held or
+      cached): a run voids the choice (prepareICA). When the model must
+      be fitted its key is not known before the fit (it is made from the
+      model, see prepareICA), so this is not reported then: the entry
+      points that write call requireICA again after prepareICA, which
+      catches a voided choice. With Selection "auto" a voided
+      suggestion is made again, so only a choice made by hand (source
+      "manual", or components set without a source) counts;
+    - with Selection "auto", a choice made by hand that a refit voided
+      (ICARemove empty, ICARemoveSource "", ICAModelKey the old model's):
+      it is not replaced by a suggestion, so a person must choose again;
+    - Selection "manual" and no components chosen (ICARemoveSource ""
+      and ICARemove empty, or a choice that is void as above): review
+      them first;
+    - ICARemove names a component the model does not have.
+  Nothing is fitted, nothing is loaded into ICAState and the choice is
+  not changed: when no model is held, only the small variables
+  fingerprint, key and nComponents of <Name>_ica.mat are read (the whole
+  state of a file written without them). The channels are the dataset's
+  as they stand: a run settles the bad channels first.
+
+  The pipeline's plan and run check stop on these; toBin, detectSpikes,
+  artifactIntervals and deriveSignals refuse to run on them
+  (EphysDataset:ICA:Problems), before and after prepareICA.
+
+  See also EphysDataset.prepareICA, EphysDataset.applyICA,
+  EphysDataset.localReferenceProblems.
+```
+
+</details>
+
+##### EphysDataset.icaRecord
+
+```matlab
+r = icaRecord(obj)
+```
+
+The ICA projection the denoised reads take, for provenance.
+
+Source: [pipeline/@EphysDataset/icaRecord.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/icaRecord.m)
+
+<details><summary>Help text</summary>
+
+```text
+  R = ds.icaRecord() is struct('enabled', false) while
+  ArtifactConfig.ICA.Enabled is off. Otherwise (prepareICA first, which
+  may fit the model and settles the choice) a struct with
+    enabled          true
+    method           the model's method ("picard" | "rica")
+    key              the model's key (ICAModelKey)
+    remove           the components removed (ICARemove; none: the reads
+                     are as without ICA)
+    source           where the choice came from (ICARemoveSource)
+    channels         the recording channels fitted (1-based), the columns
+                     of UR and the rows of AR
+    UR, AR           U(remove, :) [r x nGood] and A(:, remove) [nGood x r]
+                     (icaProjection): channels(j) of a read X takes
+                     X(:, channels) - (X(:, channels) * UR') * AR', so a
+                     file holding the record rebuilds the projection
+    options          the ICA options (ArtifactConfig.ICA)
+    varianceRemoved  [1 x nGood] each fitted channel's share of the fit
+                     sample's variance the removed components carry (the
+                     model's channelShare; NaN for a model without it)
+  referenceInfo carries it (so toBin's sidecar and spikesToMat's file);
+  the manifest's records keep its compact form (icaCompactRecord: no UR,
+  AR), as the fingerprints of the caches do.
+
+  See also EphysDataset.prepareICA, EphysDataset.icaHash,
+  EphysDataset.referenceInfo, icaProjection.
 ```
 
 </details>
@@ -3803,6 +4199,9 @@ Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys
   Processing.sorting (settleSortRun) once the run is "done" - at once for a
   blocking run that exits cleanly, for a background run by whoever next
   writes the dataset's manifest after it. A run that fails records nothing.
+  The record is stamped at launch (LabCapture.launchStamp: its event_id,
+  started_at, the person who launched it and the code), so the computer
+  that settles the run records it under that id, for the lab database.
   The sort lock (RunLock) taken by runKilosort gets the run's status file,
   so another session sees the run is going, and is released when a
   blocking run ends.
@@ -3824,6 +4223,135 @@ Source: [pipeline/@EphysDataset/launchSorting.m](https://github.com/dstolz/ephys
 ```
 
 LabelField / LineNames, falling back to TrialConfig ("" / []).
+
+##### EphysDataset.localReferenceOn
+
+```matlab
+tf = localReferenceOn(obj)
+```
+
+ArtifactConfig.LocalReference: true when every referenced read subtracts LocalReferenceMap first.
+
+##### EphysDataset.localReferenceProblems
+
+```matlab
+[p, notes] = localReferenceProblems(obj, opts)
+```
+
+Why the local reference cannot be used as it stands.
+
+Source: [pipeline/@EphysDataset/localReferenceProblems.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/localReferenceProblems.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ProbeFile` | `(1,1) string` | `""` |  |
+| `Map` |  | `NaN` | NaN: the dataset's own LocalReferenceMap |
+
+<details><summary>Help text</summary>
+
+```text
+  [P, NOTES] = ds.localReferenceProblems() checks LocalReferenceMap,
+  whether or not ArtifactConfig.LocalReference is on, and returns a
+  sentence per problem in P (a string row; none when the map can be
+  used):
+    - no group is assigned;
+    - a channel or reference past the recording's channel count;
+    - a reference channel that is excluded (Probe tab) or bad (while
+      Leave out bad channels is on): it would carry its fault onto its
+      whole group;
+    - the map was drawn on another probe than the dataset's own
+      (LocalReferenceProbe and ProbeFile name different files);
+    - a channel on the probe (its site connected) and not left out of
+      every step that is in no group: every shank must have a reference.
+      The channels are named with their shank (kcoords).
+  NOTES (a string row) says what could not be checked: without a
+  readable probe, whether every channel on it is in a group.
+
+  [P, NOTES] = ds.localReferenceProblems(ProbeFile=F) checks against
+  probe F (the one the pipeline resolves for a dataset without its own,
+  EphysPipeline.resolveProbe). By default: ProbeFile, else
+  LocalReferenceProbe.
+
+  [P, NOTES] = ds.localReferenceProblems(Map=M) checks the map M (a
+  draft, as LocalReferenceMap holds them) in place of the dataset's own,
+  as drawn on the probe checked against: LocalReferenceDialog shows
+  what a run would say of the map before it is saved.
+
+  prepareReference calls it while LocalReference is on, and a run stops
+  on the first problem (EphysDataset:LocalReference:Problems). The
+  Artifacts tab and LocalReferenceDialog show the problems.
+
+  See also EphysDataset.applyLocalReference, EphysDataset.prepareReference,
+  EphysDataset.channelLayout.
+```
+
+</details>
+
+##### EphysDataset.localReferenceRecord
+
+```matlab
+G = localReferenceRecord(M)
+```
+
+A local reference map as the manifest gives it.
+
+<details><summary>Help text</summary>
+
+```text
+  G = EphysDataset.localReferenceRecord(M): a cell row (a JSON
+  list, also of one; [] for none), one struct per group with the
+  reference channel and its channels as a compact list
+  (formatChannelList).
+```
+
+</details>
+
+##### EphysDataset.localReferenceText
+
+```matlab
+s = localReferenceText(M)
+```
+
+A local reference map as one line of text: "2: 1-2; 3: 3-4".
+
+<details><summary>Help text</summary>
+
+```text
+  S = EphysDataset.localReferenceText(M): each group as its
+  reference channel, a colon and its channels as a compact
+  list (formatChannelList), the groups separated by
+  semicolons; "" for no map. parseLocalReferenceText reads it
+  back. The config keeps the probes' default maps so
+  (Reference.LocalDefaultMaps).
+```
+
+</details>
+
+##### EphysDataset.localReferenceZeroed
+
+```matlab
+ch = localReferenceZeroed(obj)
+```
+
+The channels the local reference makes all zeros.
+
+Source: [pipeline/@EphysDataset/localReferenceZeroed.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/localReferenceZeroed.m)
+
+<details><summary>Help text</summary>
+
+```text
+  CH = ds.localReferenceZeroed() returns, 1-based and sorted, the
+  reference channels of LocalReferenceMap that are in their own group:
+  referenced to themselves, they hold zeros after applyLocalReference.
+  While ArtifactConfig.LocalReference is off it returns none.
+  excludedChannels counts them as bad channels in force, so every step
+  leaves them out: the common reference, artifact detection, sorting,
+  spike detection and the derived signals.
+
+  See also EphysDataset.applyLocalReference, EphysDataset.excludedChannels.
+```
+
+</details>
 
 ##### EphysDataset.manifestFile
 
@@ -4143,7 +4671,8 @@ Source: [pipeline/@EphysDataset/noiseLevels.m](https://github.com/dstolz/ephys_a
     FilterOrder    (1,1) double          (default 4)
     Reference      (1,1) logical  measure the common-referenced signal
                    (default true: what readChunkUV returns, the signal the
-                   fill sits in); false measures the recording as stored
+                   fill sits in, ICA-denoised first while ArtifactConfig.ICA
+                   is on); false measures the recording as stored
                    (suggestReferenceExclude)
     MaxChunks      (1,1) double  read at most this many chunks, spread evenly
                    over the recording (default Inf: every chunk)
@@ -4179,6 +4708,53 @@ Fill missing fields from the defaults.
   saved before a field such as RmsWindowMs was added) by merging
   the given struct onto defaultArtifactConfig; unknown extra
   fields are dropped.
+```
+
+</details>
+
+##### EphysDataset.normalizeICA
+
+```matlab
+c = normalizeICA(c)
+```
+
+The ICA options (ArtifactConfig.ICA) filled from defaultICA.
+
+<details><summary>Help text</summary>
+
+```text
+  C = EphysDataset.normalizeICA(C): field by field, so a
+  partial struct keeps the defaults (unknown fields are
+  dropped); Enabled as logical and Method, Device and
+  Selection as strings when they convert. Nothing is refused here, as for
+  the other ArtifactConfig settings (an invalid value is
+  refused where it is used): validateICA checks the values,
+  and prepareICA and icaProblems call it.
+```
+
+</details>
+
+##### EphysDataset.normalizeLocalReferenceMap
+
+```matlab
+M = normalizeLocalReferenceMap(M)
+```
+
+A local reference map in its one form, or an error.
+
+<details><summary>Help text</summary>
+
+```text
+  M = EphysDataset.normalizeLocalReferenceMap(M): a struct array
+  (or a cell array of scalar structs) with fields reference and
+  channels, returned as a 1 x k struct array of exactly those
+  fields: reference a positive whole number, channels a sorted
+  row of distinct positive whole numbers, at least one. Groups
+  are sorted by their first channel. A channel in two groups,
+  or two groups with one reference channel, is an error
+  (EphysDataset:LocalReference:Bad): each channel takes one
+  reference, and one channel's groups are one group. [] or an
+  empty struct is no map.
 ```
 
 </details>
@@ -4422,6 +4998,45 @@ Source: [pipeline/@EphysDataset/parseLineNames.m](https://github.com/dstolz/ephy
 
 </details>
 
+##### EphysDataset.parseLocalReferenceRecord
+
+```matlab
+M = parseLocalReferenceRecord(G)
+```
+
+The map a manifest's local_reference.groups holds (localReferenceRecord's inverse).
+
+<details><summary>Help text</summary>
+
+```text
+  jsondecode gives a struct array, a cell array (fields that
+  differ) or [] for none; a value that is not a valid map is an
+  error (EphysDataset:LocalReference:Bad).
+```
+
+</details>
+
+##### EphysDataset.parseLocalReferenceText
+
+```matlab
+M = parseLocalReferenceText(s)
+```
+
+The map a line of text gives (localReferenceText's inverse).
+
+<details><summary>Help text</summary>
+
+```text
+  M = EphysDataset.parseLocalReferenceText("17: 1-16; 40: 33-48"):
+  groups separated by semicolons, each a reference channel, a
+  colon and its channels (numbers and ranges, separated by
+  commas or spaces: parseChannelList). "" is no map. Text that
+  is not of that form, or not a valid map, is an error
+  (EphysDataset:LocalReference:Bad).
+```
+
+</details>
+
 ##### EphysDataset.pathKey
 
 ```matlab
@@ -4536,19 +5151,176 @@ Source: [pipeline/@EphysDataset/prepareBadChannels.m](https://github.com/dstolz/
 
 </details>
 
+##### EphysDataset.prepareICA
+
+```matlab
+st = prepareICA(obj, opts)
+```
+
+The ICA model of the recording, fitted once and kept, and the components' choice settled.
+
+Source: [pipeline/@EphysDataset/prepareICA.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/prepareICA.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Refresh` | `(1,1) logical` | `false` |  |
+| `Cache` | `(1,1) logical` | `true` |  |
+| `ProgressFcn` |  | `[]` |  |
+| `Model` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  ST = ds.prepareICA() readies the ICA denoising for the reads when
+  ArtifactConfig.ICA.Enabled is on, and returns its state; ST is [] while
+  it is off. readChunkUV and readWindowUV take the projection it gives
+  (applyICA) out of the recording as stored, before the local and the
+  common reference, so every streaming consumer - artifact detection,
+  the noise levels of the fill, the sorting .bin, spike detection and
+  the app's views - reads the denoised signal. The streaming entry points
+  (toBin, artifactIntervals, analyzeArtifacts, noiseLevels, detectSpikes)
+  call it before any chunk is read, so a process-pool worker gets the
+  state with the dataset (ICAState) and never fits it again. analyzeArtifacts
+  and noiseLevels call it only while the reads may take
+  a projection (nothing chosen under Selection "manual" reads as without
+  ICA, so they fit nothing); the others stop on such a dataset first
+  (icaProblems).
+
+  The model (icaFit) is fitted on the channels every step keeps: all but
+  ExcludeChannels and the bad channels in force (excludedChannels; the
+  bad channels are settled first, prepareBadChannels). The others pass
+  through every read unchanged. The fit sample: segments of
+  ICA.FitSegmentSec seconds spread evenly over the recording, enough of
+  them for max(ICA.FitSamples, 30 x channels^2) rows (the whole
+  recording, but a last part shorter than a segment, when it is
+  shorter), each read as stored (the reader's readWindowUV) with
+  padding on both sides for the zero-phase high-pass at
+  ICA.FitHighpassHz (filterContinuous; the padding is where the filter's
+  memory of an edge has fallen to 1e-6) and trimmed back to the segment.
+  The rows inside the manual artifact periods (ManualArtifacts) are left
+  out of the fit (icaFit's Exclude) and used for its artifactRatio
+  measure. ICA.Tolerance is icaFit's Tolerance, the fit's convergence
+  threshold (NaN = the method's own); a fit that does not reach it is
+  the error icaFit:NotConverged. ICA.MaxIterations is icaFit's
+  MaxIterations, the most iterations the fit may take before it is that
+  error (NaN = the method's own). ICA.Device is icaFit's Device: "gpu"
+  runs picard's fit on the GPU when MATLAB has one it can use (else on
+  the CPU, with a warning); the model records where it ran
+  (options.Device). The sample must fit in memory: on Windows, its rows x
+  channels in double, with icaFit's working copies, are compared with
+  80% of the largest array MATLAB can make, and a sample that does not
+  fit is an error (EphysDataset:prepareICA:Memory) that names
+  ICA.FitSamples; it is never fitted on fewer rows than asked.
+
+  The state is kept in ds.ICAState and saved as
+  <outputFolder>/<Name>_ica.mat (variable icaState, with fingerprint, key
+  and nComponents beside it, which icaProblems reads without the model),
+  reused while its fingerprint matches: the reader, the recording files
+  (names, modified times), the sample count, rate and channel count, the
+  channels fitted, and ICA.Method, NumComponents, FitHighpassHz,
+  FitSegmentSec, FitSamples and Tolerance (EphysDataset.icaModelOptions;
+  Tolerance only when set, not NaN and not the method's own,
+  icaSolverDefaults: the method's own fits the same model as NaN, so
+  both keep the models fitted before the option existed, and their
+  keys). Not the manual
+  periods, MaxIterations, Device, Selection, LineHz or the Suggest_*
+  rules: changing those keeps the model (the measures icaSuggest reads
+  were taken at the LineHz of the fit; a fit stops where it converges,
+  so the iteration limit only decides whether a slow one fails; the CPU
+  and the GPU fit the same model up to rounding). ST.key names the
+  model itself: optionsHash of the fingerprint, how it was made ("fit" or
+  "given"), the channels fitted and U (a chain of optionsHash over U's
+  rows, so to jsonencode's digits). A model fitted again (a deleted
+  <Name>_ica.mat, Refresh, another machine or release) keeps its key, and
+  the choice made on it, only when it reproduces U; any other model has
+  another key and voids the choice (below).
+
+  The choice (ICARemove, ICARemoveSource, ICAModelKey: the key of the
+  model the choice was made on, "" while there is no choice) is settled
+  on every call, held state or not:
+    - a choice made on another model (ICAModelKey not "" and not ST.key)
+      is voided: ICARemove none, ICARemoveSource "", with the warning
+      EphysDataset:prepareICA:ChoiceVoided (components are numbered per
+      fit and do not carry from one model to another). ICAModelKey goes
+      back to "", except for a choice made by hand (source "manual", or
+      components set without a source) under Selection "auto": it keeps
+      the old key, which marks the dataset as waiting for a person. Such a
+      choice is never replaced by a suggestion: until components are
+      chosen again the reads take nothing out and icaProblems stops the
+      steps that write (toBin, detectSpikes, artifactIntervals,
+      deriveSignals);
+    - components set without a source (a script setting ICARemove) are
+      marked "manual";
+    - a choice ("manual" or "suggested") made before any model takes
+      ICAModelKey = ST.key;
+    - with ICA.Selection "auto", ICARemoveSource "" and ICAModelKey ""
+      (never chosen, or a voided suggestion), icaSuggest chooses (its
+      rules from the Suggest_* options), marked "suggested", ICAModelKey
+      ST.key.
+  The manifest is written when any of these changed something, as
+  prepareReference does for ReferenceExclude; never from a pool worker
+  (the entry points settle the choice on the client first). With
+  Selection "manual" a dataset whose components were never chosen reads
+  as without ICA (applyICA removes nothing) and a run stops on it
+  (icaProblems). To choose from a script: st = ds.prepareICA(); then
+  ds.ICARemove = [...]; ds.ICARemoveSource = "manual";
+  ds.ICAModelKey = st.key (the components of that model).
+
+  The ICA options are checked first (EphysDataset.validateICA: error
+  EphysDataset:ICA:Bad for a value out of its range).
+
+  Options
+    Refresh       false (default); true fits the model again
+    Cache         true (default): read and write <Name>_ica.mat
+    ProgressFcn   ProgressFcn(done, total, message) before each segment
+                  of the fit sample, before the fit, during it (icaFit's
+                  ProgressFcn: every Picard iteration, before each rica
+                  fit) and before the components are measured; it may
+                  throw to abort. done / total goes from 0 to 1 over the
+                  whole work, never back: reading the sample is its
+                  first quarter, the fit (usually far the longer) the
+                  rest. A ProgressFcn that takes a fourth argument gets
+                  INFO too: INFO.phase, "sample" (reading the fit
+                  sample) or "fit", and INFO.fraction, 0 to 1 within that
+                  phase (the progress dialog restarts its estimate of
+                  the time left at a new phase).
+    Model         a model to use in place of a fit ([] default): a
+                  struct with icaFit's fields, at least U [nComp x nGood]
+                  and A [nGood x nComp] for the channels the fit would
+                  take (a model fitted elsewhere, or a test's), finite.
+                  It is kept and cached as a fit is, under a key of its
+                  own (so a later call without Model reuses it from the
+                  cache, as a fit, until Refresh). Without icaFit's
+                  measures, Selection "auto" cannot suggest from it.
+
+  ST fields: icaFit's model (schema, method, options, Fs, nSamples,
+  nChannels, nComponents, rank, mean, U, A, converged, iterations,
+  measures, channelShare) plus key, fingerprint, inputs (the fingerprint
+  without the files' times, which a held state is compared with),
+  channels (the recording channels fitted, U's columns), fit (segments,
+  segmentSamples, samplesWanted, starts: each segment's first sample,
+  0-based, excludedIntervals: the manual periods left out, highpassHz),
+  seconds and created.
+
+  Needs a reader with random access (supportsRandomAccess) to fit
+  (EphysDataset:prepareICA:NoRandomAccess), the Signal Processing
+  Toolbox (BUTTER, FILTFILT) and what icaFit needs for ICA.Method.
+
+  See also icaFit, icaSuggest, icaProjection, EphysDataset.applyICA,
+  EphysDataset.icaProblems, EphysDataset.icaRecord.
+```
+
+</details>
+
 ##### EphysDataset.prepareReference
 
 ```matlab
-tf = prepareReference(obj, opts)
+tf = prepareReference(obj)
 ```
 
 Settle the channels of the common reference before a read.
 
 Source: [pipeline/@EphysDataset/prepareReference.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/prepareReference.m)
-
-| Name-value option | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `Mode` | `(1,1) string` | `""` | `mustBeMember(opts.Mode, ["" "none" "car" "cmr" "wcar"])` "" = ArtifactConfig.Reference |
 
 <details><summary>Help text</summary>
 
@@ -4558,17 +5330,10 @@ Source: [pipeline/@EphysDataset/prepareReference.m](https://github.com/dstolz/ep
   and by deriveSignals
   before it reads, so a reference is never taken over a channel list that
   changes mid-run or is worked out again on every parallel worker. When
-  ArtifactConfig.Reference is "car" / "cmr" / "wcar" (whose plain CAR is
-  taken over the same channels) and ReferenceExclude was never
-  set (ReferenceExcludeSource ""), it takes suggestReferenceExclude's
+  ArtifactConfig.Reference is "car" / "cmr" and ReferenceExclude was
+  never set (ReferenceExcludeSource ""), it takes suggestReferenceExclude's
   channels, marks them "suggested" and writes the manifest so the choice
   can be reviewed (Artifacts tab). TF is true when it did so.
-
-  TF = ds.prepareReference(Mode="car") settles them for that reference
-  whatever ArtifactConfig.Reference says (deriveSignals' weighted CAR,
-  which weighs the plain CAR, does so when the Reference is "none").
-  It settles the channels only: the weighted CAR's state is worked out
-  by prepareWCAR, which the streaming entry points call after it.
 
   A suggestion that would leave fewer than MinReferenceChannels (5)
   channels in the reference is not applied: it warns
@@ -4585,101 +5350,69 @@ Source: [pipeline/@EphysDataset/prepareReference.m](https://github.com/dstolz/ep
 
   It first settles the bad channels (prepareBadChannels), whatever the
   reference, so they are out of the reference and of every read's step.
+  A reference other than "none", "car" or "cmr" is an error
+  (EphysDataset:applyReference:BadMode) before anything is suggested;
+  for "wcar", the adaptive weighted CAR, it says that it was removed.
+
+  While ArtifactConfig.LocalReference is on, whatever the reference mode,
+  it then checks the local reference (localReferenceProblems) and stops
+  on a problem (EphysDataset:LocalReference:Problems): no reference
+  assigned, a shank of the probe without one, a reference channel that is
+  excluded or bad, or a map drawn on another probe. What it could not
+  check (no readable probe) it warns about
+  (EphysDataset:prepareReference:LocalNotChecked).
 
   See also EphysDataset.suggestReferenceExclude, EphysDataset.applyReference,
-  EphysDataset.prepareBadChannels.
+  EphysDataset.prepareBadChannels, EphysDataset.localReferenceProblems.
 ```
 
 </details>
 
-##### EphysDataset.prepareWCAR
+##### EphysDataset.probeOnChannels
 
 ```matlab
-st = prepareWCAR(obj, opts)
+[P, info] = probeOnChannels(P, channelNumbers)
 ```
 
-The streamed weighted CAR's state checkpoints, worked out once per recording.
+A probe with its sites matched to a recording's channels by hardware number.
 
-Source: [pipeline/@EphysDataset/prepareWCAR.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/prepareWCAR.m)
-
-| Name-value option | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `Refresh` | `(1,1) logical` | `false` |  |
-| `Cache` | `(1,1) logical` | `true` |  |
-| `ProgressFcn` |  | `[]` |  |
-| `WindowSamples` | `(1,1) double` | `NaN` |  |
+Source: [pipeline/@EphysDataset/probeOnChannels.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/probeOnChannels.m)
 
 <details><summary>Help text</summary>
 
 ```text
-  ST = ds.prepareWCAR() readies the adaptive weighted CAR (weightedCAR,
-  Khorasani et al. 2019) for the streamed reads when
-  ArtifactConfig.Reference is "wcar", and returns its state; ST is [] for
-  any other reference. readChunkUV and readWindowUV call it, so every
-  streaming consumer - artifact detection, the noise levels of the fill,
-  the sorting .bin, spike detection and the app's views - reads the
-  weighted-CAR referenced signal. The streaming entry points (toBin,
-  artifactIntervals, analyzeArtifacts, noiseLevels, detectSpikes) call
-  it before any chunk is read, so a process-pool worker gets the state
-  with the dataset and never works it out again.
+  [P, INFO] = EphysDataset.probeOnChannels(P, CHANNELNUMBERS) takes a
+  Kilosort4 probe (the decoded .json, or its file) and the recording's
+  0-based hardware channel numbers, one per channel in recording order
+  (EphysDataset.ChannelNumbers), and returns the probe with its chanMap
+  in the recording's .bin rows (0-based). A probe's chanMap values are
+  the hardware channel numbers of a full recording, which, for a full
+  recording, are its rows too: such a probe is returned as it is.
 
-  The weighted CAR is a Kalman filter that runs through the recording,
-  so a chunk read on its own needs the filter's state where the chunk
-  starts. prepareWCAR runs it once over the whole recording, in order,
-  and keeps that state every ST.grid samples (about 1 s): the covariance
-  P, every channel's predicted weights W and the high-passed common
-  average of the Order-1 samples before (NLag). A read then runs the
-  filter from the checkpoint at or before its first sample (wcarRows),
-  so it gives what one run over the whole recording gives, whatever the
-  chunks, the order they are read in or the workers that read them:
-    - the recursion is the same, sample for sample;
-    - the high-pass of the estimation inputs (HighpassHz, zero-phase) is
-      taken over the read padded by ST.pad samples on both sides, the
-      samples after which the filter's memory has fallen to 1e-12
-      (ln(1e-12) / ln of its largest pole radius: 23 s at 0.5 Hz,
-      whatever Fs), so it agrees with the whole-recording filter to
-      about 1e-12 of the signal's size, far below one ADC step. With
-      HighpassHz 0 there is no padding and the agreement is exact.
-  Every read costs its padding (a chunk is read with 2*pad more samples),
-  and the filter run from its checkpoint (up to one grid step).
+  A recording with channels disabled at acquisition (RHX lets a channel
+  be switched off) holds fewer channels than the probe has sites, and its
+  rows no longer match the chanMap values. When every hardware number is
+  a chanMap value and they are not just 0..n-1, each site is matched to
+  the row recording its hardware number: the sites of channels not
+  recorded are left out, as excluded channels are (every per-site field:
+  chanMap, xc, yc, kcoords and any other field with one value per site),
+  and n_chan is the recording's channel count. Otherwise (hardware
+  numbers outside the probe, or none) P is returned as it is.
 
-  The cost, once per recording: with ReferenceWCAR.Q NaN (automatic) a
-  first pass works out Q as deriveSignals does - the median over the
-  reference channels of (1.4826 * MAD)^2 of the plain-CAR residual,
-  high-passed at HighpassHz, over at most 2^22 evenly spaced samples
-  (those deriveSignals takes) - then a second pass runs the filter over
-  every channel (about 8 s per channel-hour at 30 kHz). The state is kept
-  in ds.WCARState and saved as <outputFolder>/<Name>_wcar.mat, reused
-  while its fingerprint matches: the reader, the recording files (names,
-  modified times), sample count, rate and channel count, the channels the
-  plain CAR is taken over (referenceChannels, settled first with
-  prepareReference), and the ReferenceWCAR options that decide the
-  state (all but Estimate, which only picks the weights subtracted).
+  INFO has:
+    remapped      true when the sites were matched by hardware number
+    missing       [1 x m] the chanMap values (hardware numbers) of the
+                  sites left out, ascending; empty when not remapped
+    probeChannel  [1 x n] each recording channel's chanMap value in the
+                  probe as given: its hardware number when remapped,
+                  else its row - 1. Two recordings on one probe share a
+                  channel where these agree
+                  (EphysPipelineApp.saveLocalReference uses it).
 
-  Options
-    Refresh       false (default); true works the state out again
-    Cache         true (default): read and write <Name>_wcar.mat
-    ProgressFcn   ProgressFcn(done, total, message) before each window of
-                  each pass; it may throw to abort
-    WindowSamples samples of a pass's window (default NaN: about 250 MB
-                  of double); rounded down to the checkpoint grid and at
-                  least twice the padding. A pass reads every sample once
-                  whatever it is (the padding before a window is the end
-                  of the last), and the state does not depend on it.
+  EphysDataset.recordedProbe calls it with a dataset's channels;
+  loadAnalysisSource with the manifest's (metadata.channel_numbers).
 
-  ST fields: schema, key, fingerprint, Fs, nSamples, nChannels, channels
-  (the reference channels), grid, pad, window (the samples of a pass's
-  window), options (Order, Alpha1k, DriftPerSec, HighpassHz, Estimate),
-  Q, QAuto, P [Order x Order x k], W [Order x nChannels x k], NLag
-  [Order-1 x k] (checkpoint j holds the state of 0-based sample
-  (j-1)*grid), seconds and created.
-
-  Needs a reader with random access (supportsRandomAccess), the Signal
-  Processing Toolbox (BUTTER, FILTFILT) and the Statistics and Machine
-  Learning Toolbox (MAD, PRCTILE).
-
-  See also weightedCAR, EphysDataset.readChunkUV, EphysDataset.deriveSignals,
-  EphysDataset.prepareReference.
+  See also EphysDataset.recordedProbe, EphysDataset.channelLayout, writeProbeMap.
 ```
 
 </details>
@@ -4778,16 +5511,23 @@ One streamPlan chunk as [nSamp x nChan] double microvolts.
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Reference` | `(1,1) logical` | `true` |  |
+| `Denoise` | `(1,:) logical` | `logical.empty(1, 0)` | `mustBeScalarOrEmpty` empty = Reference |
 
 <details><summary>Help text</summary>
 
 ```text
-  The reference of ArtifactConfig.Reference (CAR / CMR, see
-  applyReference; the weighted CAR "wcar", see prepareWCAR) is
-  subtracted, so every streaming consumer - the .bin, artifact
-  detection, noise levels, spike detection and the app's views
-  - sees the referenced signal.
+  The local reference (ArtifactConfig.LocalReference, see
+  applyLocalReference), then the reference of
+  ArtifactConfig.Reference (CAR / CMR, see applyReference) are
+  subtracted, so every streaming consumer - the .bin, artifact detection, noise
+  levels, spike detection and the app's views - sees the
+  referenced signal. While ArtifactConfig.ICA.Enabled is on, the
+  ICA components ICARemove are taken out of the recording as
+  stored first (applyICA), before both references.
   readChunkUV(CHUNK, Reference=false) returns it as recorded.
+  Denoise (default: the value of Reference) takes the ICA
+  projection on its own: Reference=false, Denoise=true is the
+  denoised recording without any reference.
 ```
 
 </details>
@@ -5201,11 +5941,14 @@ Bounded random-access read (readers that support it).
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Reference` | `(1,1) logical` | `true` |  |
+| `Denoise` | `(1,:) logical` | `logical.empty(1, 0)` | `mustBeScalarOrEmpty` empty = Reference |
 
 <details><summary>Help text</summary>
 
 ```text
-  Referenced as readChunkUV is; Reference=false skips it.
+  Denoised (applyICA) and referenced as readChunkUV is;
+  Reference=false skips both, and Denoise (default: the value
+  of Reference) sets the ICA projection on its own.
 ```
 
 </details>
@@ -5229,6 +5972,9 @@ Note in Processing.artifacts how the automatic artifact detection ran.
 | `File` | `(1,1) string` | `""` |  |
 | `Created` | `(1,1) string` | `string(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss'))` |  |
 | `RunId` | `(1,1) string` | `""` |  |
+| `StartedAt` | `(1,1) datetime` | `NaT` |  |
+| `Provenance` |  | `[]` |  |
+| `Capture` | `(1,1) logical` | `true` |  |
 
 <details><summary>Help text</summary>
 
@@ -5239,9 +5985,46 @@ Note in Processing.artifacts how the automatic artifact detection ran.
   the common reference the detection read through
   (referenceInfo). Options: File (the interval cache it is kept
   in, "" for none), Created (when it was found; default now),
-  RunId (the pipeline run). artifactIntervals calls it, and
+  RunId (the pipeline run), StartedAt (when the detection
+  started), Provenance (the writer's ephysProvenance) and
+  Capture (false for a detection read back from its cache:
+  no new file), for setProcessing. artifactIntervals calls it, and
   EphysPipeline.artifactIntervalsFor for a detection read
   from its cache.
+```
+
+</details>
+
+##### EphysDataset.recordedProbe
+
+```matlab
+[P, info] = recordedProbe(obj, P)
+```
+
+The probe as this recording's channels sit on it: sites matched by hardware number.
+
+Source: [pipeline/@EphysDataset/recordedProbe.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/recordedProbe.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `P` |  | *(required)* |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [P, INFO] = ds.recordedProbe(P) is EphysDataset.probeOnChannels(P,
+  ds.ChannelNumbers): P (a Kilosort4 probe, decoded or its file) with its
+  chanMap in this recording's .bin rows. A full recording gets P as it
+  is; a recording with channels disabled at acquisition gets the sites
+  of the channels it recorded, at their rows, the others left out. When
+  the hardware numbers are not known (none, or not one per channel),
+  P is returned as it is and INFO.probeChannel is 0..NumChannels-1.
+
+  channelLayout, the Local reference window, the probe assignment's
+  channel-count check and the sorters (runKilosort, runSpikeInterface: a
+  derived <probe>_recorded.json in the run folder) use it.
+
+  See also EphysDataset.probeOnChannels, EphysDataset.channelLayout.
 ```
 
 </details>
@@ -5296,6 +6079,13 @@ Source: [pipeline/@EphysDataset/referenceChannels.m](https://github.com/dstolz/e
   channels CH2 out (deriveSignals: the channels the Signals step lists as
   bad, which it replaces by interpolation).
 
+  While ArtifactConfig.LocalReference is on, only the channels of
+  LocalReferenceMap's groups count: the common reference is taken over
+  the locally referenced channels, and a channel in no group (a site
+  that is not connected, a channel off the probe), which keeps the
+  recording's own reference, stays out of the average (it is still
+  referenced).
+
   See also EphysDataset.applyReference.
 ```
 
@@ -5312,13 +6102,19 @@ The common reference the dataset's streamed reads subtract.
 <details><summary>Help text</summary>
 
 ```text
-  R = ds.referenceInfo(): mode ("none" | "car" | "cmr" | "wcar",
-  ArtifactConfig.Reference), channels (the 1-based channels it
-  is taken over, referenceChannels; none for "none") and, for
-  "wcar", wcar: the weighted CAR's options with Q (the value
-  used) and QAuto (true when it was worked out), from
-  prepareWCAR. What readChunkUV and readWindowUV subtract, so
-  what toBin's .bin and spikesToMat's detections carry.
+  R = ds.referenceInfo(): mode ("none" | "car" | "cmr",
+  ArtifactConfig.Reference) and channels (the 1-based channels
+  it is taken over, referenceChannels; none for "none"). While
+  ArtifactConfig.LocalReference is on, also
+  local: the LocalReferenceMap subtracted first (absent while it
+  is off, so the records of the other references stay as they
+  were). What readChunkUV and readWindowUV subtract, so what
+  toBin's .bin and spikesToMat's detections carry. While
+  ArtifactConfig.ICA.Enabled is on, also ica: the ICA
+  projection taken out before the references (icaRecord,
+  with UR and AR, so the file alone rebuilds it); absent while
+  it is off, so the records, the .bin's fingerprint and the
+  caches made without it stay as they were.
 ```
 
 </details>
@@ -5329,7 +6125,7 @@ The common reference the dataset's streamed reads subtract.
 mode = referenceMode(obj)
 ```
 
-ArtifactConfig.Reference: "none" \| "car" \| "cmr" \| "wcar".
+ArtifactConfig.Reference: "none" \| "car" \| "cmr".
 
 ##### EphysDataset.referenceRecord
 
@@ -5344,10 +6140,14 @@ A common reference as the manifest's processing block gives it.
 ```text
   R = EphysDataset.referenceRecord(REF), REF as referenceInfo or
   deriveSignals' INFO.reference: mode, channels as a compact
-  list (formatChannelList), signals when REF names them (the
-  derived signals it was subtracted from) and, for "wcar",
-  wcar: Order, Alpha1k, DriftPerSec, HighpassHz, Estimate, Q
-  (the value used) and QAuto (true when it was worked out).
+  list (formatChannelList) and signals when REF names them (the
+  derived signals it was subtracted from). When REF has local (the local reference subtracted first,
+  referenceInfo), local: its groups as localReferenceRecord
+  gives them. When REF has ica (the ICA projection taken out
+  first, icaRecord), ica: icaCompactRecord's (enabled, and
+  while it is enabled method, key, remove and channels as
+  compact lists; without UR and AR, which the outputs' own
+  files keep).
 ```
 
 </details>
@@ -5368,7 +6168,6 @@ Source: [pipeline/@EphysDataset/referenceTrace.m](https://github.com/dstolz/ephy
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `Mode` | `(1,1) string` | `""` | "" = ArtifactConfig.Reference |
 | `Exclude` | `(1,:) double` | `double.empty(1, 0)` |  |
 
 <details><summary>Help text</summary>
@@ -5381,14 +6180,6 @@ Source: [pipeline/@EphysDataset/referenceTrace.m](https://github.com/dstolz/ephy
   referenceChannels(). It is [] for "none" and for an empty X.
   deriveSignals computes it once and subtracts it from the signals that
   take it (referenceSignals) only.
-
-  R = ds.referenceTrace(X, Mode="car") takes that reference ("none" |
-  "car" | "cmr") whatever ArtifactConfig.Reference says: the weighted CAR
-  (weightedCAR; deriveSignals, prepareWCAR) weighs the plain CAR. The
-  weighted CAR itself is one trace per channel, and depends on where X
-  lies in the recording, so "wcar" is refused
-  (EphysDataset:applyReference:Positional): read it with readChunkUV or
-  readWindowUV.
 
   R = ds.referenceTrace(X, Exclude=CH) also leaves the recording channels
   CH out of the reference (referenceChannels(Exclude=CH)): deriveSignals
@@ -5535,6 +6326,7 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
 | `Wait` | `(1,1) logical` | `true` |  |
 | `Device` | `(1,1) string` | `""` |  |
 | `Launch` | `(1,1) logical` | `true` |  |
+| `BinWritten` | `(1,1) logical` | `false` |  |
 | `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
@@ -5549,10 +6341,11 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
   with EphysDataset:runKilosort:BadProbe before anything is written). This
   class never generates probe maps.
 
-  The probe's chanMap indexes .bin rows (0-based) directly: sites are not
-  matched to channels by their native number, so a recording with a
-  channel disabled at acquisition needs a probe that already accounts for
-  the gap.
+  The probe's chanMap indexes .bin rows (0-based). A recording with
+  channels disabled at acquisition has fewer rows than the probe has
+  sites: Kilosort4 then sorts with a derived <probe>_recorded.json in
+  the run folder whose sites are matched to the rows by hardware number,
+  the sites not recorded left out (EphysDataset.recordedProbe).
 
   RESULT = ds.runKilosort(opts) with name-value options:
     PythonExe      python executable path (default ds.PythonExe)
@@ -5606,6 +6399,17 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
                    ds.launchSorting(result) starts the run later
                    (EphysPipeline.runSorting waits for a free slot in
                    between).
+    BinWritten     (1,1) logical  ds.BinFile was written for this run
+                   already, by ds.writeSortBin (default false): it is
+                   not written again (EphysDataset:runKilosort:BinMissing
+                   when it is not there), and everything else is as
+                   without it. EphysPipeline.runSorting writes the .bin
+                   on a worker of the process pool that way, then
+                   writes the run's files here.
+
+  Writing the .bin (unless BinFile is given) is ds.writeSortBin: blanking
+  that would erase more than EphysDataset.MaxSilencedFraction of the
+  recording is refused (EphysDataset:runKilosort:MostlySilenced).
 
   Whether blocking or not, the generated run_ks4.py writes a small
   ks4_status.json (state "done" or "error") in the results dir on completion,
@@ -5614,9 +6418,9 @@ Source: [pipeline/@EphysDataset/runKilosort.m](https://github.com/dstolz/ephys_a
   background run (EphysDataset.sortRunState).
 
   The recording is referenced once: when the .bin carries a reference
-  (ArtifactConfig.Reference "car" / "cmr", or the weighted CAR "wcar",
-  which toBin subtracts; for a BinFile given, the reference its sidecar
-  records), settings.json sets do_CAR = false, so Kilosort4 does not
+  (ArtifactConfig.Reference "car" / "cmr", which toBin subtracts; for a
+  BinFile given, the reference its sidecar records, whatever it is but
+  "none"), settings.json sets do_CAR = false, so Kilosort4 does not
   subtract its own (the median across the probe's channels) on top of it,
   whatever ExtraSettings says. With Reference "none" Kilosort4's do_CAR is
   the one reference, as ExtraSettings leaves it (on by default).
@@ -5688,6 +6492,7 @@ Source: [pipeline/@EphysDataset/runSpikeInterface.m](https://github.com/dstolz/e
 | `Wait` | `(1,1) logical` | `true` |  |
 | `Device` | `(1,1) string` | `""` |  |
 | `Launch` | `(1,1) logical` | `true` |  |
+| `BinWritten` | `(1,1) logical` | `false` |  |
 | `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
 
 <details><summary>Help text</summary>
@@ -5704,7 +6509,9 @@ Source: [pipeline/@EphysDataset/runSpikeInterface.m](https://github.com/dstolz/e
   probe .json (probeMapProblems; refused with
   EphysDataset:runSpikeInterface:BadProbe before anything is written):
   run_si.py attaches it to the .bin, its chanMap indexing .bin rows, its
-  kcoords the shanks (channel groups).
+  kcoords the shanks (channel groups). A recording with channels disabled
+  at acquisition is sorted with a derived <probe>_recorded.json, as in
+  runKilosort (EphysDataset.recordedProbe).
 
   run_si.py writes phy files straight into the run folder, in the layout
   Kilosort4 leaves, so phy, readPhyUnits, the Review tab, the QC report
@@ -5722,10 +6529,9 @@ Source: [pipeline/@EphysDataset/runSpikeInterface.m](https://github.com/dstolz/e
   once the phy files are written.
 
   The recording is referenced once: when the .bin carries a reference
-  (ArtifactConfig.Reference "car" / "cmr", or the weighted CAR "wcar"; for
-  a BinFile given, the reference its sidecar records), run_si.py keeps the
-  sorter from
-  adding its own: a do_CAR / car parameter is set false, and the
+  (ArtifactConfig.Reference "car" / "cmr"; for a BinFile given, the
+  reference its sidecar records, whatever it is but "none"), run_si.py
+  keeps the sorter from adding its own: a do_CAR / car parameter is set false, and the
   common_reference call of SpikeInterface's internal sorters
   (spykingcircus2, tridesclous2, lupin, on 32 channels or more) leaves the
   recording as it is. With Reference "none" the sorter's own is the one.
@@ -5760,7 +6566,7 @@ Source: [pipeline/@EphysDataset/runSpikeInterface.m](https://github.com/dstolz/e
                    computer's cores)
     PythonExe, CondaEnv, ProbeFile, ExcludeChannels, BinFile,
     ArtifactIntervals, NChanBin, Fs, DryRun, Wait, Device, Launch,
-    Provenance     as for runKilosort; Device is passed on as --device
+    BinWritten, Provenance  as for runKilosort; Device is passed on as --device
                    and not used by the SpikeInterface sorters run here
     ResultsDir     run folder (default ds.sortRunDir(Sorter):
                    <output folder>\si_<sorter>)
@@ -5843,6 +6649,64 @@ Source: [pipeline/@EphysDataset/setArtifactAdjustment.m](https://github.com/dsto
 
 </details>
 
+##### EphysDataset.setProcessing
+
+```matlab
+r = setProcessing(obj, kind, r, opts)
+```
+
+Keep R as the record of how output KIND was made (Processing.(KIND)).
+
+Source: [pipeline/@EphysDataset/setProcessing.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/setProcessing.m)
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `kind` | `(1,1) string` | *(required)* | `mustBeMember(kind, ["artifacts" "bin" "sorting" "signals" "spikes" "behavior" "nwb"])` |
+| `r` | `(1,1) struct` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `StartedAt` | `(1,1) datetime` | `NaT` |  |
+| `Outputs` |  | `[]` |  |
+| `Inputs` |  | `[]` |  |
+| `Provenance` |  | `[]` |  |
+| `Capture` | `(1,1) logical` | `true` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  R = ds.setProcessing(KIND, R, Name=Value) is how every writer stores its
+  record (toBin, toMat, spikesToMat, behaviorToMat, exportNWB, the
+  artifact detection, a sort once it is done). KIND is a field of
+  Processing: artifacts, bin, sorting, signals, spikes, behavior or nwb.
+  Before R takes the place of the earlier record, LabCapture.processing
+  stamps it (event_id, created_at, started_at, performer, code_version)
+  and lists the files it wrote (outputs: path, bytes, mtime,
+  artifact_id, sha256 when known); when the lab database is turned on
+  here, it also writes the record to the outbox for the database
+  (labclient.Outbox). That never stops the writer: a failure there is a warning
+  (EphysDataset:setProcessing:Capture) and the record is kept as the
+  writer made it.
+
+  A record that is already Processing.(KIND) (the same event_id) is kept
+  as it is, and nothing is captured twice.
+
+  Options
+    StartedAt   when the step started (datetime; unzoned is read in the
+                lab's time zone)
+    Outputs     the files written (default: the record's file, files or
+                the files of its results folder)
+    Inputs      the files read (default: by KIND, LabCapture)
+    Provenance  the writer's ephysProvenance (code and machine)
+    Capture     false: stamp the record but write nothing to the outbox
+                (a record of files written earlier, e.g. a detection read
+                back from its cache)
+
+  See also LabCapture, labclient.Outbox, EphysDataset.processingRecord.
+```
+
+</details>
+
 ##### EphysDataset.setTrialPairing
 
 ```matlab
@@ -5872,6 +6736,9 @@ Source: [pipeline/@EphysDataset/setTrialPairing.m](https://github.com/dstolz/eph
   (TrialPairing) is written to the manifest under behavior.pairing, and
   later pairTrials calls reuse it while the session and the trial-line
   intervals match its fingerprint. ds.setTrialPairing([]) clears it.
+  The manifest holds this call's record even when another session saved
+  a different pairing since this object last read or wrote it; that
+  session's other edits stay (writeManifest).
 
   An existing <outputFolder>/<Name>_behavior.mat is rewritten with P
   (behaviorToMat) unless it already carries this record (status, cuts,
@@ -5892,6 +6759,40 @@ Source: [pipeline/@EphysDataset/setTrialPairing.m](https://github.com/dstolz/eph
 
   See also EphysDataset.pairTrials, EphysDataset.autoApproveTrialPairing,
   EphysDataset.behaviorToMat, pairEpsychTrials.
+```
+
+</details>
+
+##### EphysDataset.setVariables
+
+```matlab
+added = setVariables(obj, s, opts)
+```
+
+Make S the dataset's variables, logging each change in VariableHistory.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `s` |  | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Renamed` | `string` | `strings(0, 2)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  ADDED = ds.setVariables(S) takes the whole new set S (a
+  struct of entries, DatasetVariables.entry; struct() for
+  none): a name not there before is "created", one whose
+  label, value, units or description changed "updated", one
+  missing from S "removed" (DatasetVariables.update), each
+  with the time and the user. Renamed= ([k x 2] string: old
+  name, new name) logs a rename instead of a removal and a
+  creation. ADDED holds the history rows added (none when
+  nothing changed). The manifest is not written: call
+  writeManifest (writeManifestVariables does both). S is
+  checked whole first, and an error changes nothing.
 ```
 
 </details>
@@ -6222,8 +7123,10 @@ Source: [pipeline/@EphysDataset/spikesToMat.m](https://github.com/dstolz/ephys_a
                 threshold, noise and rate over time), channels (1-based
                 recording channels, in order), channelNames, reference
                 (the common reference detection ran on, as
-                EphysDataset.referenceInfo gives it: mode, channels, and
-                wcar for the weighted CAR) and detection (the options
+                EphysDataset.referenceInfo gives it: mode, channels,
+                and ica, the ICA projection
+                taken out first, while ArtifactConfig.ICA is on) and
+                detection (the options
                 used, artifactMode, the artifact intervals applied and
                 nRejectedArtifact per channel; with "erase" info.artifacts
                 says how many samples were erased; coincidence: the
@@ -6231,7 +7134,8 @@ Source: [pipeline/@EphysDataset/spikesToMat.m](https://github.com/dstolz/ephys_a
                 and a note when it could not run). info.coincidence says
                 what ran and found; with "tag", info.eventId and
                 info.primary number each event
-    conversion  provenance (tool, created, dataset, tags, sourceFolder, ...)
+    conversion  provenance (tool, created, dataset, tags, variables,
+               variableInfo, sourceFolder, ...)
 
   ds.Processing.spikes records how the detections were made (every option
   as run, the reference, the channels, the artifact handling) for the
@@ -6567,7 +7471,8 @@ Source: [pipeline/@EphysDataset/toBin.m](https://github.com/dstolz/ephys_analysi
                    sizes, the chunks, channel order, dtype, scale, offset,
                    write filter, the periods erased (listed, automatic
                    settings and bounds moved by hand; fill, noise band and seed) and the common
-                   reference; runKilosort sets it, so a second sort of the
+                   reference, with the ICA projection while ArtifactConfig.ICA
+                   is on (its model key and the components removed); runKilosort sets it, so a second sort of the
                    same data does not write the .bin again. A fill with a
                    new random draw each time (NoiseSeed NaN) is never reused.
 
@@ -6593,18 +7498,22 @@ Source: [pipeline/@EphysDataset/toBin.m](https://github.com/dstolz/ephys_analysi
   rmsWindowMs, mergeGapMs, minChannels, padMs, nBlanked and fraction and
   pctDuration of the samples written; nIntervals, the recording's, and
   channelCounts, one per written channel) and reference (struct: mode -
-  "none" | "car" | "cmr" | "wcar" - and channels, the 1-based channels the
-  common reference was taken over, see applyReference; for "wcar" also
-  wcar: the weighted CAR's options, its Q and whether it was automatic,
-  see prepareWCAR). runKilosort and runSpikeInterface read the mode from
+  "none" | "car" | "cmr" - and channels, the 1-based channels the
+  common reference was taken over, see applyReference; while
+  ArtifactConfig.ICA is on, ica: the ICA projection
+  taken out of the recording first, icaRecord). The ICA components must
+  be chosen first (EphysDataset:ICA:Problems, icaProblems).
+  runKilosort and runSpikeInterface read the mode from
   the sidecar, so a sorter adds no common reference of its own to a .bin
   that carries one. Writing ds.BinFile, ds.Processing.bin records how the
   .bin was made (every option as resolved, the reference, the artifact
   periods erased and the fill's noise levels) for the manifest's
   processing block.
 
-  GUARD: every file must have the same amplifier channel count as the first;
-  a flat int16 .bin cannot represent a mid-dataset channel-count change.
+  GUARD: every chunk must hold the amplifier channel count of the first; a
+  flat int16 .bin cannot represent a mid-dataset channel-count change. An
+  Intan recording whose files differ never gets here: its reader returns
+  the channels every file holds (IntanReader, DroppedChannels).
 
   See also MATRIX2KILOSORT, EphysDataset.matrixToBin, EphysDataset.filterContinuous,
   EphysDataset.noiseLevels, EphysDataset.blankArtifacts.
@@ -6628,6 +7537,7 @@ Source: [pipeline/@EphysDataset/toMat.m](https://github.com/dstolz/ephys_analysi
 | `SignalOptions` | `(1,1) struct` | `struct()` |  |
 | `MatVersion` | `(1,1) string` | `"-v7.3"` | `mustBeMember(opts.MatVersion, ["-v7.3", "-v7"])` |
 | `SeparateFiles` | `(1,1) logical` | `false` |  |
+| `Types` | `(1,:) string` | `string.empty(1, 0)` |  |
 | `Overwrite` | `(1,1) logical` | `false` |  |
 | `ProgressFcn` |  | `[]` |  |
 | `Provenance` |  | `[]` | ephysProvenance() of the run writing it ([] = made here) |
@@ -6649,7 +7559,11 @@ Source: [pipeline/@EphysDataset/toMat.m](https://github.com/dstolz/ephys_analysi
   Every file carries info.artifacts, the artifact periods erased before
   the signals were derived (SignalOptions.artifactIntervals; see
   deriveSignals), so whatever reads one signal knows which of its rows
-  they cover.
+  they cover. When a signal took the ICA projection (deriveSignals'
+  icaSignals, ArtifactConfig.ICA), every file carries info.ica (the
+  model's key, the components removed and the UR / AR that rebuild the
+  projection, and the signals that took it) and info.<TYPE>.ica; a run
+  without it writes neither.
   The events are the recording's digital lines plus the derived events
   of the behavior file marked InDataset (readDerivedEvents; deriveEvents),
   which info.derivedEvents lists; the behavior step keeps them up to date
@@ -6657,7 +7571,9 @@ Source: [pipeline/@EphysDataset/toMat.m](https://github.com/dstolz/ephys_analysi
   AUX (the accelerometer inputs) is written only when the recording has
   them: a requested AUX that is absent gets no _AUX file.
   ds.Processing.signals records how the signals were made (every option as
-  run, the reference and the signals it was subtracted from, the channels
+  run, the reference and the signals it was subtracted from, the ICA
+  projection when one was taken out (icaCompactRecord: method, key,
+  components, source, channels, plus the signals), the channels
   interpolated, the artifact periods erased) for the manifest's
   processing block.
 
@@ -6674,6 +7590,14 @@ Source: [pipeline/@EphysDataset/toMat.m](https://github.com/dstolz/ephys_analysi
                    <outputFolder()>/<Name>_extract.mat); the base name
                    of the per-type files when SeparateFiles
     SeparateFiles  false (default): one file; true: one file per signal
+    Types          with SeparateFiles, the signal types whose files are
+                   written (default: every type of dataTypeOut). The
+                   others are still derived, so every file written is
+                   the one a write of them all gives (the automatic bad
+                   channels, for one, come from the LFP); the Signals
+                   step writes only the files it replaces or misses
+                   (EphysPipeline.signalsDecision). Without
+                   SeparateFiles it is ignored.
     SignalOptions  struct of deriveSignals options (dataTypeOut, LFP_Fs,
                    keepAmpChannels, ...); omitted fields use its defaults
                    (labelField, lineNames and invertedLines: TrialConfig)
@@ -6716,6 +7640,33 @@ A DatasetTracker inventory of this dataset's artifacts.
   again (or dt.refresh) after writing new outputs.
 
   See also DATASETTRACKER, EphysDataset.toBin, EphysDataset.runKilosort.
+```
+
+</details>
+
+##### EphysDataset.translateLocalReferenceMap
+
+```matlab
+[M, lost] = translateLocalReferenceMap(M, fromChannels, toChannels)
+```
+
+A local reference map moved to another recording's channels.
+
+<details><summary>Help text</summary>
+
+```text
+  [M, LOST] = EphysDataset.translateLocalReferenceMap(M, FROM, TO):
+  M names channels (rows, 1-based) of a recording whose channel
+  c is the probe's chanMap value FROM(c); it is returned on the
+  rows of a recording whose channel c is TO(c) (each recording's
+  recordedProbe INFO.probeChannel: hardware numbers when
+  channels were disabled at acquisition). A channel TO does not
+  have is left out of its group; a group left with none is
+  dropped, and so is a group whose reference TO does not have:
+  its reference (as M names it) is in LOST. FROM shorter than
+  M's channels: those channels are not recorded (NaN).
+
+  See also EphysDataset.recordedProbe, EphysPipelineApp.saveLocalReference.
 ```
 
 </details>
@@ -6871,6 +7822,30 @@ Source: [pipeline/@EphysDataset/unitQualityOf.m](https://github.com/dstolz/ephys
 
 </details>
 
+##### EphysDataset.validateICA
+
+```matlab
+c = validateICA(c)
+```
+
+The ICA options (ArtifactConfig.ICA) normalized and checked.
+
+<details><summary>Help text</summary>
+
+```text
+  C = EphysDataset.validateICA(C): normalizeICA, then a value
+  out of its range is an error (EphysDataset:ICA:Bad): Enabled
+  true or false, Method "picard" or "rica", NumComponents NaN
+  or a whole number of 1 or more, FitHighpassHz 0 or more,
+  FitSegmentSec more than 0, FitSamples a whole number of 1 or
+  more, Tolerance NaN (the method's own) or more than 0,
+  MaxIterations NaN (the method's own) or a whole number of 1
+  or more, Device "cpu" or "gpu", Selection "manual" or "auto", LineHz
+  more than 0, each Suggest_* a number (NaN = rule off).
+```
+
+</details>
+
 ##### EphysDataset.writeExtractEvents
 
 ```matlab
@@ -6926,12 +7901,64 @@ Write/refresh this dataset's JSON manifest on disk.
   saved into it since this object last read or wrote it (its
   "updated" value and size differ from what the object noted)
   is read back first (mergeManifest): the editable state -
-  tags, manual periods, probe, exclusions, pairing, sorting
+  tags, variables (one by one; the history keeps the rows of
+  both), manual periods, probe, exclusions, pairing, sorting
   folder, the custom block (addToManifest), the records of how
   each output was made - is restored from the file, except
   what this object changed since, which stays and is saved.
   An object that has never read or written the file overwrites
-  it, but for the custom block.
+  it, but for the custom block and the variables.
+```
+
+</details>
+
+##### EphysDataset.writeSortBin
+
+```matlab
+rec = writeSortBin(obj, opts)
+```
+
+Write the .bin a sort reads, its artifact intervals blanked.
+
+Source: [pipeline/@EphysDataset/writeSortBin.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/@EphysDataset/writeSortBin.m)
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ArtifactIntervals` | `double` | `NaN` |  |
+| `Provenance` |  | `[]` |  |
+| `Caller` | `(1,1) string` | `"runKilosort"` |  |
+| `What` | `(1,1) string` | `"Kilosort4"` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  REC = ds.writeSortBin() is what runKilosort and runSpikeInterface do
+  before they write a run's files: the artifact intervals are checked
+  (blanking that would erase more than EphysDataset.MaxSilencedFraction
+  of the recording is refused), then toBin writes ds.BinFile (Reuse: a
+  .bin of these data and settings is kept). REC is ds.Processing.bin
+  afterwards, the record of how the .bin was made ([] when none).
+
+  Writing the .bin is most of the time a sort takes before it can start,
+  so it is a call of its own: EphysPipeline.runSorting runs it on a
+  worker of the process pool (parfeval) while the next dataset's
+  artifacts are found, then keeps REC in the dataset's Processing.bin
+  and calls runKilosort / runSpikeInterface with BinWritten=true, which
+  write the run's files only. The caller takes the sort lock (RunLock)
+  first, as runKilosort does.
+
+  Options
+    ArtifactIntervals  [k x 2] seconds to blank ([] = none; default NaN =
+                       ds.artifactIntervals(): manual + auto when enabled)
+    Provenance         ephysProvenance() of the run writing it ([] = made here)
+    Caller             the function named in the error identifier
+                       (EphysDataset:<Caller>:MostlySilenced; default
+                       "runKilosort")
+    What               the sorter named in the error message (default
+                       "Kilosort4")
+
+  See also EphysDataset.runKilosort, EphysDataset.runSpikeInterface,
+  EphysDataset.toBin, EphysPipeline.runSorting.
 ```
 
 </details>

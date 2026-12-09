@@ -1,10 +1,13 @@
-`PipelineDiagram` draws a pipeline config as a standalone HTML page, in two views: `overview`, how data flows through the steps, and `detail`, every parameter of every step as an `EphysPipeline` run would use it. It is a static class that reads a config (and, for the recording's details, a dataset) and returns HTML. The pipeline app's Diagram tab shows these pages, and a script can write them without the app. Each box names the app control behind it, which a click opens in the app and which is plain in a saved page. See [Drawing a config](Pipeline-Configs#drawing-a-config) and the [Diagram tab](Run-and-Flow-Tabs).
+`PipelineDiagram` draws a pipeline config as a standalone HTML page, in two views: `overview`, how data flows through the steps, and `detail`, every parameter of every step as an `EphysPipeline` run would use it. It is a static class that reads a config (and, for the recording's details, a dataset) and returns HTML. The pipeline app's Diagram tab shows these pages, and a script can write them without the app. Each box names the app control behind it, which a click opens in the app and which is plain in a saved page. In the detail view a **Leave out channels** box sits between the raw recording and the common reference: the channels every step leaves out (the dataset's bad channels while **Leave out bad channels** is ticked, and its Probe-tab exclusions). The overview names the bad channels left out on the recording's box. See [Drawing a config](Pipeline-Configs#drawing-a-config) and the [Diagram tab](Run-and-Flow-Tabs).
+
+A third view, `manifest`, draws what a dataset's manifest says was done, where the other two draw what a config would do: the inputs, a box per step with the files it wrote, at four levels of detail (`steps`, `outputs`, `settings`, `parameters`). It is the [manifest viewer](API-ManifestViewerApp)'s Flow chart tab.
 
 ```matlab
 cfg = EphysPipelineConfig.load("pipeline.json");
 html = PipelineDiagram.overview(cfg, []);                 % [] = no dataset; HideUnused=true leaves out what the config does not use
 writelines(html, "pipeline_overview.html");
 html = PipelineDiagram.detail(cfg, ds, Layout="steps");   % every parameter, for the dataset ds
+writelines(PipelineDiagram.manifest(ds), "flowchart.html");   % what was done to ds (also a manifest file or folder)
 ```
 
 ## Reference
@@ -45,6 +48,7 @@ html = PipelineDiagram.detail(cfg, ds, Layout="steps");   % every parameter, for
 
 | Method | Access | Description |
 | --- | --- | --- |
+| `L = channelsLeftOut(cfg, d)` | private folder | The channels every step leaves out, for the diagrams. |
 | `[units, detected, what] = figureUse(acfg)` | private folder | What the Analysis step's figures read, and a line on them (overview, detail). |
 | `s = gridCSS()` | private folder | The rules of a grid diagram's page: its legend, boxes, files, arrows and tracing. |
 | `h = gridEdgeSVG(e, nameOf)` | private folder | One arrow: its path with rounded corners, a head on its target and |
@@ -129,8 +133,13 @@ Source: [pipeline/@PipelineDiagram/detail.m](https://github.com/dstolz/ephys_ana
   (EphysPipelineApp.flowChartHTML), and works without the app.
 
   The detail view draws one tree from the raw
-  recording. The common reference (the Reference section) comes right under
-  it, drawn once: every step subtracts it once from its own read of the
+  recording. Under it, Leave out channels: the channels every step leaves
+  out (the dataset's bad channels while Artifacts.ExcludeBadChannels is
+  on, and its Probe-tab exclusions; EphysDataset.excludedChannels). The
+  ICA denoising (the ICA section, when it is on) and then the common
+  reference (the Reference section) come next, each drawn once. ICA is the
+  first thing every step takes out of the recording as stored, before
+  the local and the common reference: every step subtracts it once from its own read of the
   recording (the Signals it leaves out, such as the LFP, say so on their
   own branch). The tree then branches into Artifacts, Signals (LFP / MUA /
   SPIKE / AUX / digital events) and Spikes (threshold detection), and runs

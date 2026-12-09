@@ -61,7 +61,7 @@ In each root it lists every `*.mat` whose name is `Name` alone or `Name` followe
 | `extract` | `Y` + `info` | `conversion`, when present | `toMat` (the Signals step) |
 | `behavior` | `behavior` + `conversion` | `conversion` | `behaviorToMat` |
 | `nwb` | a `.nwb` whose `/general/notes` (JSON, read with `h5read`) has `tool` `"EphysDataset.exportNWB"` | the notes | `exportNWB` |
-| `manifest` | the file `<Name>_manifest.json` | — | `writeManifest` |
+| `manifest` | the file `<Name>_manifest.json`, under the roots or in the recording folder the files' provenance names (`sourceFolder`) | — | `writeManifest` |
 | `artifacts` | the file `<Name>_artifacts.json` | — | the pipeline's artifact cache |
 
 A file whose provenance has a non-empty `dataset` field naming a different dataset is skipped, which is what separates `SUBJ-ID-1255_260908_103949` from `SUBJ-ID-1255_260908_103949_b` in a shared folder. Built from a dataset, a file whose provenance `sourceFolder` is another recording's is skipped too (`EphysDataset.isOwnSource`: the dataset's `Folder`, or a folder ending with its `DatasetKey`, so the outputs of a project moved to another drive still count), so of two recordings with the same name (`mouse1/rec`, `mouse2/rec`) neither picks up the other's files. The skipped files are listed in `Foreign`. A file whose variables cannot be listed warns `DatasetOutputs:Unreadable` and is left out.
@@ -73,9 +73,11 @@ Two paths are resolved only when they are read, because they may not be files un
 - **`SortingDir`** — the dataset's `sortingResultsDir()` when it holds `params.py` or the dataset has a hand-picked `SortingDir` (source `dataset`), else the manifest's `sorting.results_dir` when that holds `params.py` or is recorded as `"manual"` (`manifest`), else the first root under which `EphysDataset.resolvePhyDir` finds a `params.py` (`discovered`). A hand-picked folder stays the path in effect even while it is not there, so a discovered sort never replaces it; reading `Units` then raises `DatasetOutputs:Missing` (`not found at <path>`).
 - **`BehaviorFile`** — the newest discovered `<Name>_behavior.mat` (`discovered`), else the dataset's `BehaviorFile` (`dataset`), else the manifest's `behavior.file` (`manifest`). Both kinds of file load into the same struct.
 
-`ManifestFile` is the dataset's own `<Folder>/<Name>_manifest.json` when it exists (`dataset`), else the newest one discovered.
+`ManifestFile` is the dataset's own `<Folder>/<Name>_manifest.json` when it exists (`dataset`), else the newest one discovered. The manifest holds the dataset's tags and [variables](API-DatasetVariables), and it lives beside the recording while the pipeline writes the outputs under `OutputRoot`. So `refresh()` also looks for `<Name>_manifest.json` in each recording folder the found files' provenance names: a folder of outputs opened alone has its tags and associations, as long as the recording folder is on this machine. A copy of the manifest in the output folder counts too, and the newer file wins.
 
-The scan is a snapshot: call `refresh()` after writing new outputs. Reading any path before the first scan triggers one automatically.
+With the [lab database](Lab-Database) on, a kind the roots hold nothing of is looked for in the folders the database names (where the pipeline's output transfer copied or moved it), when the manifest records the step that made it. `pathSource` is then `"database"`, and `databaseFiles()` lists what was found this way. The database is asked at most once a `refresh()`, for 2 s at most; a file found in the roots always wins. A file there whose size is not the one the database registered warns `DatasetOutputs:DatabaseSize`.
+
+The scan is a snapshot: call `refresh()` after writing new outputs. Reading any path before the first scan triggers one automatically. What was read from each file (its variable names and provenance) is kept on this machine in an index (`%LOCALAPPDATA%\ephys_analysis\output_index.mat`, or the file the environment variable `EPHYS_OUTPUT_INDEX_FILE` names), so a later scan opens only new or changed files.
 
 ## Paths in effect, and pinning them
 
@@ -96,7 +98,7 @@ out.SpikesFile = "E:\shared\SUBJ-ID-1255_260908_103949_spk.mat";
 out.SortingDir = "E:\curated\SUBJ-ID-1255_260908_103949";
 out.ExtractFiles  = ["D:\a\SUBJ-ID-1255_260908_103949_LFP.mat" ...
                      "D:\b\SUBJ-ID-1255_260908_103949_MUA.mat"];
-out.pathSource("spikes")   % "manual" | "discovered" | "dataset" | "manifest" | ""
+out.pathSource("spikes")   % "manual" | "discovered" | "dataset" | "manifest" | "database" | ""
 ```
 
 ## Loading
@@ -120,10 +122,22 @@ Each read loads from disk again unless `CacheData` is on. A kind with no file ra
 | `readUnits(Name=Value)` | `Units` with reader options (`Groups`, `IncludeNoise`, `Templates`, …) |
 | `[W, info] = readWaveforms(unitId, MaxSpikes=)` | at most `MaxSpikes` (100) of a sorted unit's spikes, picked at random (the same ones each time), on its peak channel, cut from the sorted `.bin` by `EphysDataset.readPhyWaveforms` (`W` is `[nt x nSpikes]`); kept with `CacheData`. Its errors pass through (`EphysDataset:readPhyWaveforms:NoDataFile` when the `.bin` is not there); `DatasetOutputs:NoUnit` for an unknown id |
 | `signalFile(type)` | the extract file holding a signal, `""` when none; a combined file's `info` is loaded once per path, size and modification time |
+| `[Y, fs] = resampled(signal, rate, cols)` | columns `cols` (`[]` = all) of a signal brought to `rate` Hz by `resampleSignal` (low-pass filtered first, zero phase); a rate at or above the one on file returns the columns as they are. With `CacheData` each column is kept once made |
+| `[Y, fs] = prepared(signal, cols, Rate=, Filter=)` | columns of a signal as an analysis reads them: brought to `Rate` first (`resampled`), then filtered by `Filter`, a [`SignalFilter`](API-SignalFilter) or a list of them applied in order, over the whole recording. With `CacheData` the filtered columns of the last `MaxFiltered` (6) filter chains are kept |
+| `probeFile()` | the probe `.json` of the manifest's `probe.file`; when no file is at that path (outputs copied to another machine), a file of the same name in the dataset's folder; `""` for none |
+| `[T, notes] = analysisFiles(Signals=, Spikes=, Sorting=, SortedData=, Probe=)` | the files the [analysis app](API-EphysFigGenApp) reads for this dataset, so a copy of just these runs it on another machine; `notes` says what is missing |
 | `inventory()` | one row per kind |
-| `refresh()`, `clearCache()` | re-scan; free cached data |
+| `refresh()` | re-scan |
+| `clearCache()`, `clearCache(kinds)` | free all cached data, or only those kinds (`"manifest"` after a tag edit, so the signals stay; a signal's kind drops its resampled and filtered columns too, `"sorting"` the waveforms) |
+| `cacheBytes(kinds)` | the bytes the cache holds (of `kinds`; all without) |
+| `v = remember(kind, id, fn)` | `fn()`'s value, kept with `CacheData` under `kind` and `id` (a value computed from the files, such as units with their quality metrics) |
+| `clearReads()` | start the read ledger `Reads` again |
 
 `kind` is one of `Kinds` (`extract`, `spikes`, `nwb`, `sorting`, `behavior`, `manifest`, `artifacts`) or one of `SignalTypes` (`LFP`, `MUA`, `SPIKE`, `AUX`); anything else errors `DatasetOutputs:Kind`. `inventory()` returns `Kind`, `Property`, `Path` (several joined with `"; "`), `Source`, `Exists`, `Bytes`, `Modified` and `NumCandidates`; `Bytes` and `Modified` stay `NaN` / `NaT` for `sorting`, which is a folder.
+
+`Reads` lists every file a load read since `clearReads()` (`path`, `bytes`, `mtime` as first read; for `readUnits` and `Units` the sort's result files, for `readWaveforms` the sorted data file), a read from the cache counted once; the manifest is left out. `EphysAnalysisRunner.run` clears it at each run and, with the [lab database](Lab-Database) on, records it as the run's inputs.
+
+The files the pipeline writes carry the dataset's tags and variables in their `conversion` struct (`tags`, `variables` as a struct of values, `variableInfo` as a table), so `out.Spikes.conversion.variables` holds them; see [File formats](File-Formats).
 
 Displaying the object shows the paths only. It never loads data.
 
@@ -168,11 +182,11 @@ end
 | `DatasetOutputs:Kind` | an unknown kind passed to `has`, `load` or `pathSource` |
 | `DatasetOutputs:SignalMissing` | `LFP` / `MUA` / `SPIKE` / `AUX` read from an extract that lacks it |
 | `DatasetOutputs:NoUnit` | `readWaveforms` with a unit id the sort does not have |
+| `DatasetOutputs:BadSignal`, `DatasetOutputs:BadColumns` | `resampled` or `prepared` with an unknown signal, or columns the signal does not have (`prepared` also passes `SignalFilter:Unusable` through) |
 | `DatasetOutputs:Unreadable` | *warning*: a file, its provenance, a combined extract's `info` or the manifest cannot be read |
+| `DatasetOutputs:DatabaseSize` | *warning*: a file found where the lab database says is not the size it registered |
 
 Reads that fail deeper down keep their own identifiers: `EphysDataset:unitIdentity:*` and `EphysDataset:readPhyUnits:*` from unit reading, `EphysDataset:readPhyWaveforms:*` from waveforms, `readEpsychSession:*` from an unreadable Epsych2 session.
-
-Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_DatasetOutputs.m).
 
 ## Reference
 
@@ -191,6 +205,7 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 | `Candidates` | `table` = `DatasetOutputs.emptyCandidates()` | SetAccess=protected | every file found |
 | `Foreign` | `(:,1) string` = `strings(0, 1)` | SetAccess=protected | files named like this dataset's whose provenance names another |
 | `LastRefreshed` | `datetime` = `NaT` | SetAccess=protected |  |
+| `Reads` | `table` = `table(strings(0, 1), zeros(0, 1), strings(0, 1), 'VariableNames', {'path', 'bytes', 'mtime'})` | SetAccess=protected | The files the loads read since clearReads (path, bytes, mtime as first read): the read ledger, a run's inputs for the lab database |
 | `ExtractFiles` |  | Dependent | derived-signal .mat file(s), newest first |
 | `SpikesFile` |  | Dependent | spikesToMat output |
 | `NWBFile` |  | Dependent | exportNWB output (&lt;Name&gt;.nwb) |
@@ -216,6 +231,16 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 | `Pinned` | = `struct('extract', string.empty(1,0), 'spikes', string.empty(1,0), 'nwb', string.empty(1,0), 'sorting', string.empty(1,0) …` | Access=private |  |
 | `Cache` | = `[]` | Access=private |  |
 | `InfoSignals` | = `[]` | Access=private | combined extract file -&gt; the signal types its info holds (signalFile) |
+| `Filtered` | `(1,:) string` = `strings(1, 0)` | Access=private | the filtered columns kept (prepared): their key bases, the least recently used first |
+| `ReadDirs` | `(1,:) string` = `strings(1, 0)` | Access=private | the sort folders the read ledger lists already (pathKey) |
+| `DbAsked` | `(1,:) string` = `strings(1, 0)` | Access=private | the kinds it was asked for |
+| `DbKnown` | `(1,1) logical` = `false` | Access=private | DbDirs and DbTable are its answer |
+| `DbDirs` | `(1,:) string` = `strings(1, 0)` | Access=private | the session's output folders it named, other than the roots |
+| `DbTable` | = `[]` | Access=private | its files there (LabLocator.sessionFiles) |
+| `DbFiles` | `(1,:) string` = `strings(1, 0)` | Access=private | the candidates found in DbDirs (pathKey) |
+| `DbFound` | `(1,:) string` = `strings(1, 0)` | Access=private | the same, as found |
+| `DbSortingDir` | `(1,1) string` = `""` | Access=private | the sort found in DbDirs |
+| `MaxFiltered` | = `6` | Constant | prepared keeps the filtered columns of this many filter chains (signal, rate, filters) at most |
 
 #### Constructor
 
@@ -227,16 +252,23 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 
 | Method | Description |
 | --- | --- |
-| [`[T, notes] = analysisFiles(obj, opts)`](#datasetoutputsanalysisfiles) | The files EphysAnalysisApp needs to analyze this dataset. |
-| [`clearCache(obj)`](#datasetoutputsclearcache) | Drop data kept by CacheData. |
+| [`adoptCache(obj, other, opts)`](#datasetoutputsadoptcache) | Take what OTHER (a DatasetOutputs of the same files) keeps in its cache, but the kinds Except. |
+| [`[T, notes] = analysisFiles(obj, opts)`](#datasetoutputsanalysisfiles) | The files EphysFigGenApp needs to analyze this dataset. |
+| [`n = cacheBytes(obj, kinds)`](#datasetoutputscachebytes) | The bytes CacheData holds (whos' count), of KINDS only when given. |
+| [`clearCache(obj, kinds)`](#datasetoutputsclearcache) | Drop data kept by CacheData: all of it, or only KINDS ("LFP", "spikes", "sorting", "manifest", ...). |
+| [`clearReads(obj)`](#datasetoutputsclearreads) | Start the read ledger again (EphysAnalysisRunner.run does at each run). |
+| [`f = databaseFiles(obj)`](#datasetoutputsdatabasefiles) | The files found in folders the lab database named since the last refresh (a sort: its folder; 1x0 for none). |
 | [`tf = has(obj, kind)`](#datasetoutputshas) | True when the file (or folder) for KIND exists. |
 | [`T = inventory(obj)`](#datasetoutputsinventory) | One row per kind: path in effect, its source and state. |
 | [`S = load(obj, kind, vars)`](#datasetoutputsload) | Load a kind's data, optionally only some variables. |
 | [`src = pathSource(obj, kind)`](#datasetoutputspathsource) | Where KIND's path comes from. |
+| [`[Y, fs] = prepared(obj, kind, cols, opts)`](#datasetoutputsprepared) | Columns of a signal as an analysis reads them: at a lower rate (anti-aliased) and filtered; with CacheData each column is kept once made. |
 | [`f = probeFile(obj)`](#datasetoutputsprobefile) | The probe .json this dataset was sorted with ("" when none is there). |
 | [`[units, info] = readUnits(obj, varargin)`](#datasetoutputsreadunits) | Sorted units from SortingDir with reader options. |
 | [`[W, info] = readWaveforms(obj, unitId, opts)`](#datasetoutputsreadwaveforms) | A sorted unit's spikes on its peak channel, cut from the sorted data. |
 | [`refresh(obj)`](#datasetoutputsrefresh) | Re-scan the search roots and clear any cached data. |
+| [`v = remember(obj, kind, id, fn)`](#datasetoutputsremember) | FN()'s value, kept with CacheData under KIND (a kind of data, so clearCache(KIND) drops it) and ID. |
+| [`[Y, fs] = resampled(obj, kind, rate, cols)`](#datasetoutputsresampled) | Columns of a signal at a lower rate, anti-aliased; with CacheData each column is kept once made. |
 | [`f = signalFile(obj, type)`](#datasetoutputssignalfile) | The extract file holding signal TYPE ("" when none). |
 
 #### Static methods
@@ -249,18 +281,31 @@ Tested by [`test_DatasetOutputs.m`](https://github.com/dstolz/ephys_analysis/blo
 
 | Method | Access | Description |
 | --- | --- | --- |
+| `tf = askDatabase(obj, kind)` | private | The files of KIND in the folders the lab database names for this dataset, added to Candidates; true when any was. |
+| `attachCache(obj, kept)` | Hidden | Put back what detachCache took out (what was cached meanwhile is dropped). |
+| `k = cacheKinds(keys)` | private, Static | The kind of data of each cache key: its first part ("LFP\|...", "spikes\|..."), a resampled or |
 | `kind = checkKind(kind)` | private, Static |  |
+| `checkSizes(~, files, F)` | private | Warn of each of FILES whose size is not the one the database registered for it (F: path, bytes). |
+| `[dirs, F] = databaseFolders(obj)` | private | The output folders of this dataset's session the lab database names, other than the roots; and its files there (LabLocator.sessionFiles). |
+| `kept = detachCache(obj)` | Hidden | Take the cache out (this object's cache is empty after), to put back with attachCache. |
 | `f = essentialSortFiles(d)` | private, Static | The files of sorting folder D the unit readers use (not the large feature files). |
+| `src = foundSource(obj, f)` | private | "database" when the files F were found in a folder the lab database named, else "discovered". |
 | `s = getFooter(obj)` | protected |  |
 | `groups = getPropertyGroups(obj)` | protected | Show paths only; data properties load files. |
 | `types = infoSignals(obj, file)` | private | Signal types the info of a combined extract FILE holds. |
+| `keepFiltered(obj, base)` | private | BASE (a filter chain's key base, prepared) is the one used last; the filtered columns of the chains past MaxFiltered are dropped. |
 | `m = manifestStruct(obj)` | private | The decoded manifest, or struct() (never errors). |
 | `missing(obj, kind)` | private |  |
 | `f = newest(obj, kind)` | private |  |
+| `noteRead(obj, kind, files)` | private | Add FILES, read for KIND, to the read ledger (once each; a sort: its result files). |
+| `tf = ownManifest(obj)` | private | True when the dataset's own manifest file is the one in effect: it is there, beside the recording. |
 | `tf = ownsProvenance(obj, p)` | private | False when provenance struct P names another |
 | `pin(obj, kind, f)` | private |  |
+| `resetDatabase(obj)` | private | Forget what the lab database said (refresh asks again when a kind is missing). |
 | `[f, src] = resolve(obj, kind)` | private | Path(s) in effect for KIND and where they came from. |
+| `[T, foreign, sources] = scanFolders(obj, roots, only)` | private | The files of this dataset in ROOTS (each searched as refresh does): candidates, foreign files, the recording folders they name. |
 | `f = sortedDataFile(d)` | private, Static | The binary sorting folder D's params.py names, or "" when it is not there. |
+| `step = stepOf(kind)` | private, Static | The processing record (the manifest's processing.&lt;step&gt;) that writes KIND's files ("" for the manifest). |
 
 #### Method details
 
@@ -320,7 +365,9 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
   built from a dataset - another recording folder (sourceFolder, see
   EphysDataset.isOwnSource), so of two recordings with the same name
   (mouse1/rec, mouse2/rec) neither picks up the other's files.
-  <Name>_manifest.json and <Name>_artifacts.json are found by name.
+  <Name>_manifest.json and <Name>_artifacts.json are found by name; the
+  manifest also in the recording folder the files' provenance names
+  (sourceFolder), so a folder of outputs alone has its tags.
   When several files of one kind exist, the newest wins; every
   candidate is listed in Candidates. A -v7.3 .mat is read for its
   HDF5 root group's names only (whos sizes every variable, ~10 times
@@ -339,6 +386,16 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
   <Name>_behavior.mat file; until one has been written it falls back to
   the associated Epsych2 session (the dataset's BehaviorFile, else the
   manifest's behavior.file), which loads into the same struct.
+
+  The lab database: with it on here (labclient.Settings), a kind the roots
+  hold nothing of, whose step the manifest records (it was made, and
+  has gone from here), is looked for in the output folders the
+  database names for the dataset's session (its session file's id;
+  LabLocator.sessionFiles), by the same rules: the name, the Foreign
+  checks. pathSource is then "database". A file there whose size is
+  not the one the database registered warns
+  (DatasetOutputs:DatabaseSize). The database is asked at most once a
+  refresh, for 2 s at most; while it does not answer, nothing is added.
 
   Manual paths
   ------------
@@ -367,9 +424,37 @@ Source: [pipeline/@DatasetOutputs/DatasetOutputs.m](https://github.com/dstolz/ep
     Manifest, Artifacts   the decoded JSON
   Reading a property whose file is missing raises DatasetOutputs:Missing;
   has(kind) checks first. load(kind, vars...) loads selected variables
-  only, readUnits(Name=Value) forwards unit-reading options, and
-  readWaveforms(unitId) cuts a sorted unit's spikes from the sorted data.
-  Set CacheData=true to keep loaded data in memory (clearCache frees it).
+  only, readUnits(Name=Value) forwards unit-reading options,
+  readWaveforms(unitId) cuts a sorted unit's spikes from the sorted
+  data, resampled(signal, rate, cols) brings a signal's columns to
+  a lower rate, anti-aliased (resampleSignal), and prepared(signal,
+  cols, Rate=, Filter=) also filters them (SignalFilter).
+  Set CacheData=true to keep loaded data in memory, resampled and
+  filtered columns too (clearCache frees it).
+
+  What CacheData keeps, by kind ("extract", "LFP", "MUA", "SPIKE",
+  "AUX", "spikes", "sorting", "behavior", "manifest", "artifacts",
+  "nwb"; a signal's resampled and filtered columns count as that
+  signal, a unit's waveforms as "sorting"):
+    clearCache(out)            drop all of it
+    clearCache(out, KINDS)     drop only those kinds (e.g. "manifest"
+                               after a tag edit, so the signals stay)
+    N = cacheBytes(out, KINDS) the bytes it holds (of KINDS; all
+                               without), as whos counts them
+    adoptCache(out, OTHER, Except=KINDS)   take what another
+                               DatasetOutputs of the same files keeps
+                               (a new scan of an unchanged dataset)
+    V = remember(out, KIND, ID, FN)   FN()'s value kept under KIND
+                               and ID (a value computed from the
+                               files, such as units with their
+                               quality metrics)
+
+  Reads, the read ledger: every file a load (or readUnits: the sort's
+  result files; readWaveforms: the sorted data file) read since
+  clearReads(out), with its size and time as
+  first read, cached reads included. EphysAnalysisRunner.run clears it
+  at each run and gives what it holds to the lab database as the
+  run's inputs (LabCapture.analysisRun). The manifest is left out.
 
   See also EphysDataset.outputs, EphysPipeline.outputsFor, DatasetTracker,
   EphysDataset.toMat, EphysDataset.spikesToMat, EphysDataset.behaviorToMat,
@@ -388,13 +473,40 @@ Constructor:
 
 </details>
 
+##### DatasetOutputs.adoptCache
+
+```matlab
+adoptCache(obj, other, opts)
+```
+
+Take what OTHER (a DatasetOutputs of the same files) keeps in its cache, but the kinds Except.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `other` | `(1,1) DatasetOutputs` | *(required)* |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Except` | `(1,:) string` | `string.empty(1, 0)` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  For a dataset scanned again with its files unchanged: the new
+  DatasetOutputs starts with the data the old one had loaded.
+  Entries are keyed by their files, so only those of the files
+  this one reads are ever found.
+```
+
+</details>
+
 ##### DatasetOutputs.analysisFiles
 
 ```matlab
 [T, notes] = analysisFiles(obj, opts)
 ```
 
-The files EphysAnalysisApp needs to analyze this dataset.
+The files EphysFigGenApp needs to analyze this dataset.
 
 | Name-value option | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -439,13 +551,55 @@ The files EphysAnalysisApp needs to analyze this dataset.
 
 </details>
 
+##### DatasetOutputs.cacheBytes
+
+```matlab
+n = cacheBytes(obj, kinds)
+```
+
+The bytes CacheData holds (whos' count), of KINDS only when given.
+
 ##### DatasetOutputs.clearCache
 
 ```matlab
-clearCache(obj)
+clearCache(obj, kinds)
 ```
 
-Drop data kept by CacheData.
+Drop data kept by CacheData: all of it, or only KINDS ("LFP", "spikes", "sorting", "manifest", ...).
+
+<details><summary>Help text</summary>
+
+```text
+  A signal's kind drops its resampled and filtered columns
+  too; "sorting" drops the units' waveforms too.
+```
+
+</details>
+
+##### DatasetOutputs.clearReads
+
+```matlab
+clearReads(obj)
+```
+
+Start the read ledger again (EphysAnalysisRunner.run does at each run).
+
+##### DatasetOutputs.databaseFiles
+
+```matlab
+f = databaseFiles(obj)
+```
+
+The files found in folders the lab database named since the last refresh (a sort: its folder; 1x0 for none).
+
+<details><summary>Help text</summary>
+
+```text
+  Asks nothing: it says what earlier lookups found (the run
+  record's fromDatabase).
+```
+
+</details>
 
 ##### DatasetOutputs.emptyCandidates
 
@@ -518,7 +672,53 @@ Where KIND's path comes from.
 
 ```text
   "manual" (pinned), "discovered" (refresh), "dataset" (the
-  EphysDataset's association), "manifest", or "" (none).
+  EphysDataset's association), "manifest", "database" (a folder
+  the lab database names; see the class help), or "" (none).
+```
+
+</details>
+
+##### DatasetOutputs.prepared
+
+```matlab
+[Y, fs] = prepared(obj, kind, cols, opts)
+```
+
+Columns of a signal as an analysis reads them: at a lower rate (anti-aliased) and filtered; with CacheData each column is kept once made.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `kind` | `(1,1) string` | *(required)* |  |
+| `cols` | `(1,:) double` | `[]` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Rate` | `double` | `[]` | `mustBeScalarOrEmpty, mustBePositive` |
+| `Filter` |  | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [Y, FS] = out.prepared(SIGNAL, COLS, Rate=R, Filter=F) is
+  columns COLS (1-based, [] = all) of SIGNAL ("LFP" | "MUA" |
+  "SPIKE" | "AUX"), the whole recording of each: brought to R
+  Hz first when R is below the rate on file (resampled:
+  resampleSignal's anti-aliasing, FS the rate reached; [] = the
+  rate on file), then filtered by F (SignalFilter: one filter
+  or a chain, applied in order at FS; its disabled filters
+  skipped). No filter enabled: resampled's columns (as they
+  are at the rate on file). Y is [nSamples x numel(COLS)] in
+  the signal's class.
+  With CacheData each filtered column is kept (by the signal's
+  files, R, the chain's SignalFilter.key and the column), so a
+  column read again with the same filters is not filtered
+  again; the columns of the MaxFiltered chains used last are
+  kept, an older chain's dropped (each new band tried in the
+  analysis app would keep a copy of the signal otherwise).
+  clearCache frees them with the rest.
+  Errors: DatasetOutputs:BadSignal, DatasetOutputs:BadColumns,
+  SignalFilter:Unusable (a cutoff at or above the Nyquist
+  frequency of FS, a recording too short for the filter).
 ```
 
 </details>
@@ -600,6 +800,61 @@ refresh(obj)
 ```
 
 Re-scan the search roots and clear any cached data.
+
+##### DatasetOutputs.remember
+
+```matlab
+v = remember(obj, kind, id, fn)
+```
+
+FN()'s value, kept with CacheData under KIND (a kind of data, so clearCache(KIND) drops it) and ID.
+
+<details><summary>Help text</summary>
+
+```text
+  V = out.remember("sorting", ID, FN) is FN() the first time and
+  the kept value after, while CacheData holds (FN() every time
+  without CacheData). ID names what FN computes from the files
+  (their paths and the options that change the value).
+```
+
+</details>
+
+##### DatasetOutputs.resampled
+
+```matlab
+[Y, fs] = resampled(obj, kind, rate, cols)
+```
+
+Columns of a signal at a lower rate, anti-aliased; with CacheData each column is kept once made.
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `kind` | `(1,1) string` | *(required)* |  |
+| `rate` | `(1,1) double` | *(required)* | `mustBePositive` |
+| `cols` | `(1,:) double` | `[]` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  [Y, FS] = out.resampled(SIGNAL, RATE, COLS) is columns COLS
+  (1-based, [] = all) of SIGNAL ("LFP" | "MUA" | "SPIKE" |
+  "AUX") brought to RATE Hz by resampleSignal: low-pass
+  filtered first (a linear-phase FIR, its delay taken out, so
+  nothing shifts in time), flat to 0.38 x FS, everything that
+  could fold into that band at least 60 dB down. Y is
+  [nSamples x numel(COLS)] in the signal's class, row k at
+  (k-1)/FS; FS is the rate reached (FsIn*p/q: RATE for the
+  usual pairs). RATE at or above the rate on file returns the
+  columns as they are, at that rate.
+  With CacheData each column is kept once resampled (by the
+  signal's files, RATE and the column), so a column read
+  again (another panel, another redraw) is not filtered
+  again; clearCache frees them with the rest.
+  Errors: DatasetOutputs:BadSignal, DatasetOutputs:BadColumns.
+```
+
+</details>
 
 ##### DatasetOutputs.signalFile
 

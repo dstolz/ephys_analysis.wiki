@@ -25,6 +25,7 @@ need a look here.
 | **Prefetch ticked** | reads and caches the digital lines of every ticked dataset that has a trial source ([Prefetching many datasets](#prefetching-many-datasets)) |
 | **Reset cuts** | shows the pairing without cuts: every trial with every interval in order. It writes nothing: the recorded cuts stay in the manifest until **Approve pairing** or **Mark unreviewed** |
 | **Approve pairing** / **Mark unreviewed** | `setTrialPairing(P, "approved" / "unreviewed")`: saves the shown cuts in the manifest, and rewrites an existing `<Name>_behavior.mat` with them (the status bar says so). Without that file, run the behavior step or press **Write behavior .mat** |
+| **Approve, next** | approves like **Approve pairing**, then makes active the next dataset in the Dataset box (the ticked datasets, or all when none is ticked) that has a trial source and no approved pairing, and loads it. The search starts after the approved dataset and wraps around; when none is left, the approved dataset stays shown and the status bar says so |
 | **Write behavior .mat** | `behaviorToMat(Pairing=P)` now, without running the step |
 | **Trial source to workspace** | loads the trial source into the base workspace: the associated Epsych2 session file as saved (`Data`, `Info`) as `epsych_<Name>`, or a TDT block's epoc stores (`TDTReader.readEpocs`, one element per store) as `epocs_<Name>`; an alert and the status bar give the variable's name. A variable of that name is replaced |
 | **Behavior to workspace** | loads the `behavior` struct of `<Name>_behavior.mat` (trials with the pairing columns, `info`, `meta`, `pairing`, ...) into the base workspace as `behavior_<Name>`, the same way. The file must exist: run the behavior step or press **Write behavior .mat** first |
@@ -82,12 +83,15 @@ line you [name](#naming-digital-lines) `InTrial`). The rule
   flagged, and the warning names them, because they are usually what has to
   be cut.
 - **Timestamp check.** Equal counts do not prove the order right. When the
-  session has its computer timestamps, the time between the ends of
-  consecutive trials by the computer clock is compared with the time between
-  their paired intervals' ends, and the first trial where they disagree by
-  more than half a second (or 5% of the usual gap) is named in a warning: a
-  stray pulse on the line plus a missing last pulse give equal counts but
-  pair every later trial with the wrong interval. The tab's spinners cut only
+  session has its computer timestamps, each trial's must fall after the end
+  of its paired interval and before the next trial's interval begins, since
+  Epsych2 logs a trial once it is over and only then starts the next. The
+  timestamp can be seconds late (a hit's reward, a busy computer), which is
+  fine. The first trial whose timestamp cannot fit its interval, by the
+  clock offset the trials before it agree on (to within half a second), is
+  named in a warning: a stray pulse on the line plus a missing last pulse
+  give equal counts but pair every later trial with the wrong interval, and
+  a cut at the wrong end pairs every trial with its neighbor's. The tab's spinners cut only
   from the start or the end; to remove one pulse from the middle, drop it in
   a script, for example
   `P = ds.pairTrials(Cuts=struct('trials', [0 1], 'intervals', [0 0], 'drop', 41)); ds.setTrialPairing(P, "approved")`

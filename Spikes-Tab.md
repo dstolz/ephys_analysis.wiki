@@ -77,5 +77,15 @@ detection boundaries, so no event is lost or counted twice at a join.
   tagged and still counted in Events), to tune the threshold before a run. It writes
   nothing, and neither rejects nor erases the artifact periods, whatever
   *Artifact periods* says. The preview's thresholds are always its window's own; with *the
-  whole recording* its label says so.
+  whole recording* its label says so. With [ICA denoising](Artifacts-Tab#ica-components)
+  on, it reads the recording with the dataset's chosen components taken
+  out, as the step does. A model missing for the ICA settings in force is
+  fitted first, under a progress bar (*Spikes preview: ICA model*) whose
+  **Cancel** keeps nothing and previews nothing; a model already kept is
+  read back without one. When a run would stop on the dataset's ICA (its
+  components never reviewed with *By hand*, or a choice voided because the
+  model was fitted again after an ICA setting changed), an alert says why,
+  the label says *Not previewed*, and nothing is previewed. An open ICA
+  components window on the model this fit replaced is closed, its unsaved
+  ticks dropped, and the status line says so.
 - **Run this step** runs `EphysPipeline.runSpikeDetection`.

@@ -28,7 +28,7 @@ What lands where, seen from the app: [Output files](Output-Files).
 - [Favorites (`<Name>_favorites.json`)](#favorites-name_favoritesjson)
 - [Notes (`<Name>_notes.json`)](#notes-name_notesjson)
 - [Events cache (`<Name>_events.mat`)](#events-cache-name_eventsmat)
-- [Weighted CAR state (`<Name>_wcar.mat`)](#weighted-car-state-name_wcarmat)
+- [ICA model (`<Name>_ica.mat`)](#ica-model-name_icamat)
 - [Signal envelope (`<Name>_envelope_<what>.dat`)](#signal-envelope-name_envelope_whatdat)
 - [Kilosort4 probe JSON](#kilosort4-probe-json)
 - [Kilosort4 probe parameters (`<probe>.ks4.json`)](#kilosort4-probe-parameters-probeks4json)
@@ -54,6 +54,8 @@ What lands where, seen from the app: [Output files](Output-Files).
 - [Unit mapping CSV](#unit-mapping-csv)
 - [Run and sort locks (`<Name>_run.lock.json`, `<Name>_sort.lock.json`)](#run-and-sort-locks-name_runlockjson-name_sortlockjson)
 - [`sorting_record.json`](#sorting_recordjson)
+- [Lab database bundle (`caraslabdb-bundle/1`)](#lab-database-bundle-caraslabdb-bundle1)
+- [Lab database session file (`<Name>_labdb.json`)](#lab-database-session-file-name_labdbjson)
 
 <!-- /toc -->
 
@@ -72,6 +74,7 @@ What lands where, seen from the app: [Output files](Output-Files).
 ├─ session_manifest.json                where the Copy tab copied the session from (copySessions)
 ├─ session_copy_robocopy.log            the copy engine's robocopy log
 ├─ <Name>_manifest.json                 dataset manifest (writeManifest)
+├─ <Name>_labdb.json                    the session's id for the lab database (LabCapture; only when it is used)
 └─ <Name>_cleanup.json                  what Clean up removed, how and where to (runLocalCleanup)
 
 <outputFolder>/                         = Folder, or OutputDir, or <OutputRoot>/<Name>
@@ -83,9 +86,11 @@ What lands where, seen from the app: [Output files](Output-Files).
 ├─ <Name>_spikes.mat                    detected spikes (spikesToMat; the Spikes step)
 ├─ <Name>_behavior.mat                  Epsych2 session data, the only copy (behaviorToMat; the behavior step)
 ├─ <Name>_events.mat                    digital-input events cache (digitalEvents; trial pairing)
-├─ <Name>_wcar.mat                      weighted CAR state cache (prepareWCAR; Reference.Mode "wcar")
+├─ <Name>_ica.mat                       ICA model, a record of the components the manifest's ica block numbers
+│                                       (prepareICA; ICA.Enabled)
 ├─ <Name>_envelope_<what>.dat           min / max envelope of one signal for the Visualize tab (EphysTraceEnvelope):
-│                                       <what> recording, recording_car / _cmr / _wcar, bin, LFP, MUA, SPIKE or AUX
+│                                       <what> recording[_ica][_local][_car / _cmr], bin, LFP, MUA, SPIKE or AUX;
+│                                       components: the ICA components' activity, for the Artifacts tab's strip
 ├─ <Name>.nwb, <Name>_nwbinspector.json NWB export and its nwbinspector findings (exportNWB; the Export step)
 ├─ analysis/                            analysis figures (an analysis config's default Export.Folder)
 ├─ <Name>.bin + <Name>.json             EphysDataset.toBin (the Sorting step); <Name>_ks4.bin + <Name>_ks4.json
@@ -397,7 +402,10 @@ run).
 `EpsychRoot`, `RecordingRoots` (one or more roots of recording folders),
 `DestRoot`, `MaxLeadMin`, `MaxLagMin`, `MarginSec`, `MinDurationMin`,
 `Verify`, `IfExists`, `IncludeUnpaired`, `EveryMin`, `LookBackDays`,
-`QuietMin` and `RunWhen`. Saving fills in `Start` (the first run), `Code`
+`QuietMin`, `RunWhen`, and the precompute after copying: `Precompute` (the
+steps, `SessionPrecompute.Steps`; none by default), `PrecomputeConfig` (the
+pipeline config file it uses), `PrecomputeMaxMin` (no step started after this
+many minutes, default 120) and `PrecomputeParallel`. Saving fills in `Start` (the first run), `Code`
 (the pipeline folder the task runs), `Matlab` (the MATLAB it starts), `Saved`
 and `SavedBy`. It is written as `schedule.json.new` and renamed once Windows
 has accepted the task. A single subject or root comes back from JSON as a
@@ -415,6 +423,8 @@ again when it ends:
 | `Days` | the first and last day searched, `yyyy-MM-dd` |
 | `Errors` | what stopped a subject or the whole run (a destination or source that is not there) |
 | `Sessions` | one entry per session found: `Subject`, `Session` (its folder name), `DestDir`, `Status` (one of `CopySchedule.Statuses`), `Message` |
+| `Precompute` | with `Precompute` steps: one entry per dataset precomputed (`SessionPrecompute.run`'s table): `Session` (the session folder), `Dataset`, `Pairing`, `ICA`, `Artifacts`, `Envelope` (`computed`, `ready`, `skipped`, `waiting`, `failed`, `not reached`, or `""` for a step not asked for) and `Message` |
+| `PrecomputeError` | why the precompute could not run at all (its config is not there, say); `""` otherwise. It does not make the run `failed` |
 
 A `last_run.json` that still says `running` after the task has stopped
 belongs to a run that was killed; `matlab.log` has MATLAB's own output of
@@ -444,10 +454,12 @@ Schema `intan-dataset-manifest/2` (`null` where a value is `NaN`):
   "reader":           "intan" | "binary" | "openephys",
   "updated":          <"yyyy-MM-dd HH:mm:ss">,
   "metadata": {
-    "fs": <Hz>, "num_channels": <n>, "duration_s": <s>, "num_files": <n>,
+    "fs": <Hz>, "num_channels": <n>, "channel_numbers": [<0-based hardware number per channel>],
+    "duration_s": <s>, "num_files": <n>,
     "acq_date": <"yyyy-MM-dd HH:mm:ss" or "">, "files": [<file names>],
     "per_file": [{"name": <file>, "samples": <n>, "num_gaps": <n or null>, "gap_before": <samples or null>}, ...],
-    "gaps":     [{"file": <file>, "row": <first row after the jump>, "samples": <missing (+) or back (-)>}, ...]
+    "gaps":     [{"file": <file>, "row": <first row after the jump>, "samples": <missing (+) or back (-)>}, ...],
+    "dropped_channels": [{"native": <native name>, "name": <custom name>, "file": <first file that differs>, "row": <its first row>}, ...]
   },
   "probe": {
     "file": <probe .json path or "">, "exists": <bool>, "num_channels": <n>, "num_shanks": <n>,
@@ -455,13 +467,28 @@ Schema `intan-dataset-manifest/2` (`null` where a value is `NaN`):
   },
   "exclude_channels": <compact list, e.g. "5,17-18", or "">,
   "tags":             [<lowercase strings>],        the user's tags on the dataset, [] when none
+  "variables": {                                     the user's variables, {} when none
+    <name>: { "label": <string>, "value": <number or string>, "units": <string or "">,
+              "description": <string or "">, "created": <"yyyy-MM-dd HH:mm:ss">,
+              "updated": <"yyyy-MM-dd HH:mm:ss"> }, ... },
+  "variable_history": [                              when each variable changed, oldest first, [] when none
+    { "time": <"yyyy-MM-dd HH:mm:ss">, "action": "created" | "updated" | "renamed" | "removed",
+      "name": <name>, "previous_name": <the name before a rename, else "">,
+      "changed": [<"name" | "label" | "value" | "units" | "description">, ...], "user": <string> }, ... ],
   "reference_exclude": { "channels": <compact list or "">,   left out of the common reference
                          "source": "" | "suggested" | "manual" },
+  "local_reference": { "enabled": <bool>,               Reference.Local: subtracted before the common reference
+                       "probe": <probe file it was picked on, or "">,
+                       "groups": [ { "reference": <channel>,              subtracted, as recorded,
+                                     "channels": <compact list> }, ... ] },   from these channels; [] when none
   "bad_channels": { "enabled": <bool>,                  Artifacts.ExcludeBadChannels
                     "channels": <compact list or "">,   the dataset's bad channels
                     "source": "" | "suggested" | "manual",
                     "low": <x median>, "high": <x median>,   the noise band that suggests them
                     "excluded": <compact list or ""> },      every channel the steps leave out
+  "ica": { "remove": <compact list or "">,              ICA components taken out of every read (ICA.Enabled)
+           "source": "" | "suggested" | "manual",
+           "model": <key of the model they were chosen on, or ""> },   only once one of them is set
   "manual_artifacts": [[<t0>, <t1>], ...],          seconds, recording-relative
   "artifact_adjustments": [[<det0>, <det1>, <t0>, <t1>], ...],   detected artifacts moved by hand, seconds
   "artifacts": {
@@ -477,7 +504,8 @@ Schema `intan-dataset-manifest/2` (`null` where a value is `NaN`):
   "bin":      { "file": <BinFile path>, "exists": <true|false> },
   "processing": {          how each output was made: every record is [] until written, else
                            { <file>, "created", "run_id", "options": { every option as run },
-                             "options_hash", ..., "exists" }
+                             "options_hash", ..., "event_id", "created_at", "started_at",
+                             "performer", "code_version", "outputs": [...], "exists" }
     "artifacts": { "file" (the interval cache, when kept), "options": <the detector settings>,
                    "reference": <ref>, "channels": <compact list detected on>, "detected": <n>, "detected_s": <s> },
     "bin":       { "file", "options": <toBin's>, "reference": <ref>, "filter": "none" | "<type> <cutoff> Hz, order <n>",
@@ -485,11 +513,14 @@ Schema `intan-dataset-manifest/2` (`null` where a value is `NaN`):
                    "sigma": [...], "center": [...] }, "n_clipped" },
     "sorting":   { "results_dir", "options": <settings.json, and sorter_params for a SpikeInterface sorter>,
                    "sorter", "probe_file", "bin_file",
-                   "bin_reference": "none" | "car" | "cmr" | "wcar" | "",   "" = unknown
+                   "bin_reference": "none" | "car" | "cmr" | "",   "" = unknown ("wcar" in an older record)
+                   "bin_local_reference": true,   only when the .bin carries the local reference first
                    "own_reference": <bool>,   the sorter's own common reference on top (Kilosort4's do_CAR)
                    "exclude_channels": <compact list> },
     "signals":   { "files": [<paths>], "options": <deriveSignals' importOptions, MatVersion, SeparateFiles>,
-                   "types": [<written>], "orig_fs", "reference": <ref, with "signals">, "lfp_filter": <text>,
+                   "types": [<written>], "orig_fs", "reference": <ref, with "signals">,
+                   "ica": <ICA record, with "signals">,   only when a signal took the ICA projection
+                   "lfp_filter": <text>,
                    "bad_channels": { "channels", "method": [...] }, "artifacts": { "periods", "erased_s", "fill" } },
     "spikes":    { "file", "options": <detectSpikes' as run, ArtifactMode, MatVersion>, "reference": <ref>,
                    "channels": <compact list>, "threshold_input": <what Threshold stood for>,
@@ -514,6 +545,17 @@ Schema `intan-dataset-manifest/2` (`null` where a value is `NaN`):
 }
 ```
 
+- `variables` holds the values the user recorded on the dataset (a probe
+  depth, a dose: [EphysDataset: Variables](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#variables)),
+  keyed by a valid MATLAB name, each a number or text with its label,
+  optional units and description, and when it was created and last
+  updated. Only the latest value is kept: `variable_history` says when each
+  variable was created, updated (and which part: `changed`), renamed or
+  removed, and by whom, never what it held. The apps' **Variables...**
+  windows and [`writeManifestVariables`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/writeManifestVariables.m)
+  change both, and both only (with `updated`), in the file's text; a dataset
+  holds them as `Variables` (`setVariables`). The outputs carry the values
+  (`variables`, `variableInfo`, `var_<name>` columns).
 - `custom` holds the fields a script added with
   [`addToManifest`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#dataset-manifest), which changes this
   block and `updated` in the file's text and nothing else. A dataset holds it
@@ -524,6 +566,8 @@ Schema `intan-dataset-manifest/2` (`null` where a value is `NaN`):
   different `updated` value or size): tags, manual periods, probe, exclusions,
   pairing, sorting folder, `custom` and the `processing` records stay as the
   other session saved them, unless this dataset changed the same thing since.
+  The variables are merged one by one, and `variable_history` keeps the rows
+  of both sessions.
 - `options_hash` of a `processing` record is a hash of the options the output
   was made with: of the writer's own `options` when a script called it, or,
   for a pipeline run, `cfg-` and 16 hexadecimal digits of the config options
@@ -563,16 +607,25 @@ Schema `intan-dataset-manifest/2` (`null` where a value is `NaN`):
   de-duplicates what it reads, and drops an entry that is not a valid tag
   (or any past the twelfth) with a warning, `EphysDataset:applyManifest:Tags`;
   the Scan names it in its alert, and the next write leaves it out. The
+  pipeline app's tag window writes them through the dataset; the dataset
+  browser's, and scripts, with `writeManifestTags`, which changes only `tags`
+  and `updated` in the file's text. The
   [metadata table](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysProject.md) (`gatherMetadata`, a `Tags` column joined
   with `;`), the run record's `datasets` and the `.mat` and NWB outputs
   carry the same set: a cellstr in a `conversion` struct
   and a JSON array in the JSON.
 - `reference_exclude` lists the channels (1-based) kept out of the common
-  reference (the pipeline config's `Reference.Mode` `"car"` / `"cmr"`, and the
-  plain CAR the weighted CAR `"wcar"` weighs). `source` is
+  reference (the pipeline config's `Reference.Mode` `"car"` / `"cmr"`). `source` is
   `"suggested"` (by the noise-floor rule, `suggestReferenceExclude`),
   `"manual"` (typed on the Artifacts tab), or `""` (never set: the first
   referenced read suggests it).
+- `ica` is the dataset's choice of [ICA denoising](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#ica-denoising)
+  components: `remove` the component numbers (a compact list), `source`
+  `"suggested"` (by `icaSuggest`), `"manual"` (chosen by hand) or `""` (never
+  chosen), and `model` the key of the model the numbers belong to (the `key` in
+  [`<Name>_ica.mat`](#ica-model-name_icamat)). The block is written only once
+  one of the three is set, so the manifest of a dataset that never used ICA is
+  as it was. A block that is not complete is not applied.
 - `bad_channels` lists the dataset's bad channels (1-based) and whether they
   are left out (`enabled`, the config's `Artifacts.ExcludeBadChannels`).
   `source` is `"suggested"` (by the noise-floor rule with the `low` / `high`
@@ -620,6 +673,19 @@ Schema `intan-dataset-manifest/2` (`null` where a value is `NaN`):
   own; [Provenance](#provenance) has the run's whole config). `exists` says
   whether the file (`signals`: all of `files`; `sorting`: `results_dir`) is
   there now.
+- Every writer stores its record with `EphysDataset.setProcessing`, which
+  adds what the [lab database](Lab-Database) needs, whether or not the
+  database is used: `event_id` (the step's id, a uuid; a sort's is minted
+  when it is launched), `created_at` and `started_at` (when the record was
+  made and when the step started, `yyyy-MM-ddTHH:mm:ss.SSSSSS±hh:mm`;
+  `started_at` `""` when the writer did not say), `performer` (`person_id`,
+  `person_email` as set up in the Database window, `os_user`, `host`),
+  `code_version` (the commit, with `-dirty` when the code had uncommitted
+  changes) and `outputs`, one per file written: `{ "path", "bytes",
+  "mtime" (to the millisecond, zoned), "artifact_id", "sha256" }`. `sha256`
+  is `""` while the database is off here, and for a file too large to hash
+  at once (its SHA-256 is then in the outbox's bundle). A file the step left
+  as an earlier record had it keeps that record's `artifact_id`.
 - `options` is every option the writer ran with, the defaults and the
   values it worked out included (`EphysDataset.optionsRecord`): toBin's
   scale, dtype, filter, detection and fill settings; settings.json, which
@@ -635,20 +701,27 @@ Schema `intan-dataset-manifest/2` (`null` where a value is `NaN`):
   pairing's per-trial columns) is a note of its class and size, such as
   `"<struct 1x1>"`.
 - `<ref>` is the common reference applied: `{ "mode": "none" | "car" |
-  "cmr" | "wcar", "channels": <compact list of the channels it was taken
-  over>, "wcar": { "Order", "Alpha1k", "DriftPerSec", "HighpassHz",
-  "Estimate", "Q", "QAuto" } }` (`wcar` for the weighted CAR only: `Q` is
-  the value used, `QAuto` true when it was worked out; for a detection read
-  from the cache, `Q` is as configured, `"NaN"` when automatic); the
-  `signals` record adds `"signals": [...]`, the derived signals it was
-  subtracted from. A sort sees the `.bin`'s reference (`bin_reference`), and
+  "cmr", "channels": <compact list of the channels it was taken over> }`
+  (a record made with the adaptive weighted CAR, since removed, says
+  `"wcar"` and adds `"wcar": { "Order", "Alpha1k", "DriftPerSec",
+  "HighpassHz", "Estimate", "Q", "QAuto" }`); the `signals` record adds `"signals": [...]`, the derived signals it was
+  subtracted from. While [ICA](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#ica-denoising) was on, `<ref>` also
+  holds `"ica": { "enabled": true, "method", "key", "remove", "channels" }`: the
+  model's key and the components taken out before both references (`remove` and
+  `channels` compact lists); it is absent while ICA is off. The `signals`
+  record's own `ica` has the same fields plus `"signals": [...]`, the signals that
+  took it, and is there only when one did. While the local reference was subtracted first
+  (`Reference.Local`), `<ref>` also holds `"local": [ { "reference",
+  "channels" }, ... ]` (as `local_reference.groups`), and `mode` is the
+  common reference that followed it (`"none"` for the local reference alone).
+  A sort sees the `.bin`'s reference (`bin_reference`), and
   Kilosort4's `do_CAR` or a SpikeInterface sorter's own only when the `.bin`
   has none (`own_reference`).
 - The pipeline writes the manifest after each detection and each output it
   writes (and so do the generated scripts and the Trials tab's **Write
   behavior .mat**); a writer called on its own leaves that to its caller.
 - `applyManifest()` restores `probe.file`, `exclude_channels`, `tags`,
-  `reference_exclude`, `manual_artifacts`, `artifact_adjustments`, a `"manual"`
+  `reference_exclude`, `local_reference`, `ica`, `manual_artifacts`, `artifact_adjustments`, a `"manual"`
   `sorting.results_dir`, `behavior.file`, `behavior.pairing` and the
   `processing` records, the
   associations as recorded even while their file or folder is not there (the
@@ -692,7 +765,9 @@ which holds `H64LP_4x16.json` as a starting point.
   "Acquisition": { "OpenEphys": { "Recordings", "RecordNode", "Stream" }, "TDT": { "Stream", "GainToMicrovolts" } },
   "Parallel":  { "Enabled", "MaxWorkers" },
   "Probe":     { "DefaultProbeFile", "WriteDefaultToManifest", "AutoAssign", "RuleSubjects", "RuleProbes" },
-  "Reference": { "Mode", "BadLow", "BadHigh" },
+  "Reference": { "Mode", "BadLow", "BadHigh", "Local", "LocalAutoAssign", "LocalDefaultProbes", "LocalDefaultMaps" },
+  "ICA":       { "Enabled", "Method", "NumComponents", "FitHighpassHz", "FitSegmentSec", "FitSamples", "Tolerance", "MaxIterations", "Device", "Selection",
+                 "LineHz", "Suggest_Breadth", "Suggest_CarCorr", "Suggest_LineRatio", "Suggest_Kurtosis", "Suggest_ArtifactRatio" },
   "Behavior":  { "Enabled", "Search", "SearchDirs", "Match", "MaxStartOffsetMin", "Overwrite", "WriteFile",
                  "PairTrials", "AutoApprove", "TrialLine",
                  "DerivedEvents": [ { "Name", "Line", "Conditions", "Combine", "InDataset" }, ... ] },
@@ -734,8 +809,21 @@ nothing is written.
 
 ```text
 { "schema": "ephys-artifacts/3", "dataset": <Name>, "fingerprint": <string>,
-  "intervals": [[t0, t1], ...], "nIntervals": <n>, "created": <timestamp> }
+  "intervals": [[t0, t1], ...], "nIntervals": <n>, "created": <timestamp>,
+  "summary": { "method", "threshold", "rmsWindowMs", "mergeGapMs", "minChannels", "padMs",
+               "fs", "nSamples", "durationSec", "nChan", "channelNames", "channelCounts",
+               "channelPct", "nBlanked", "fraction", "pctDuration", "files" } }
 ```
+
+`summary` is what the detection found, as `EphysDataset.analyzeArtifacts`
+reports it, without the intervals: the settings it ran with, the size of the
+recording, the samples each channel exceeded its threshold
+(`channelCounts`, `channelPct`) and the samples the intervals cover
+(`nBlanked`). The Artifacts tab shows it in place of a preview
+([A kept detection](Artifacts-Tab#artifacts)); `null` where a value is
+`NaN`. A cache written before the summary was kept has none: a run still uses
+it, and the Artifacts tab detects again. Writing it does not change the
+schema, since the fingerprint does not depend on it.
 
 `intervals` are the automatic detection alone, in recording-relative seconds,
 half-open on the 0-based sample clock: a period `[t0, t1)` covers samples
@@ -744,11 +832,15 @@ The manual periods are not stored here: they are merged in when the cache is
 read. `fingerprint` is `jsonencode` of the schema, the detector settings (the
 dataset's `ArtifactConfig`, its reference fields from the config's `Reference`
 section included; the fill fields left out), the channels of the common reference, `ExcludeChannels`
-and the recording files; a cache whose fingerprint differs from the current
+and the recording files, and, while `ICA.Enabled` is on and components are taken out, the ICA model's key and those
+components; a cache whose fingerprint differs from the current
 settings (including one written under an earlier schema) is recomputed.
 `EphysPipeline.cachedDetection` compares the same fingerprint without
 detecting (the Visualize tab says whether the last run's periods are those the
-current settings find).
+current settings find; the Artifacts tab shows a matching detection without
+reading the recording). The precompute after a copy (`SessionPrecompute`)
+writes this file whatever `Artifacts.Enabled` and `CacheIntervals` say, with
+detection on, as a run with detection on writes it.
 
 ---
 
@@ -789,7 +881,9 @@ means no star.
 Path: `<outputFolder>/<Name>_notes.json`, beside the dataset's outputs and its
 [stars](#favorites-name_favoritesjson), so it moves with them. Written by
 `DatasetNotes` (the analysis app's notepad:
-[Notes](Analysis-App#notes)) through `writeJsonFile` each time a note
+[Notes](Analysis-App#notes); the dataset's own note also the pipeline
+app's Notes panel, [Dataset notes](Project-Tab#dataset-notes))
+through `writeJsonFile` each time a note
 changes, and deleted when the last note is emptied. No file means no note.
 These are not phy's notes: the "notes" label in `cluster_notes.tsv` (the
 pipeline app's Review tab) is another file.
@@ -844,26 +938,42 @@ so renaming a line never reads the recording again. Delete the file, or call
 
 ---
 
-## Weighted CAR state (`<Name>_wcar.mat`)
+## ICA model (`<Name>_ica.mat`)
 
-Path: `<outputFolder>/<Name>_wcar.mat`. Written by `EphysDataset.prepareWCAR`
-with a plain `save` when `ArtifactConfig.Reference` is `"wcar"`: working the
-state out runs the weighted CAR over the whole recording. One variable,
-`wcarState`:
+Path: `<outputFolder>/<Name>_ica.mat`. Written by `EphysDataset.prepareICA` with
+a plain `save` when `ArtifactConfig.ICA.Enabled` is on and the model has been
+fitted. Four variables: `icaState`, the full state described below, and, beside it,
+`fingerprint`, `key` and `nComponents`, which `icaProblems` reads without loading
+the model. It is a record, not only a cache: the component
+numbers in the manifest's [`ica` block](#dataset-manifest) are the model's, so
+keep the file with the manifest. The fields are those of `icaFit`'s model plus
+what `prepareICA` adds:
 
 | Field | Contents |
 | --- | --- |
-| `schema` | `"wcar-state/1"` |
-| `key`, `fingerprint` | what the state depends on, as JSON text: the reader, the recording files, sample count, rate and channel count, the reference channels and the options but `Estimate`; the fingerprint adds the files' modified times |
-| `Fs`, `nSamples`, `nChannels`, `channels` | the recording's rate, length and channel count, and the channels the plain CAR is taken over |
-| `grid`, `pad`, `window` | samples between checkpoints (1 s, or more for a large state), the high-pass padding of every read, and the samples of a pass's window |
-| `options`, `Q`, `QAuto` | `Order`, `Alpha1k`, `DriftPerSec`, `HighpassHz`, `Estimate`; the `Q` used (µV²) and whether it was automatic |
-| `P`, `W`, `NLag` | the state at each checkpoint `j` (0-based sample `(j-1)*grid`): `[Order x Order x k]` covariance, `[Order x nChannels x k]` predicted weights, `[Order-1 x k]` high-passed CAR before it |
-| `seconds`, `created` | how long working it out took, and when |
+| `schema` | `1` |
+| `method`, `options` | `"picard"` or `"rica"`; the options as run: `Method`, `NumComponents`, `SegmentSamples`, `LineHz`, `MaxIterations`, `Tolerance`, `Device` (`"cpu"` or `"gpu"`: where the fit ran; models fitted before the option have none, and ran on the CPU), `RankTolerance`, `nExcluded` (rows left out of the fit) and `Solver` (the solver's settings: for Picard `function`, `mode`, `whiten`, `w_init`, `maxiter`, `tol`) |
+| `Fs`, `nSamples`, `nChannels` | the sample rate, the rows the fit used (those not in a manual artifact period) and the channels fitted |
+| `nComponents`, `rank` | the components kept, and the numerical rank of the sample (the directions above it were fitted) |
+| `mean` | `[1 x nChannels]`, the fit rows' mean (subtracted by the fit, not by a read) |
+| `U`, `A` | the unmixing matrix `[nComponents x nChannels]` and the mixing matrix `[nChannels x nComponents]`, `A = pinv(U)`; components ordered by `measures.varShare`, largest first |
+| `converged`, `iterations`, `convergence` | `true` (a fit that did not converge is an error and is never saved); the iterations (`NaN` for Picard, which does not report them); `criterion`, `value` and `threshold` of the test applied |
+| `measures` | one `[nComponents x 1]` column each: `varShare`, `breadth`, `kurtosis`, `lineRatio`, `carCorr`, `artifactRatio`, `spikeBand` (a model fitted before `spikeBand` was added lacks it until it is fitted again) ([definitions](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#the-measures-and-the-suggestion)) |
+| `channelShare` | `[nChannels x nComponents]`: the share of each channel's variance each component carries |
+| `key` | a hash (16 hexadecimal digits) of the fingerprint, how the model was made (`"fit"` or `"given"`), the channels fitted and the unmixing matrix `U`: what names the model itself. The manifest's `ica.model` is this |
+| `fingerprint`, `inputs` | what the model depends on, as JSON text: the reader, the recording files, sample count, rate and channel count, the channels fitted, and `Method`, `NumComponents`, `FitHighpassHz`, `FitSegmentSec`, `FitSamples` and `Tolerance` (only when it is not `NaN`); the fingerprint adds the files' modified times, and `inputs` is the part without them |
+| `channels` | the 1-based recording channels fitted: the columns of `U`, the rows of `A` |
+| `fit` | the fit sample: `segments`, `segmentSamples`, `samplesWanted` (rows asked for), `starts` (each segment's first sample, 0-based), `excludedIntervals` (`[k x 2]` seconds: the manual periods in the sample, left out of the fit) and `highpassHz` |
+| `seconds`, `created` | how long the fit took, and when |
 
-The cache is used while its fingerprint matches; other options or reference
-channels, or a recording written again, work it out again. Delete the file,
-or call `prepareWCAR(Refresh=true)`, to work it out again anyway.
+The fingerprint alone decides whether the file is reused without a fit. Another
+method or fit option, other channels fitted, or a recording written again fit
+again. The manual artifact periods, `Selection`, `LineHz` and the suggestion
+rules are not in the fingerprint: changing them keeps the model. A model fitted
+again (the file deleted, `prepareICA(Refresh=true)`, another machine or MATLAB
+release) keeps its `key`, and the choice made on it, only if it reproduces `U`;
+any other has another `key` and the choice made on the old one is voided. A model given to `prepareICA`
+(`Model=`) is saved the same way, with `method` `"given"` and a `fit` of zero segments.
 
 ---
 
@@ -871,12 +981,16 @@ or call `prepareWCAR(Refresh=true)`, to work it out again anyway.
 
 Path: `<outputFolder>/<Name>_envelope_<what>.dat`, one file per signal the
 Visualize tab shows: `<what>` is `recording` (as stored), `recording_car` /
-`recording_cmr` (with the dataset's common reference, as every step reads it),
+`recording_cmr` (with the dataset's common reference, as every
+step reads it), with `_ica` after `recording` (`recording_ica`, `recording_ica_car`)
+while the read takes out, or will take out, [ICA components](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#ica-denoising), and
+`_local` next (`recording_ica_local_car`) while it takes the local reference,
 `bin` (the Sorting `.bin`), or `LFP` / `MUA` / `SPIKE` / `AUX`. A bare `.bin`
 or extract file without a dataset gets `<stem>_envelope_<what>.dat` beside it.
 Written by `EphysTraceEnvelope` (built in the background the first time the tab
-shows the signal); only the Visualize tab reads it, and deleting it costs only
-the time to build it again.
+shows the signal; `recording` also the first time the Artifacts tab shows the
+dataset, for the strip under its plot); only those two tabs read it, and
+deleting it costs only the time to build it again.
 
 It holds, per channel, the min and max of every block of samples at several
 block sizes ("levels"), so a view of any width is drawn from a few thousand
@@ -905,11 +1019,27 @@ AUX): the reference, and in the `.bin` the filled artifact periods, are those
 of the full-rate view. `fingerprint` is `jsonencode` of the schema, the
 signal's stamp (`EphysTraceSource.stamp`: the files read with their sizes and
 modified times, rows, channels, rate, the reference and the channels it is
-taken over, the `.bin`'s type / scale / offset) and the block sizes; a file
+taken over, the ICA choice while components are, or will be, taken out (a hash of the model's key and the components, with the choice's source, the ICA options that decide the model, as its fingerprint takes them, and the channels fitted; while the first read is still to suggest the components, also `LineHz` and the `Suggest_*` rules. Not `MaxIterations`, `Device`, `Selection`, or once a choice is made `LineHz` and the rules: changing them keeps the model and the choice, and so the envelope), the `.bin`'s
+type / scale / offset) and the block sizes; a file
 whose fingerprint differs, or that is not whole, is never read, and a new one
 is built in its place. A build writes `<file>.<token>.partial` and renames it
 when the last block is in; a partial file an hour old (a build MATLAB left) is
 deleted by the next build of that file.
+
+`<what>` is also `components`: `<Name>_envelope_components.dat`, the ICA
+components' activity, which the Artifacts tab draws as the lines of its strip
+that show where ICA is active. It has the same layout, with these differences.
+Its channels are the model's components, named `IC1` to `ICn` (in the model's
+order, as the `measures` rows). Its values are microvolts: component k's
+contribution to the fitted channels as its RMS across them, signed, from the
+recording as stored (`EphysTraceSource.components(ds, st)`; `EphysTraceEnvelope(src)`
+builds it). It has one level of about 16,384 blocks, instead of levels 4 times
+coarser than each other, since only the strip reads it. Its fingerprint holds
+the ICA model's key, so a model fitted again (**Fit again**, new ICA settings
+or channels) is not read from the old file; a new one is built in its place.
+`EphysTraceSource.forDataset` does not list it, as it is not a signal to view.
+It is a few MB, built in the background while the Artifacts tab shows (or by the
+app's precompute after a copy, when the model is there).
 
 The files are display caches, so Clean up removes them (`planLocalCleanup`
 kind `"envelope"`, ticked by default on the app's Clean up tab, Category
@@ -1113,8 +1243,8 @@ Path: `<outputFolder>/<Name>.json` (`<Name>_ks4.json` beside a
 | `artifact_fill` | `"noise"` or `"zero"`: what replaced the artifact samples |
 | `noise_fill` | `bandHz`, `seed`, `sigma` (per channel, the SD of the fill's noise) and `center` (per channel, the level of a period with no clean sample on either side); `[]` for a zero fill |
 | `auto_artifacts` | `enabled`, `method`, `threshold`, `rmsWindowMs`, `mergeGapMs`, `minChannels`, `padMs`, `nBlanked`, `fraction`, `pctDuration`, `nIntervals`, `channelCounts` |
-| `reference` | `mode` (`"none"`, `"car"`, `"cmr"` or `"wcar"`) and `channels`, the 1-based channels the common reference was taken over (`[]` for none); for `"wcar"` also `wcar`: `Order`, `Alpha1k`, `DriftPerSec`, `HighpassHz`, `Estimate`, `Q` and `QAuto`. `runKilosort` reads `mode` and, for `"car"` / `"cmr"` / `"wcar"`, sets Kilosort4's `do_CAR = false` (`runSpikeInterface` passes it on as `reference`, and `run_si.py` keeps the sorter's own common reference out) |
-| `fingerprint` | a hash of the recording's files and sizes, the chunks, channel order, dtype, scale, offset, write filter, the periods erased (listed, automatic settings, fill, noise band and seed) and the common reference: `toBin(Reuse=true)`, which `runKilosort` sets, keeps a `.bin` whose sidecar has the fingerprint of the call. Never reused when the fill's noise seed is `NaN` |
+| `reference` | `mode` (`"none"`, `"car"` or `"cmr"`) and `channels`, the 1-based channels the common reference was taken over (`[]` for none); a `.bin` written with the adaptive weighted CAR, since removed, says `"wcar"` and adds `wcar`: `Order`, `Alpha1k`, `DriftPerSec`, `HighpassHz`, `Estimate`, `Q` and `QAuto`. `runKilosort` reads `mode` and, for any but `"none"`, sets Kilosort4's `do_CAR = false` (`runSpikeInterface` passes it on as `reference`, and `run_si.py` keeps the sorter's own common reference out). While `ICA.Enabled` is on, also `ica`, the projection taken out before the references, whose samples the `.bin` holds: `enabled`, `method`, `key`, `remove` (the component numbers), `source`, `channels` (the 1-based channels fitted), `UR` and `AR` (the removed components' rows of `U` and columns of `A`, so the file alone rebuilds the projection: a fitted channel's value is `x - (x(channels) * UR') * AR(row, :)'`), `options` (the ICA options) and `varianceRemoved` (per fitted channel, the share of the fit sample's variance the removed components carry). Kilosort4's `do_CAR` depends on `mode` alone |
+| `fingerprint` | a hash of the recording's files and sizes, the chunks, channel order, dtype, scale, offset, write filter, the periods erased (listed, automatic settings, fill, noise band and seed) and the common reference, with the ICA model's key and the components removed while ICA is on: `toBin(Reuse=true)`, which `runKilosort` sets, keeps a `.bin` whose sidecar has the fingerprint of the call. Never reused when the fill's noise seed is `NaN` |
 | `created` | timestamp |
 | `provenance` | the code and config that wrote it ([Provenance](#provenance), as JSON) |
 
@@ -1133,7 +1263,7 @@ which still names `ResultsDir` as `results_dir`). A SpikeInterface sorter's
 run (`runSpikeInterface`) has `sorter`, `n_chan_bin`, `fs`, `data_dtype`,
 `filename`, `probe`, `results_dir`, `sorter_params` (`"si_params.json"`, the
 parameters as edited, beside it), `reference` (`"none"` / `"car"` /
-`"cmr"` / `"wcar"`: what the `.bin` carries), `quality` (the good-unit criteria, `NaN`
+`"cmr"`: what the `.bin` carries; an older `.bin`'s `"wcar"` is passed on as it is), `quality` (the good-unit criteria, `NaN`
 as `"NaN"`), `n_jobs`, `bin_scale` and `provenance`; `run_si.py` adds
 `nt0min` once it has written the templates
 ([`run_si.py`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#run_sipy)). Kilosort4's fields: `n_chan_bin`, `fs`, `data_dtype`
@@ -1242,8 +1372,8 @@ inputs), each holding only that signal in `Y` and `info`:
 | --- | --- |
 | `Y` | struct with `LFP`, `MUA`, `SPIKE` (`single`, `[nSamples x nChan]`, µV) and `AUX` (volts); unrequested fields are `single([])`. Row k of a signal is at `(k-1)/info.<type>.Fs` |
 | `events` | struct, one field per digital-input line, `[k x 2]` `[t_on t_off]` seconds; onset = rising edge, or falling edge for the lines in `info.invertedLines` (`Signals.InvertedLines`). Plus the [derived events](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#derived-events) marked `InDataset`, which `info.derivedEvents` lists (`name`, `line`, `conditions`, `combine`, `expression`, `description`); the behavior step keeps them up to date |
-| `info` | per signal `Fs` and `nSamples` (the row count; there are no time vectors), `origFs`, `labels`, `invertedLines`, `badChannels` (the columns interpolated, their recording channels, the method per column and the weights), `reference` (the common reference: `mode`, `channels`, and `signals`, the ones it was subtracted from; each signal's own `info.<TYPE>.reference` says `"none"`, `"car"` or `"cmr"`), `artifacts` (the periods erased before any signal was derived: `intervals` `[k x 2]` `[tStart tEnd)` s on the continuous clock, `fill` `"line"`, `nSamples` replaced; in every file, combined or per type), `importOptions`, ...; see [intan2matlab.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/intan2matlab.md#outputs) |
-| `conversion` | `tool`, `created`, `dataset`, `tags` (the dataset's tags, a cellstr, `{}` when none), `sourceFolder`, `recordingFormat`, `matFileVersion`, `matlabVersion`, `provenance` ([Provenance](#provenance)) |
+| `info` | per signal `Fs` and `nSamples` (the row count; there are no time vectors), `origFs`, `labels`, `invertedLines`, `badChannels` (the columns interpolated, their recording channels, the method per column and the weights), `reference` (the common reference: `mode`, `channels`, and `signals`, the ones it was subtracted from; each signal's own `info.<TYPE>.reference` says `"none"`, `"car"` or `"cmr"`), `artifacts` (the periods erased before any signal was derived: `intervals` `[k x 2]` `[tStart tEnd)` s on the continuous clock, `fill` `"line"`, `nSamples` replaced; in every file, combined or per type), `ica` (only when a signal took [ICA](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysDataset.md#ica-denoising): the model's `key`, the components removed (`remove`) and their `source`, `channels`, `UR` and `AR`, which rebuild the projection, `options`, `varianceRemoved`, and `signals`, the signals that took it; each signal's own `info.<TYPE>.ica` is `true` or `false`; a run without it writes neither), `importOptions`, ...; see [intan2matlab.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/intan2matlab.md#outputs) |
+| `conversion` | `tool`, `created`, `dataset`, `tags` (the dataset's tags, a cellstr, `{}` when none), `variables` (the dataset's [variables](#dataset-manifest) as a struct of values, `struct()` when none) and `variableInfo` (the same as a table: `Name`, `Label`, `Value`, `Units`, `Description`, `Created`, `Updated`), `sourceFolder`, `recordingFormat`, `matFileVersion`, `matlabVersion`, `provenance` ([Provenance](#provenance)) |
 
 ## Spikes `.mat` (`EphysDataset.spikesToMat`; the Spikes step)
 
@@ -1252,8 +1382,8 @@ is rewritten as a whole. Sorted units are not in it; they stay in the sorting fo
 
 | Variable | Contents |
 | --- | --- |
-| `detected` | `ts {1 x nChan}` spike times (s, `(index-1)/Fs`, recording-relative, `double`); `wf {1 x nChan}` `[nSpikes x nWin]` µV (`single`) or `[]`; `info` (`detectSpikes` info filtered to the kept events: `index {1 x nChan}` the 1-based sample of each event as `int32` - `double` for a recording of 2^31 samples or more - and `amplitude` `double`, so a reader that does arithmetic on `index` or `wf` casts with `double()`; `chunkThreshold`: per chunk the start time, threshold, noise, event count and rate, for a QC plot of the threshold over time; `info.coincidence`: one spike's copies on neighboring sites, `mode` (`"remove"`, `"tag"` or `"none"`), `radiusUm`, `jitterMs`, `positions` (the sites, µm), `neighbors`, `nCopies` per channel; with `"tag"` also `info.eventId {1 x nChan}` (each event's spike number, shared by its copies) and `info.primary {1 x nChan}` (true for the deepest copy)); `channels` (1-based recording channels); `channelNames`; `reference` (the common reference detection ran on: `mode`, `channels`, and `wcar` for the weighted CAR, as in the [`.bin` sidecar](#bin-json-sidecar)); `detection` (options used, `artifactMode` (`"reject"`, `"erase"` or `"none"`), artifact intervals applied, `nRejectedArtifact` per channel, `coincidence` (`requested`, `probeFile` the sites came from, `note` when it could not run, e.g. `"no probe"`); after an erase `info.artifacts` gives the periods and the samples erased) |
-| `conversion` | `tool`, `created`, `dataset`, `tags`, `sourceFolder`, `recordingFormat`, `fs`, `matFileVersion`, `matlabVersion`, `provenance` ([Provenance](#provenance)) |
+| `detected` | `ts {1 x nChan}` spike times (s, `(index-1)/Fs`, recording-relative, `double`); `wf {1 x nChan}` `[nSpikes x nWin]` µV (`single`) or `[]`; `info` (`detectSpikes` info filtered to the kept events: `index {1 x nChan}` the 1-based sample of each event as `int32` - `double` for a recording of 2^31 samples or more - and `amplitude` `double`, so a reader that does arithmetic on `index` or `wf` casts with `double()`; `chunkThreshold`: per chunk the start time, threshold, noise, event count and rate, for a QC plot of the threshold over time; `info.coincidence`: one spike's copies on neighboring sites, `mode` (`"remove"`, `"tag"` or `"none"`), `radiusUm`, `jitterMs`, `positions` (the sites, µm), `neighbors`, `nCopies` per channel; with `"tag"` also `info.eventId {1 x nChan}` (each event's spike number, shared by its copies) and `info.primary {1 x nChan}` (true for the deepest copy)); `channels` (1-based recording channels); `channelNames`; `reference` (the common reference detection ran on: `mode`, `channels`, and `ica` while ICA is on, as in the [`.bin` sidecar](#bin-json-sidecar)); `detection` (options used, `artifactMode` (`"reject"`, `"erase"` or `"none"`), artifact intervals applied, `nRejectedArtifact` per channel, `coincidence` (`requested`, `probeFile` the sites came from, `note` when it could not run, e.g. `"no probe"`); after an erase `info.artifacts` gives the periods and the samples erased) |
+| `conversion` | `tool`, `created`, `dataset`, `tags`, `variables`, `variableInfo` (as in the extract's `conversion`), `sourceFolder`, `recordingFormat`, `fs`, `matFileVersion`, `matlabVersion`, `provenance` ([Provenance](#provenance)) |
 
 ## Behavior `.mat` (`EphysDataset.behaviorToMat`; the behavior step)
 
@@ -1268,7 +1398,7 @@ seconds to load as `-v7.3`) and as `-v7.3` only when a variable would exceed
 | --- | --- |
 | `behavior` | `EphysDataset.behaviorStruct`: `trials` (table, one row per trial), `info` (the Epsych2 `Info` snapshot), `meta`, `file`, `subject`, `startTime`, `nTrials`, `pairing` (`[]` when trials were not paired) |
 | `pairing` | a copy of `behavior.pairing` (small, so a writer can tell what the file carries without loading the trials) |
-| `conversion` | `tool`, `created`, `dataset`, `tags`, `sourceFolder`, `behaviorFile` (the Epsych2 session), `provenance` ([Provenance](#provenance)) |
+| `conversion` | `tool`, `created`, `dataset`, `tags`, `variables`, `variableInfo` (as in the extract's `conversion`), `sourceFolder`, `behaviorFile` (the Epsych2 session), `provenance` ([Provenance](#provenance)) |
 
 When trials were paired (`Behavior.PairTrials`), `behavior.trials` also has:
 
@@ -1322,7 +1452,7 @@ lists what it holds). Read it with pynwb, MatNWB or `h5read`:
 | `/intervals/trials` | `start_time`, `stop_time` (continuous clock) and the trial columns |
 | `/intervals/<line>` | each digital line's pulses, `start_time` / `stop_time` (continuous clock) |
 | `/intervals/invalid_times` | the artifact periods erased, with `reason` |
-| `/general/notes` | JSON: `tool` (`EphysDataset.exportNWB`), `dataset`, `tags` (the dataset's tags, an array; never the NWB `keywords`, which stay the config's `Export.NWB.Keywords`), `sourceFolder`, `sources`, `probeFile`, `provenance` ([Provenance](#provenance)); `DatasetOutputs` finds the file by it |
+| `/general/notes` | JSON: `tool` (`EphysDataset.exportNWB`), `dataset`, `tags` (the dataset's tags, an array; never the NWB `keywords`, which stay the config's `Export.NWB.Keywords`), `variables` (the dataset's variables as the manifest keeps them: an object with a field per variable holding `label`, `value`, `units`, `description`, `created` and `updated`; `{}` when none), `sourceFolder`, `sources`, `probeFile`, `provenance` ([Provenance](#provenance)); `DatasetOutputs` finds the file by it |
 
 Next to it, `<Name>_nwbinspector.json` holds every finding of nwbinspector
 (`file`, `created`, `versions`, `messages`: `importance`, `check`, `message`,
@@ -1412,10 +1542,11 @@ failed (not for a dry run). Schema `ephys-pipeline-run/1`:
   "error":    <identifier: message of the error that stopped a failed run, else "">,
   "started", "finished": <yyyy-MM-ddTHH:mm:ss>,  "seconds": <n>,
   "steps":    [<steps run, in order>],
-  "datasets": [ { "key", "name", "tags": [<the dataset's tags>], "folder", "outputFolder" }, ... ],
+  "datasets": [ { "key", "name", "tags": [<the dataset's tags>], "variables": {<name>: <value>, ...}, "folder", "outputFolder" }, ... ],
   "results":  [ { "Step", "Dataset", "Status", "Message", "Output", "Seconds" }, ... ],   the Results table
   "backgroundRuns": [ { "name", "resultsDir", "device" }, ... ],   Kilosort4 runs started in the background
   "script":   <the pipeline script the run saved, <Root>/pipeline_<name>.m; "" when none (Project.SaveScript)>,
+  "labEvents": [ { "name", "kind", "event_id" }, ... ],   the processing records the run wrote, by their event_id
   "provenance": { the Provenance fields above, without config },
   "config":   { the pipeline config, as its JSON file holds it }
 }
@@ -1427,11 +1558,26 @@ outputs are already on disk.
 
 **Analysis runs.** Path: `<report folder>/analysis_runs/<runId>_<name>.json`,
 the report folder being `Report.Folder` resolved for the first dataset
-(whether or not a report was written). Written by `EphysAnalysisRunner.run`;
+(whether or not a report was written). Written by `EphysAnalysisRunner.run`
+when the run ends, whether it finished, was canceled or stopped with an error
+(then before the error goes on to the caller);
 schema `ephys-analysis-run/2`: `runId`, `name`, `outcome` (`finished` |
-`canceled`), `started`, `finished`, `seconds`, `datasets`,
-`figures` (the figure ids the run drew per dataset; a figure drawn across the datasets is not among them), `sessionFigures` (the session figures run: figures with `sessions.enabled`, drawn across the datasets), `reportFiles`, `results` (the runner's Results rows), `provenance` and
-`config` (the analysis config). `EphysAnalysisRunner.RunRecordFile` names it.
+`canceled` | `failed`), `error` (`<identifier>: <message>` of the error that
+stopped a failed run, the message alone when the error has no identifier,
+else `""`; a pipeline run's record writes `<identifier>: <message>` even
+then), `started`, `finished`, `seconds`, `datasets`,
+`figures` (the figure ids the run drew per dataset; a figure drawn across the datasets is not among them), `sessionFigures` (the session figures run: figures with `sessions.enabled`, drawn across the datasets), `reportFiles` (each report file written, also those written before the error of a failed run), `results` (the runner's Results rows; a failed run's, the rows it finished; an `error` or `canceled` row's `Files` the files its figure wrote before it stopped), `fromDatabase` (per
+dataset, `dataset` and `files`: the files, or a sort's folder, found in folders
+the lab database named because they were not in the dataset's own folders;
+`[]` when none), `provenance` and `config` (the analysis config the run
+started with: the runner reads its `Config` once, so an edit made while the
+run goes, in the analysis app or from a script, is not in the record, nor in
+the figures, the report or the lab database's record of the run). A
+`results` row of a figure whose pages' files were already on disk with
+`Export.Overwrite` off lists those files in `Files` and says in `Message`
+how many were kept (`"3 observation(s); 2 kept: files on disk from an
+earlier run, not overwritten (Export.Overwrite off)"`); `EphysAnalysisRunner.KeptFiles`
+lists them. `EphysAnalysisRunner.RunRecordFile` names it.
 The pipeline's Analysis step writes one too (its `config.Source` is the
 pipeline's project and selected datasets), and the pipeline run's record
 lists the step's rows (`analysis:<figure id>`, `analysis:report`).
@@ -1452,9 +1598,9 @@ version or schema fails (`EphysAnalysisConfig:BadSchema`); unknown fields
 | Key | Contents |
 | --- | --- |
 | `schema`, `version`, `name`, `description` | identification |
-| `Source` | `Mode` (`project` / `folders`), `Root`, `OutputRoot`, `NamePattern`, `Recordings` (the Open Ephys recording mode), `Selection`, `Datasets`, `Folders` |
+| `Source` | `Mode` (`project` / `folders`), `Root`, `OutputRoot`, `NamePattern`, `Recordings` (the Open Ephys recording mode), `Selection`, `Datasets` (with `Selection` `list`: root-relative keys in project mode, the folders to run in folders mode), `Folders` |
 | `Defaults` | `EventRef`, `Window` (`stop` is `[]` or an event reference), `Selection` |
-| `Figures` | array of figures (a session figure has `sessions.enabled`): `id`, `enabled`, `title`, `observe` (`kind`, `source`, `units`, `signal`, `channels`, `perGroup`), `grid` (`rows`, `cols`, `rowHeights`, `colWidths`, `spacing`), `common` (`bins`, `measure`, `baseline`, `auroc`, `maskAfterStop`, `waveform`), `ref` / `window` / `selection` (`"default"` or an object), `sessions` (`enabled`, `datasets`, `datasetKeys`, `facet`, `series`, `colorOrder`, `showMembers`, `error`, `match`, `mappingFile`, `minSessions`, `trialGroups`), `panels` (`id`, `type`, `title`, `box`, `row`, `col`, `rowSpan`, `colSpan`, `ref`, `window`, `selection`, `common`, `layers`, `options`, `note`, `overlays`), `style`, `aesthetics` |
+| `Figures` | array of figures (a session figure has `sessions.enabled`): `id`, `autoId`, `enabled`, `title`, `size`, `observe` (`data`, `units`, `channels`, `starred`, `perGroup`), `layout` (`boxesMean`, `padding`), `ref` / `window` / `selection` (`"default"` or an object), `sessions` (`enabled`, `datasets`, `datasetKeys`, `facet`, `series`, `colorOrder`, `showMembers`, `error`, `match`, `mappingFile`, `minSessions`, `trialGroups`), `panels` (`id`, `type`, `title`, `box`, `rect` = `[x y width height]` on the page, 0-1 from the bottom left, `ref`, `window`, `selection`, `layers`, `options`, `note`, `overlays`), `style`, `aesthetics` (rules: `role`, `group`, `property`, `value`, `panel`; a file written before rules had `panel` reads as every panel) |
 | `Export` | `Enabled`, `Formats`, `Folder`, `FilenamePattern`, `Dpi`, `FigureSizeCm`, `Overwrite`, `SessionsFolder`, `Data` (`Enabled`, `Folder`, `FilenamePattern`, `MatVersion`) |
 | `Report` | `Enabled`, `Format`, `Title`, `Folder`, `FileName`, `PerDataset`, `Order`, `FiguresPerPage`, `PageSize`, `PageOrientation`, `EmbedFormat`, `Dpi`, `IncludeSummary`, `IncludeParameters`, `IncludeConfig` |
 
@@ -1466,8 +1612,10 @@ Every field, its type and default: [EphysAnalysisConfig](Analysis-Configs).
 (`png`, `eps`, `svg`, `pdf`) for each observation of a figure (a sorted unit, a
 channel of a signal, or the dataset). The folder pattern takes
 `{OutputFolder}` (the dataset's output folder), `{OutputRoot}`, `{Root}`,
-`{Name}` and `{Date}`; the default is `{OutputFolder}\analysis`, next to the
-dataset's other outputs. The file-name pattern takes `{Name}` (the dataset),
+`{Name}` and `{Date}`; the default is `{OutputRoot}\analysis`, the report's
+folder, so a run's figure files and its report are together
+(`{OutputFolder}\analysis` would put them next to each dataset's other
+outputs). The file-name pattern takes `{Name}` (the dataset),
 `{Plot}` (the figure's id), `{Kind}` (`figure`), `{Group}` (the trial group's
 label of a per-group observation, else `all`), `{Unit}` (the observation's short
 label: `su12`, `ch7`, `dataset`), `{Index}` (the observation's number) and
@@ -1477,10 +1625,10 @@ with several observations gets `_<Unit>` unless its pattern names `{Unit}` or
 pattern names `{Group}` or `{Index}`. With the default `{Name}_{Plot}`,
 
 ```
-<outputFolder>/analysis/SYNTH-01_260918_101500_unit_card_su12.png
-<outputFolder>/analysis/SYNTH-01_260918_101500_unit_card_su14.png
-<outputFolder>/analysis/SYNTH-01_260918_101500_heat.svg                a dataset figure keeps <Name>_<id>
-<outputFolder>/analysis/SYNTH-01_260918_101500_unit_card_su12_Depth___0.5.png   observe.perGroup, group "Depth = 0.5"
+<outputRoot>/analysis/SYNTH-01_260918_101500_unit_card_su12.png
+<outputRoot>/analysis/SYNTH-01_260918_101500_unit_card_su14.png
+<outputRoot>/analysis/SYNTH-01_260918_101500_heat.svg                a dataset figure keeps <Name>_<id>
+<outputRoot>/analysis/SYNTH-01_260918_101500_unit_card_su12_Depth___0.5.png   observe.perGroup, group "Depth = 0.5"
 ```
 
 **Session figures' pages** (a [figure](Analysis-Configs#session-figures)
@@ -1585,6 +1733,7 @@ file can be large, since it holds the merged results and each session's own.
 | `observations` | the table `figureSessionObservations` returned, one row per matched observation: `kind`, `label`, `unitId`, `channel`, `column`, `shank`, `depth`, `meta`, `group`, `groupLabel`, `nSessions`, `unitIds` and `perSession` |
 | `results` | a struct array, one element per observation and figure (facet x trial group): `index` (the row of `observations`), `observation` (its label), `facet`, `group`, `label`, `status` (`done`, `skipped`, `error`), `message` and `F`, the merged figure (`[]` unless `done`) |
 | `perSession` | `{nObs x nSessions}`: row `i`, column `k` is session `k`'s own `figureCompute` result for observation `i` (`[]` where the session did not draw it) |
+| `values` | the trial panels' per-trial values of every merged figure in `results`, one table (`TrialDataExport.resultsTable`: `observation`, `figure`, `panel`, `layer`, `measure`, `dataset`, `session`, `sessionKey`, `trial`, `group`, `groupLabel`, `category`, `categoryLabel`, `series`, `seriesLabel`, `value`, `x`, `tA`, `tB`, then the trial parameters; [the data table](Analysis-Configs#the-data-table)); empty without trial panels |
 | `config` | the analysis config as a struct (`EphysAnalysisConfig.toStruct`) |
 | `created` | `yyyy-MM-dd HH:mm:ss` |
 
@@ -1651,6 +1800,126 @@ ignored and replaced.
 
 Path: the sort's run folder (`kilosort4/`, `si_<sorter>/`). Written by
 `EphysDataset.launchSorting`: `status_file`, `sorter` and `record`, the
-`processing.sorting` record `runKilosort` / `runSpikeInterface` made.
+`processing.sorting` record `runKilosort` / `runSpikeInterface` made,
+stamped at launch with its `event_id`, `started_at`, `performer` and
+`code_version` (`LabCapture.launchStamp`), so the computer that settles the
+run records it under that id.
 `EphysDataset.writeManifest` moves it into the manifest once the run is
 `"done"` and deletes it; a failed or stopped run records nothing.
+
+## Lab database bundle (`caraslabdb-bundle/1`)
+
+Path: `<labclient.DB.folder()>/outbox/<state>/<bundle_id>.json`, `<state>` one of
+`pending`, `claimed`, `held`, `failed`, `done`, `discarded`; `labclient.DB.folder()` is
+`%LOCALAPPDATA%\caraslabdb\client` (or `CARASLABDB_CLIENT_DIR`). Written by
+`LabCapture` when the [lab database](Lab-Database) is turned on here, one per
+record to send, and sent by `labclient.Sync`. Compact JSON, written by
+`labclient.Bundles.encode` only (atomically, `writeJsonFile`):
+
+```text
+{
+  "format":      "caraslabdb-bundle/1",
+  "bundle_id":   <the event's id, a uuid>,
+  "type":        "event" | "edges" | "files",
+  "captured_at": <yyyy-MM-ddTHH:mm:ss.SSSSSS±hh:mm>,
+  "captured_by": { "host", "os_user", "db_username", "person_id", "person_email" },
+  "after":       [<bundle ids to send first>],
+  "digest":      <SHA-256 of the record's JSON text; "" until every output's SHA-256 is known>,
+  "record": {
+    "dataset": { "name", "folder", "session_id", "subject_folder_id", "recording_start", "tool" },
+                  "tool" is the toolbox that owns the dataset ("ephys_analysis"): left out while
+                  "". A record of a folder with none (written before records named their
+                  toolbox) is sent only by the toolbox registered as taking those records
+                  (labclient.Sync.registerTool, TakesUntagged=true), which is this one
+    "subject_id": <the subject of an event of no dataset, left out while "">,
+    "event":   { "event_id", "event_type": "analysis" | "recording" | "behavior" | "husbandry",
+                 "occurred_at", "notes", "performer": { "person_id", "person_email" },
+                 "attributes_json": <JSON object as text>,
+                 "detail": { the event type's columns: analysis "pipeline_name", "code_version",
+                             "parameters_json", "environment_json", "started_at", "finished_at",
+                             "status"; recording "acquisition_system_code", "duration_s";
+                             behavior "trials_completed" (only what is known);
+                             husbandry "measure", "weight_g", "water_ml", "health_status" } },
+    "inputs":  [ <item>, ... ],   the files it read
+    "outputs": [ <item>, ... ]    the files it wrote
+  }
+}
+<item> = { "artifact_id", "path", "root", "rel", "bytes", "mtime", "sha256", "role",
+           "format", "kind", "replaces", "attributes_json" }
+```
+
+An `edges` bundle holds the inputs of an event already sent whose files were
+not in the database yet: `"record": { "event_id", "inputs": [<item>, ...] }`.
+`labclient.Sync` writes one when the database leaves inputs out, and sends it again
+until every file is there.
+
+A `files` bundle holds copies of files an event produced and what became of
+files: `"record": { "event_id", "attributes_json", "outputs": [<item>, ...],
+"dispositions": [ { "artifact_id", "disposition": "moved" | "deleted" |
+"replaced" | "restored", "successor_artifact_id", "occurred_at", "note",
+"attributes_json" }, ... ] }`. A copy's `attributes_json` names the file it
+copies (`copied_from`, `copied_from_path`, `copied_from_sha256`) and says
+whether it overwrote a file (`overwrote`). `OutputTransfer` (through the
+pipeline) and `runLocalCleanup` write them.
+
+An output's `attributes_json` has `dataset_rel` when the file is in its
+dataset's output folder: its path inside that folder, with `/` between
+folders (`kilosort4/spike_times.npy`). A copy made by the pipeline's output
+transfer keeps it, since the transfer keeps each dataset's layout. A file
+outside the output folder (a `.bin` in its own folder) has none, and neither
+has a file a clean up moved. `LabLocator` takes a dataset's output folder
+from it.
+
+- Times carry their zone offset; a rig time written without one (a folder
+  name, an old manifest) is read in the lab's time zone.
+- Numbers are written as MATLAB's `jsonencode` writes them: a size of
+  5 GB is `5.0E+9`. Any JSON reader reads them back exactly (whole numbers
+  up to 2^53).
+- Whatever the database stores as JSON (`parameters_json`, the processing
+  record's own JSON text; `environment_json`, the writer's provenance without
+  its config; `attributes_json`) is kept as text, so it is sent exactly as
+  captured and never decoded and encoded again.
+- `root` and `rel` are the file's storage root and its path below it
+  (`labclient.Roots`), `""` for a file under none of the roots mapped here.
+  `artifact_id` of an output is minted at capture, or kept from an earlier
+  record when the step left the file as it was; `replaces` is the id of the
+  file it rewrote (`""` when none, or when the new bytes are the same). An
+  input's `artifact_id` is known when this computer captured that file
+  (`""` otherwise; it is resolved when the record is sent).
+- `role` is the database's artifact role (`raw`, `spikes`, `lfp`,
+  `waveforms`, `derived`, ...), `kind` what the file is to this toolbox
+  (`raw`, `epsych`, `artifacts`, `bin`, `sorting`, `signals`,
+  `threshold_spikes`, `behavior`, `nwb`).
+- `digest` is the SHA-256 of `record` as `labclient.Bundles.encodeRecord` writes it.
+  Sending the same bundle twice is harmless: the database keeps the digest
+  with the event and answers "existing".
+- A `<bundle_id>.note.json` beside a bundle says when and why it moved
+  (`state`, `reason`, `at`, `host`) and what a person decided or the last
+  try found (`flags`: `on_behalf` for "Send as me", `needs_subject`,
+  `needs_login`); a claimed bundle has a heartbeat,
+  `<bundle_id>.claim.json`. The out-of-process hashes are in
+  `<labclient.DB.folder()>/hashing`.
+- `tests/matlab/testdata/bundle_event_v1.json` of the CarasLabDB repository is a complete example,
+  checked byte for byte by its `LabClientTests`.
+
+## Lab database session file (`<Name>_labdb.json`)
+
+Path: the dataset's folder. Written by `LabCapture` the first time something
+of the dataset is captured for the lab database, or by `copySessions` for a
+session it copied: `format` (`ephys-labdb-session/1`), `session_id` (the
+session's id in the database, the same on every record and every computer
+that reads the folder), `created_at`, `subject_id` (the database subject a
+person assigned the session to, `labclient.SubjectAssignDialog`; absent or `""`: the
+one the folder's name gives), `recording_event_id` and
+`behavior_event_id` (the copied session's events; `""` when none), `raw`
+(the raw files as captured, bundle items with their ids), `phy_opened` (the
+last 20 times phy was opened on the dataset's sort from the pipeline app:
+`results_dir`, `at`, `person_id`, `person_email`, `os_user`, `host`) and
+`curations` (what phy saved in a recorded sort, as captured:
+`event_id`, `""` when the save changed no file's bytes; `sort_event_id`, the
+sort's event; `results_dir`; `saved`, when phy saved; `files`, each file
+looked at with its size, time, id, SHA-256 and the event that made those
+bytes) and `copy_of_session_from` (the session id the folder had before
+it was found to be a copy of a recording already in the database, whose
+session it then took; `""` when it is not one). Not written while the
+database is off here.

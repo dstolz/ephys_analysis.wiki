@@ -7,6 +7,8 @@ X.close();  X.wait();       % no more batches; poll until every file is copied a
 disp(X.table())
 ```
 
+`CanRemoveFcn(src, copy)`, when set, is asked before a move removes a source (false: the source stays), and `sha256Of(src)` gives the SHA-256 the copy was checked with (`Verify="hash"`). The pipeline uses both when the [lab database](Lab-Database) is on: its moves are then checked by SHA-256, and a source goes only once its copy is recorded.
+
 ## Reference
 
 **Kind:** handle class (inherits `handle`) &nbsp;·&nbsp; **Source:** [pipeline/OutputTransfer.m](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/OutputTransfer.m)
@@ -31,6 +33,7 @@ disp(X.table())
   - [OutputTransfer.poll](#outputtransferpoll)
   - [OutputTransfer.progress](#outputtransferprogress)
   - [OutputTransfer.progressText](#outputtransferprogresstext)
+  - [OutputTransfer.sha256Of](#outputtransfersha256of)
   - [OutputTransfer.statusOf](#outputtransferstatusof)
   - [OutputTransfer.table](#outputtransfertable)
   - [OutputTransfer.versionFolder](#outputtransferversionfolder)
@@ -45,6 +48,7 @@ disp(X.table())
 | `LogFcn` | = `@(msg) fprintf('%s\n', msg)` |  | one line per batch queued and ended |
 | `ProgressFcn` | = `[]` |  | ProgressFcn(info) as the copy moves (info: see progress) |
 | `BatchFcn` | = `[]` |  | BatchFcn(batch) whenever a batch changes state |
+| `CanRemoveFcn` | = `[]` |  | CanRemoveFcn(src, copy) -&gt; logical, before a move removes a source |
 | `Destination` | `(1,1) string` = `""` | SetAccess=private | the folder the dataset folders go in |
 | `Method` | `(1,1) string` = `"copy"` | SetAccess=private | "copy" \| "move" (removed here once closed) |
 | `IfExists` | `(1,1) string` = `"version"` | SetAccess=private | "version" \| "overwrite" \| "skip" |
@@ -53,6 +57,7 @@ disp(X.table())
 | `Closed` | `(1,1) logical` = `false` | SetAccess=private | close() was called: no more batches |
 | `Canceled` | `(1,1) logical` = `false` | SetAccess=private | cancel() was called |
 | `Message` | `(1,1) string` = `""` | SetAccess=private | what the copy engine said last |
+| `Uid` | `(1,1) string` = `""` | SetAccess=private | this transfer's own id |
 | `Done` |  | Dependent | closed, and every batch finished |
 | `MaxGeneration` | = `3` | Constant | A file that changes while it is copied is copied again, in a batch of its own, at most this many times in all. |
 | `Final` | = `["done" "failed" "canceled" "skipped"]` | Constant, Access=private |  |
@@ -60,6 +65,7 @@ disp(X.table())
 | `Moved` |  | Access=private | containers.Map: lower-case source folders whose OnMoved was called |
 | `Job` | = `[]` | Access=private | the copy engine's job in flight |
 | `Polling` | `(1,1) logical` = `false` | Access=private |  |
+| `Sums` |  | Access=private | containers.Map: lower-case source path -&gt; its SHA-256 (Verify "hash") |
 | `LaterNote` | = `"; removed here once the run is over"` | Constant, Access=private |  |
 
 #### Constructor
@@ -78,6 +84,7 @@ disp(X.table())
 | [`f = datasetFolder(obj, key)`](#outputtransferdatasetfolder) | The folder KEY's files go to: &lt;Destination&gt;/&lt;key&gt;, or its version folder. |
 | [`poll(obj)`](#outputtransferpoll) | Advance the transfer, never waiting: read what the engine |
 | [`info = progress(obj)`](#outputtransferprogress) | Where the transfer is: a struct for a progress display. |
+| [`h = sha256Of(obj, src)`](#outputtransfersha256of) | The SHA-256 the engine took of source SRC and its copy ("" when it took none). |
 | [`[status, message, folder] = statusOf(obj, key)`](#outputtransferstatusof) | One dataset's transfer, for a result row: STATUS, MESSAGE, FOLDER. |
 | [`T = table(obj)`](#outputtransfertable) | One row per batch: Key, Dataset, Label, State, Message, DestDir, Files, Bytes. |
 | [`wait(obj, opts)`](#outputtransferwait) | Poll until every batch has finished (and, once closed, the moves are done). |
@@ -122,6 +129,7 @@ disp(X.table())
 | `[F, folders] = listFiles(b)` | private, Static | Every file of B's paths, with its place in the dataset folder (Rel). |
 | `s = listText(items)` | private, Static |  |
 | `makeFolder(p)` | private, Static |  |
+| `tf = mayRemove(obj, src, copy)` | private | CanRemoveFcn's answer for SRC (true without one; false when it fails). |
 | `n = nameOf(f)` | private, Static |  |
 | `b = newBatch()` | private, Static | An empty batch: every field a batch has, in order. |
 | `F = noFiles()` | private, Static |  |
@@ -248,6 +256,13 @@ Source: [pipeline/OutputTransfer.m](https://github.com/dstolz/ephys_analysis/blo
     LogFcn       @(msg), one line per batch queued and ended
     ProgressFcn  @(info) as the copy moves (info: see progress)
     BatchFcn     @(batch) whenever a batch changes state
+    CanRemoveFcn @(src, copy) -> logical, asked before a move removes
+                 a source (false: it stays here); the lab database
+                 uses it so no file goes before its copy is recorded
+    Uid          this transfer's own id (a uuid)
+
+  sha256Of(src) is the SHA-256 the engine took of a file it copied
+  with Verify="hash" (source and copy alike), "" otherwise.
 
   Methods: add, poll, close, cancel, wait, progress, statusOf, table,
   datasetFolder; static versionFolder (where a new transfer would put
@@ -427,6 +442,14 @@ s = progressText(info)
 ```
 
 One line for a log: how far a transfer is (progress).
+
+##### OutputTransfer.sha256Of
+
+```matlab
+h = sha256Of(obj, src)
+```
+
+The SHA-256 the engine took of source SRC and its copy ("" when it took none).
 
 ##### OutputTransfer.statusOf
 

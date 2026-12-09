@@ -36,18 +36,36 @@ probe folder and scans the config's project when its root is there. The app
 opens on the Project tab.
 
 **Startup window.** While the app starts, a small window in the middle of
-the screen shows its name, its version, the step under way (each tab
-built, the preferences, the config opened, the scan's datasets) and a
-progress bar. The main window is built hidden and shows when it is ready;
+the screen shows its name, its version (the release, the commit and the
+commit's date and time), whether a newer version is on GitHub, the step
+under way (each tab built, the preferences, the config opened, the scan's
+datasets) and a progress bar. It stays above all other windows, MATLAB's
+included, without taking the focus. The main window is built hidden and
+shows when it is ready;
 the small one then closes. Alerts raised meanwhile (a config that cannot
 be opened, datasets scanned with a problem) show on the main window once it
 is up, and a [sorting queue kept](Run-and-Flow-Tabs#queued-sorting-runs) for the scanned
 root is offered then. `Splash=false` starts without the small window; that
 is the default under `matlab -batch` (the test runs). The class is
 `AppSplash` (`pipeline/AppSplash.m`), shared with the analysis app and the
-channel mapper: on Windows a Windows Forms window (it paints without
-`drawnow`, so the hidden main window is not pushed to the screen piece by
-piece), elsewhere a uifigure. Most of a start is MATLAB making the window's
+channel mapper: on Windows a Windows Forms window on a thread of its own
+(`pipeline/private/AppSplashHost.cs`, compiled once into `tempdir`; it
+paints without `drawnow`, so the hidden main window is not pushed to the
+screen piece by piece, and it answers Windows while MATLAB is busy),
+elsewhere a uifigure kept on top (`WindowStyle` `"alwaysontop"`).
+
+**Newer version.** The first startup window of a MATLAB session asks GitHub,
+in the background (`backgroundPool`), whether the repository's `main` has
+commits this copy lacks (`ephysUpdateCheck`, GitHub's compare API; a copy
+without git compares the `VERSION` release numbers). The line under the
+version reads *Checking GitHub for a newer version ...* until the answer is
+in, then *This is the latest version on GitHub.* or *A newer version is on
+GitHub: N commits newer. Update with git pull.*; offline it says GitHub
+could not be reached. A newer version is also written in the Command Window,
+with the `git pull` command for this folder. Later startups in the session
+reuse the answer. Nothing is fetched or changed. `Splash=false` asks nothing.
+
+Most of a start is MATLAB making the window's
 components, so the hidden window is laid out once, when it shows (the
 status bar is not painted before), with the Project tab's contents alone:
 each other tab is laid out the first time it is shown.
@@ -60,7 +78,10 @@ scanned, and neither is one on a network share (a `\\server` path or a
 mapped network drive) that does not answer within 5 s (`folderReachable`):
 the status bar says which and why, and **Scan** waits for when it can be
 reached. The config reopened is the last file opened or saved: after **New
-config** (no file yet) the next launch still reopens that file.
+config** (no file yet) the next launch still reopens that file. A scan opens
+only the recording files that are new or changed since this computer last
+read them ([What Scan does](Project-Tab#what-scan-does)), so the first scan of a
+project on a computer is the slow one.
 
 **New config**, **Open config...**, **Open recent**, **Create synthetic test
 project...** and closing the window ask first when the config has unsaved
@@ -165,7 +186,7 @@ Synthetic | Clean up.
 
 | Color | State | When |
 | --- | --- | --- |
-| gray | disabled | Artifacts, Sorting, Signals, Spikes, Export, Analysis: the step is switched off. The Artifacts tab still turns amber or red for the common reference's (`Reference` section's) problems, since every step reads it |
+| gray | disabled | Artifacts, Sorting, Signals, Spikes, Export, Analysis: the step is switched off. The Artifacts tab still turns amber or red for the common reference's (`Reference` section's) and ICA denoising's (`ICA` section's) problems, since every step reads them |
 | green | ready | the step is enabled and its settings raise no issue. Project: datasets are scanned. Trials: every selected pairing is approved. Probe: every selected dataset has a probe, its own or the default |
 | amber | needs attention | config warnings for the tab. Project: no datasets scanned. Trials: some selected pairings are not approved. Probe: selected datasets without a probe, or whose probe file is not there |
 | red | error | config errors for the tab; a run refuses to start |
@@ -183,7 +204,7 @@ hints there too.
 
 ## The analysis app
 
-**File → Open analysis app...** opens [`EphysAnalysisApp`](Analysis-App),
+**File → Open analysis app...** opens [`EphysFigGenApp`](Analysis-App),
 a separate window for quick-look figures of this project's outputs (PSTHs,
 rasters, evoked potentials, rates, tuning, probe maps). With a project root
 set it opens on that root, output root, name pattern and Open Ephys recording
@@ -198,7 +219,7 @@ that folder is not on the path, an alert says so.
 ## Copying files for the analysis app
 
 **File → Copy files for the analysis app...** (the folder-arrow tool on the
-toolbar) copies just the files [`EphysAnalysisApp`](Analysis-App)
+toolbar) copies just the files [`EphysFigGenApp`](Analysis-App)
 reads, for the ticked datasets (every dataset when none is ticked), to
 another folder, so the analysis runs on another computer without the
 recordings or the rest of the pipeline's outputs. The window
@@ -247,7 +268,7 @@ The config does not validate with **Copy outputs to** set to **move**: the
 move removes the outputs here once they are copied, while the files for the
 analysis app are read from them.
 
-On the other computer, `EphysAnalysisApp("<folder>")` finds the datasets
+On the other computer, `EphysFigGenApp("<folder>")` finds the datasets
 (a root of outputs without recordings is read as its datasets). The manifest
 names the probe file by its path on the pipeline computer; the analysis uses
 the file of the same name beside the manifest when that path is not there
@@ -270,7 +291,7 @@ What the app holds lives in one of three places:
 | Where | What | Saved |
 | --- | --- | --- |
 | the pipeline config (a `.json` file) | every step's settings and which steps are enabled, the project root, output root and name pattern, the source settings, the digital-line names and polarity, the dataset selection | by **File → Save config**; `*` in the title marks unsaved changes |
-| each dataset's manifest (`<Name>_manifest.json` in its recording folder) | what belongs to one recording: its probe, excluded channels, manual artifact periods, sorted-output folder, Epsych2 session and trial-pairing cuts | at once, when they change; a config never holds them |
+| each dataset's manifest (`<Name>_manifest.json` in its recording folder) | what belongs to one recording: its probe, excluded channels, manual artifact periods, ICA components, sorted-output folder, Epsych2 session and trial-pairing cuts | at once, when they change; a config never holds them |
 | the app preferences ([Preferences](#preferences)) | what belongs to neither: the window, the probe folder, the phy command, recent configs, table layouts and sorts, display options, the Copy, Synthetic and Clean up tabs' settings | on close, and when some of them change |
 
 So one config can run on another project, and what was decided about one
@@ -332,9 +353,9 @@ that recording again by its folder.
 
 | Action | Target |
 | --- | --- |
-| Trials: every control but Prefetch ticked; Probe: Exclude channels, the channel-count check; Artifacts: Detect / Preview, manual periods table; Sorting: Use folder / Use auto / Open in phy, Optimize for probe (the default probe when the dataset has none); Spikes: Preview; Analysis: Open report / Open figures folder (the active dataset's first); Visualize; Review; Project: Associate file / Clear, the Tools panel set to **Active dataset** | the **active dataset** |
+| Trials: every control but Prefetch ticked; Probe: Exclude channels, the channel-count check; Artifacts: Detect / Preview, Manual periods...; Sorting: Use folder / Use auto / Open in phy, Optimize for probe (the default probe when the dataset has none); Spikes: Preview; Analysis: Open report / Open figures folder (the active dataset's first); Visualize; Review; Project: Associate file / Clear, the Tools panel set to **Active dataset** | the **active dataset** |
 | Run pipeline, Dry run, Run this step, Plan, Signals / Export / Analysis target tables; Project: Find sessions for selected, the Tools panel set to **Ticked datasets**; Clean up: Preview and the files it lists | the rows **ticked** in the Project table (`Project.Selection = "list"`), or **all** datasets when none are ticked (`"all"`) |
-| Trials: Prefetch ticked | the rows **ticked** in the Project table; with none ticked it asks you to tick some |
+| Trials: Prefetch ticked; Probe and Artifacts: Apply to ticked datasets | the rows **ticked** in the Project table; with none ticked it asks you to tick some |
 | Probe: Assign to selected datasets | the rows **ticked** in the Project table, or the **active dataset** when none are ticked |
 | Project: Tags... (and Dataset → Tags...) | the rows **selected** (highlighted) in the Project table, ticked or not, or the **active dataset** when none is selected |
 | Project: a click on a Tags cell | that row's dataset (it becomes the active one) |
@@ -360,8 +381,9 @@ that recording again by its folder.
    or let **Auto approve when the counts match** approve the clean ones.
 4. **Probe**: pick a probe map, **Assign to all datasets** or set it as the
    config's default probe. Enter per-recording **Exclude channels**.
-5. **Artifacts** (optional): set the common reference; tune and preview the
-   detector; mark manual periods on its plot.
+5. **Artifacts** (optional): set the common reference, and ICA denoising if
+   many channels share noise ([ICA components](Artifacts-Tab#ica-components)); tune and
+   preview the detector; mark manual periods on its plot (**Manual periods...**).
 6. Enable the steps you want on their tabs (**Sorting**, **Signals**,
    **Spikes**, **Export**, **Analysis**) and set their options. Each tab has **Run this
    step** for a single step over the selected datasets. For **Analysis**,
@@ -478,7 +500,7 @@ of a config lives here:
 | `TrialsParamColumns`, `TrialsColumnOrder` | the trial parameters shown in the Trials table, and its column order (table variable names; a parameter column is `Param_<name>`) |
 | `TrialsLabelParams` | the trial parameters written as trial labels in the Trials plot |
 | `VizOptions` | the Visualize tab's display settings |
-| `ArtifactViewOptions` | the Artifacts tab's viewer options: Context, Channels, Scale (and Lanes when Manual), Color by shank, Shade artifacts. The detection settings and the reference are the config's; Order by probe and Shank follow the dataset's probe |
+| `ArtifactViewOptions` | the Artifacts tab's viewer options: Context, Channels, Scale (and Lanes when Manual), Color by shank, Shade artifacts, ICA, Follow component, Heatmap, Traces on top. The detection settings and the reference are the config's; Order by probe and Shank follow the dataset's probe |
 | `CopyOptions` | the Copy tab's subject, roots, pairing and copy options (not the dates) |
 | `SynthOptions` | the Synthetic tab's settings and its design (as `SyntheticDesign` JSON in `design`; a design saved by an older generator is not restored) |
 | `DiagramView`, `DiagramLayout`, `DiagramDirection` | the Diagram tab's **View** (`detail` \| `overview`), **Layout** (`tree` \| `steps`) and **Direction** (`vertical` \| `horizontal`) |
@@ -500,15 +522,17 @@ preference: its settings live in its own file, which its Windows task reads.
 | generated `.m` script | File → Generate script |
 | `<project root>/pipeline_<config name>.m` | each run with **Save the pipeline script on each run** ticked (not a dry run) |
 | `<output root, else project root>/pipeline_runs/<runId>_<config name>.json` | each run (not a dry run): its run record |
-| `<Folder>/<Name>_manifest.json` | scan, probe assignment, exclusion change, manual artifact edit, sorting / behavior association, **Approve pairing** / **Mark unreviewed** (and an automatic approval), each sorting launch and completion |
+| `<Folder>/<Name>_manifest.json` | scan, probe assignment, exclusion change, manual artifact edit, **ICA components...** **Save** (its `ica` block: the components removed, who chose them and the model they were chosen on; also written when a suggestion is made or a choice voided), sorting / behavior association, **Approve pairing** / **Mark unreviewed** (and an automatic approval), each sorting launch and completion |
+| `%LOCALAPPDATA%\ephys_analysis\recording_index.mat`: what was read from each recording file, so the next scan does not open it ([What Scan does](Project-Tab#what-scan-does)) | scan and **Refresh metadata**, when a file was read that the index did not hold |
 | Open Ephys part folders (`openephys-part.json`) inside a session folder | a scan with **one dataset per recording** |
 | `<outputFolder>/<Name>_events.mat` | Trials **Load** or **Prefetch ticked** (a cache of the digital lines) |
 | `<outputFolder>/<Name>_behavior.mat` | the behavior step, or Trials **Write behavior .mat** |
 | `<outputFolder>/<Name>.bin` (or `<Name>_ks4.bin`; in `Sorting.BinDir` instead of the output folder when that is set) + `.json`, `<outputFolder>/kilosort4/{settings.json, run_ks4.py, ks4_launch.cmd, ks4_run.log, ks4_status.json, ks4_exit.txt}` and the phy files (plus `<probe>_excluded.json` with excluded channels, `<probe>_spaced.json` with `shank_spacing`, and `previous_<yyyyMMdd_HHmmss>/` holding an earlier sort's curation) | Sorting (a dry run writes only `settings.json` and `run_ks4.py`, into `kilosort4/dryrun/`) |
-| `<outputFolder>/<Name>_artifacts.json` | Artifacts (cache) |
-| `<outputFolder>/<Name>_envelope_<what>.dat` (a `.partial` file while it is built) | Visualize, in the background, the first time it shows a signal: the min / max that wide views and the overview strip draw ([format](File-Formats#signal-envelope-name_envelope_whatdat)) |
+| `<outputFolder>/<Name>_artifacts.json` | Artifacts (cache), and the precompute after a copy ([Precompute for curation](Copy-Tab#precompute-for-curation)), which also writes `<Name>_events.mat`, `<Name>_ica.mat` and the recording's envelope (and, with the ICA model there, the ICA components' activity) |
+| `<outputFolder>/<Name>_ica.mat` | ICA denoising: the fitted model, written by the first read of the recording with ICA on (**ICA components...**, **Fit ticked**, **Detect / Preview**, a run). It is a record of what the components were taken from, not a disposable cache, and is kept with the manifest |
+| `<outputFolder>/<Name>_envelope_<what>.dat` (a `.partial` file while it is built) | Visualize, in the background, the first time it shows a signal, and the Artifacts tab (the recording as stored, and with an ICA model the ICA components' activity, `<Name>_envelope_components.dat`) the first time it shows a dataset: the min / max that wide views and the overview strips draw ([format](File-Formats#signal-envelope-name_envelope_whatdat)) |
 | `<Name>_extract_<TYPE>.mat` (or `<Name>_extract.mat`), `<Name>_spikes.mat`, `<Name>.nwb` (+ `<Name>_nwbinspector.json`) | Signals, Spikes, Export |
-| the analysis config's figure files (by default `<outputFolder>/analysis/<Name>_<Plot>.png` / `.svg`), its report (by default `<output root, else project root>/analysis/analysis_report.html`) and `<report folder>/analysis_runs/<runId>_<name>.json` | Analysis (a dry run writes nothing) |
+| the analysis config's figure files (by default `<output root, else project root>/analysis/<Name>_<Plot>.png` / `.svg`), its report beside them (by default `<output root, else project root>/analysis/analysis_report.html`) and `<report folder>/analysis_runs/<runId>_<name>.json` | Analysis (a dry run writes nothing) |
 | `cluster_notes.tsv`, `quality_metrics.json`, `quality_report.html` in the sorted-output folder | a Review **Notes** edit; loading a sort on the Review tab (the metrics' cache); Review **QC report** |
 | probe `.json` in the probe folder | Import, Designer save, Notes edit |
 | `<probe>.ks4.json` next to a probe map | **Optimize for probe**, when it generates the file |
@@ -519,6 +543,7 @@ preference: its settings live in its own file, which its Windows task reads.
 | `%LOCALAPPDATA%\ephys_analysis\copy_jobs\<batch>\`: the copy engine's job, progress and heartbeat files | while a copy batch is in flight; removed when it ends |
 | `%LOCALAPPDATA%\ephys_analysis\copy_schedule\`: `schedule.json`, `task.xml`, `startup.m`; the Windows task `\ephys_analysis\Copy sessions (<user>)` | Copy → Save schedule (Remove deletes the task and the first two) |
 | the same folder: `copy_schedule.log` (appended; the previous 5 MB in `copy_schedule.1.log`), `last_run.json`, `matlab.log` | each scheduled run |
+| `%LOCALAPPDATA%\ephys_analysis\precompute_jobs\<job>\`: `job.json`, `status.json`, `log.txt`, `matlab.log`, `startup.m`, `cancel` | Copy selected with a step ticked on the Precompute panel ([Precompute for curation](Copy-Tab#precompute-for-curation)); deleted after a week |
 | `<Folder>/<Name>_cleanup.json`; **deletes**, recycles or moves (to `<folder>\<dataset key>\...`) the files the Clean up preview marks Remove | Clean up → Delete / Recycle / Move files..., after its confirmation |
 
 A dataset's output folder (`<outputFolder>`) is `<Output root>/<Name>` when an

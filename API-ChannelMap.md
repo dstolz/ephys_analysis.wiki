@@ -1,6 +1,8 @@
 `ChannelMap` holds the channel mapper's logic as static methods, with no window: it parses a vendor's connector rows into faces, mates a package's connectors with a headstage's (`"reference"`: the column mirror, or `"rotated"`: turned 180°), resolves each probe site through the chain to a hardware channel and a recording row, writes the result as text (TSV, CSV, Markdown or MATLAB), and exports a Kilosort4 probe `.json` with its `.chanmap.json` sidecar (`exportKS4`). [`ChannelMapperApp`](API-ChannelMapperApp) is the window on top of it, and [`HardwareBank`](API-HardwareBank) supplies the parts. Hardware channels are 0-based, as `EphysReader.ChannelNumbers`; Kilosort4's `chanMap` is the 0-based recording row of each site ([Probe tab](Probe-Tab), [Python drivers](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#channel-numbering-caveat)).
 
-**Source:** [`pipeline/ChannelMap.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ChannelMap.m). Tested by [`test_ChannelMapper.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ChannelMapper.m), whose golden chains include H32 + RHD2132 (probeinterface's `H32>RHD2132`) and H64LP + RHD2164 (`H64LP_4x16lin_probemap.json`).
+Its results agree with probeinterface's wiring for H32 + RHD2132 (`H32>RHD2132`) and with the repository's H64LP + RHD2164 map (`H64LP_4x16lin_probemap.json`).
+
+**Source:** [`pipeline/ChannelMap.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ChannelMap.m)
 
 ## Reference
 

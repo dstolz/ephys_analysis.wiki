@@ -6,7 +6,7 @@ issues = D.validate(["Stim" "InTrial"], "Depth", 16);
 D.save("design.json");  D2 = SyntheticDesign.load("design.json");
 ```
 
-**Source:** [`pipeline/SyntheticDesign.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/SyntheticDesign.m). Tested by [`test_SyntheticGenerator.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_SyntheticGenerator.m).
+**Source:** [`pipeline/SyntheticDesign.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/SyntheticDesign.m)
 
 ## Reference
 

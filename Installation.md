@@ -6,8 +6,8 @@ pipeline. It scans recordings (Intan, Open Ephys GUI sessions, TDT blocks,
 or the universal binary format), writes derived-signal and spike `.mat`
 files, optionally hands the recordings to **Kilosort4** for spike sorting
 (in a separate Python/conda environment, with **phy** to curate the
-result), and exports files for other tools (Chronux, FieldTrip, event
-epochs, kCSD, NWB). This guide sets up a Windows 11 machine to run the app
+result), and exports an NWB 2 file per dataset. This guide sets up a
+Windows 11 machine to run the app
 end to end (what runs on macOS and Linux:
 [platforms.md](Platforms)). Everything except spike
 sorting, probe design and the NWB export needs MATLAB alone, so the MATLAB
@@ -24,6 +24,7 @@ steps can run before Python is installed.
 - [5. (Optional) Install `phy` for manual curation](#5-optional-install-phy-for-manual-curation)
   - [(Optional) SpikeInterface sorters](#optional-spikeinterface-sorters)
   - [(Optional) A Python for the NWB export](#optional-a-python-for-the-nwb-export)
+  - [(Optional) Picard, for ICA denoising](#optional-picard-for-ica-denoising)
 - [6. Point the app at your Python environments](#6-point-the-app-at-your-python-environments)
 - [7. Verify everything works](#7-verify-everything-works)
 - [Troubleshooting installation](#troubleshooting-installation)
@@ -35,7 +36,7 @@ steps can run before Python is installed.
 | Component | Purpose | Required? |
 | --- | --- | --- |
 | MATLAB R2023a or later + Signal Processing Toolbox | Runs the app and every MATLAB step | Yes |
-| Statistics and Machine Learning Toolbox | Automatic bad-channel detection in derived signals; the analysis module's response statistics and auROC | Optional |
+| Statistics and Machine Learning Toolbox | Automatic bad-channel detection in derived signals; ICA denoising; the analysis module's response statistics and auROC | Optional |
 | Parallel Computing Toolbox | Runs artifact scans and spike detection in chunks on a process pool | Optional |
 | Miniconda (Windows) | Hosts the Python environments below | Only for sorting, probe design and the NWB export |
 | `kilosort` conda env (kilosort, probeinterface, torch) | Runs the sorting step and the probe designer | Only for sorting / probe design |
@@ -43,8 +44,9 @@ steps can run before Python is installed.
 | NVIDIA GPU + driver | Kilosort4 runs dramatically faster on GPU | Recommended, not required |
 | `phy` conda env (phy) | Manual curation of sorting results | Optional |
 | A Python with pynwb and nwbinspector | The NWB export (`Export.Formats` `nwb`, `EphysDataset.exportNWB`) | Only for the NWB export |
-| [FieldTrip](https://www.fieldtriptoolbox.org/) on the MATLAB path | Validates the FieldTrip export; analyzing it | Optional |
-| [Chronux](http://chronux.org) (bundled in `toolboxes/chronux`) | Analyzing the Chronux export | Optional |
+| [FieldTrip](https://www.fieldtriptoolbox.org/) on the MATLAB path | Validates the dataset browser's FieldTrip structures; analyzing them | Optional |
+| [Chronux](http://chronux.org) (bundled in `toolboxes/chronux`) | The analysis app's spectral panels; the dataset browser's Chronux connector | Optional |
+| [Picard](https://github.com/pierreablin/picard) (bundled in `toolboxes/picard_matlab`) | ICA denoising with its default method, `Picard` (`ICA.Method`); the `RICA` method needs only MATLAB's Statistics and Machine Learning Toolbox | Optional |
 | This repository (`ephys_analysis`) | Contains the app and MATLAB path helpers | Yes |
 
 What each MATLAB toolbox is used for, function by function, is listed under
@@ -202,6 +204,23 @@ numpy 2.4.6 (Python 3.11). On the Export tab, set **Python (NWB)** to that
 env's `python.exe` (`Export.NWB.PythonExe`). Left blank, the Sorting tab's
 Python is used.
 
+### (Optional) Picard, for ICA denoising
+
+The Artifacts tab's **ICA denoising** panel offers two methods. **RICA** is
+MATLAB's own and needs only the Statistics and Machine Learning Toolbox.
+**Picard** (Ablin, Cardoso & Gramfort 2018; the panel's default) needs Picard's
+MATLAB code, which comes with this repository in `toolboxes/picard_matlab`.
+There is nothing to install: the code finds that folder by itself.
+
+- Check it in MATLAB: `usePicard` returns `true` when Picard is found.
+- To use another copy of Picard, set the environment variable `PICARD_DIR` to
+  its clone (or to the clone's `matlab_octave` folder). That copy is then used
+  instead of the bundled one.
+
+Picard is BSD-licensed (3-clause). If the folder is missing, a config with ICA
+on and the Picard method stops at the check, with a message that says where
+Picard is looked for.
+
 ## 6. Point the app at your Python environments
 
 1. Launch the app in MATLAB:
@@ -217,9 +236,10 @@ Python is used.
    - **Conda env**: leave blank, since the Python exe above already points
      inside the `kilosort` env. When it is set, the drivers run through
      `conda run -n <env>`, which needs `conda` on `PATH`.
+3. Go to the **Review** tab:
    - **Phy command**: leave blank for the default, the `phy` executable of
      the `phy` env from step 5 (`envs\phy\Scripts\phy.exe`). It is looked
-     for in the conda install that holds the Python exe, the one
+     for in the conda install that holds the Sorting tab's Python exe, the one
      `CONDA_EXE` names, `%LOCALAPPDATA%\miniconda3`,
      `%USERPROFILE%\miniconda3` and `%USERPROFILE%\anaconda3`; when none has
      it, the default is `conda run -n phy phy`, which needs `conda` on
@@ -261,5 +281,8 @@ See also [Quick start](Quick-Start).
   than R2023a.
 - **`butter` or `filtfilt` not found**: the Signal Processing Toolbox is
   missing.
+- **ICA: "needs Picard's MATLAB code"**: the folder `toolboxes/picard_matlab`
+  is missing from your copy of this repository. Restore it (see the Picard
+  step above), or choose the RICA method.
 
 More problems and their fixes: [Troubleshooting and FAQ](Troubleshooting-and-FAQ).

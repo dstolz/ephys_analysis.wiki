@@ -68,17 +68,42 @@ of Every parameter and each direction keeps its own.
 ![The Diagram tab, Every parameter view](images/app-diagram-tab.png)
 
 **Every parameter** is one tree: the raw
-recording at the top, then the common reference, drawn once, and under it
-the steps that read the recording, each drawn top-down from its own colored
-step box to the files it writes:
+recording at the top, then the channels left out, then the common reference,
+drawn once, and under it the steps that read the recording, each drawn
+top-down from its own colored step box to the files it writes:
 
+- **Leave out channels**: the channels no step reads, drawn once above the
+  reference since none of them takes part in it. With **Leave out bad
+  channels** ticked (`Artifacts.ExcludeBadChannels`), the active dataset's
+  bad channels and where they came from (*bad: 3 (set by hand), out of every
+  step*; *worked out at the first read* while the list was never set); with
+  it off, the bad channels that are still read. Then the Probe tab's
+  exclusions, which the reference, artifact detection and sorting leave out.
+  Dashed *every channel is read* when there are none. The box opens the
+  Artifacts tab's bad-channel controls.
+- **ICA denoising** (the `ICA` section, set on the Artifacts tab), drawn once
+  between the channels left out and the common reference, only while ICA is
+  enabled: the method and the number of components, the fit's high-pass,
+  segments and sample size, whether the components are picked by hand or
+  automatically (and by which rules), that they are taken out of each read as
+  stored, before the references, and the Signals it does not reach (*not
+  Signals' LFP*). For the active dataset it says what it removed (*removed:
+  1,4 (set by hand)*, *removed: none*), that its choice was voided (*choice
+  voided by a new fit: a run stops until components are picked*) or that it is
+  *not reviewed* (*a run stops until components are picked*, or *suggested at the
+  first read*). The
+  box opens the ICA tab's controls. The Signals branches say *ICA denoised*
+  or *no ICA (not ticked)* in their first box (a signal denoised without a
+  common reference reads *no common reference*), the sorting `.bin` is *the
+  recording, ICA denoised first*, and Spikes adds *ICA denoised, then the
+  reference*.
 - **Common reference** (`Reference.Mode`, set on the Artifacts tab): the one box for the
   whole pipeline, since every step subtracts it once from its own read of the
-  recording; for `"wcar"` an *Adaptive weighted CAR* box with its order,
-  alpha, drift, Q, estimate and high-pass, which opens the WCAR controls. It
-  lists what leaves it out: the Signals not ticked for it (*not Signals' LFP*
-  by default) and the common-mode artifact detector, which looks for the very
-  mean it subtracts. Dashed *none (as recorded)* when it is off.
+  recording. It lists what leaves it out: the Signals not ticked for it (*not Signals' LFP*
+  by default), the common-mode artifact detector, which looks for the very
+  mean it subtracts, the channels left out above, and the active dataset's own
+  **Left out** list, with the number of channels it is taken over (*over 61
+  of 64 channels*). Dashed *none (as recorded)* when it is off.
 - **Artifacts**: chunked reading, the detection
   filter, the detector (method, window, threshold), channel coincidence,
   merge / pad, the automatic intervals, and the artifact periods
@@ -105,8 +130,7 @@ step box to the files it writes:
   when `Signals.BlankArtifacts` is off) over the LFP (resample, band filter,
   notch), MUA (bandpass, rectify, resample, integrate) and SPIKE (resample,
   bandpass) branches, each of whose first box says whether it takes the
-  common reference (*common CMR referenced*, *adaptive weighted CAR
-  referenced*) or not (*as recorded (no common reference)*); the AUX and digital-event branches hang from the read
+  common reference (*common CMR referenced*) or not (*as recorded (no common reference)*); the AUX and digital-event branches hang from the read
   beside the channel selection, since neither is referenced or
   channel-selected. The amplifier branches end with bad-channel
   interpolation, the channel remap and the output file. Export and Analysis
@@ -135,7 +159,8 @@ summary line (`N of 4 raw-data step(s) enabled`) counts Artifacts, Sorting,
 Signals and Spikes, wherever they hang.
 
 With an active dataset the recording node shows its name, rate and channel
-count, and the Sorting branch shows its probe and exclusions.
+count, and the Sorting branch shows its probe and the channels dropped from
+its `chanMap` (the Probe tab's exclusions and the bad channels left out).
 
 **Click a box to open the setting it draws**: the app switches to the tab that
 holds it, scrolls it into view, focuses it and colors it blue and bold until
@@ -159,7 +184,10 @@ sessions (their search folders and how they are matched, or, with
 `Behavior.Search` off, the active dataset's associated session) and the probe map
 (the active dataset's own, else the default). The recording box also stands
 for the dataset's manifest (probe, channel exclusions, manual artifact
-periods) and names the common reference. An arrow runs from each input or
+periods), names the common reference (and, with ICA enabled, *ICA denoising:
+<method>* above it) and, with **Leave out bad channels** ticked, lists the bad
+channels every step leaves out. The Signals box adds *ICA: LFP + MUA* for the
+signals that take it. An arrow runs from each input or
 written file to every step that reads it, in the color of whatever wrote
 it:
 
@@ -237,7 +265,10 @@ or `Selection: all 4 dataset(s).` (none ticked).
   `Sorting.MaxConcurrent`. With background execution, a run sorts this many
   datasets at a time and starts the next as one finishes. It writes each
   dataset's run files first (the `.bin` included), so the next
-  one is ready to go. The run stays busy until the last dataset has started;
+  one is ready to go. With the Artifacts step in the Run, a dataset whose
+  artifacts are found while every slot is taken waits as `queued`, and the
+  next datasets' artifacts are found meanwhile; it starts when a slot frees.
+  The run stays busy until the last dataset has started;
   **Cancel** stops the wait (runs already started carry on). The current-step
   line says how many are running, finished and still to start. Runs from an
   earlier Run that are still going count too. With two or more at once and
@@ -257,7 +288,9 @@ or `Selection: all 4 dataset(s).` (none ticked).
   when Execution is blocking.
 - **Parallel: chunks on the process pool** and **Max workers** (blank =
   automatic): `Parallel.Enabled` / `MaxWorkers`, used by the artifacts step,
-  the Artifacts tab's **Detect / Preview** and spike detection. The results
+  the Artifacts tab's **Detect / Preview** and spike detection, and, with
+  background sorting next to the artifacts step, to write each sorting
+  `.bin` on a worker while the next dataset's artifacts are found. The results
   are the same with and without the pool, and the number of chunks in flight
   is capped by free memory. Without the Parallel Computing Toolbox, or when
   memory allows fewer than two workers, the steps run serially and warn; see
@@ -333,11 +366,12 @@ was recorded, added by the app), **Key**, **Output** (the file or folder the ste
 | `exists: skip (SkipExisting)`, `exists: will re-sort` | sorted output exists; **Skip datasets already sorted** decides |
 | `skip: Kilosort4 queued`, `skip: Kilosort4 running` | a Kilosort4 run of the dataset waits in the queue or is going |
 | `no recording files` | the folder holds no readable recording |
-| `no probe`, `probe file missing`, `probe-channel mismatch` | the probe check (a mismatch: the probe has more sites than the recording has channels) |
+| `no probe`, `probe file missing`, `probe-channel mismatch` | the probe check (a mismatch: the probe has more sites than the recording has channels; channels switched off during recording are not one: their sites are left out, and the Note says so) |
 | `behavior file missing`, `no session` | the associated session file is not there; none is associated and **Search** is off |
 | `no extract file` | Export needs the Signals files, which are not there, and Signals is not part of this run |
 | `duplicate output` | another dataset of the project writes the same file |
 | `exists: new version` (transfer) | with **Copy outputs to** on, the dataset's folder at the destination already holds a copy: this Run's go to the version folder **Output** names (`<session>_v2`, ...). `exists: overwrite` and `exists: skip` say what happens to the files already there; `ready`: the folder is not there yet |
+| `error: ICA` | ICA denoising is on and the dataset's recording must not be read yet: with *By hand*, its components were never reviewed, or a refit voided them; they were chosen on another model; with *Automatically*, a choice made by hand was voided by a refit and no suggestion replaces it; or its recording cannot be read from any sample, which the fit needs. The Note says which. Open **ICA components...** on the Artifacts tab, or turn ICA off |
 | `error: ...` | the dataset cannot run: a setting that cannot apply to it (`error: LFP_Fs above the recording rate`), an output folder shared with another dataset, its sorted-output folder missing, a name that gives no unit identity, unit labels that would clash with another recording's, a copy destination that is the dataset's own folder |
 
 Rows whose status starts with `duplicate` or `error` block the run. The full
@@ -360,11 +394,7 @@ During a run:
   tells how long they will take. No time left is shown until 1% of the step
   is done and 5 s have passed. The artifact detection a Sorting, Signals or
   Spikes step needs reports as that step, and the NWB export as the
-  `export` step. With the weighted CAR (Reference WCAR) the windows of its
-  state's passes move the **Current** bar too: in the first half of the
-  artifact detection when it is worked out there, else in the next quarter
-  of a Sorting dataset (after its artifact intervals) or half of what is
-  left of a Spikes dataset.
+  `export` step.
 - The **Log** gets one timestamped line per event.
 - The results table fills as the Run goes, one row per step and dataset:
   **Step**, **Dataset**, **Subject**, **Date**, **Status**, **Message**, **Output**,
@@ -518,7 +548,8 @@ results and log keep the left three quarters and a diagram of the run takes
 the right quarter. It draws every
 step in execution order (Probe check, Behavior, Artifacts, Sorting, Signals,
 Spikes, Export), in the Diagram tab's step colors, each with a line saying
-what it does under the working config.
+what it does under the working config (with ICA on, the Signals line adds the
+signals it denoises: *LFP + MUA ICA denoised*).
 
 - The step underway is tinted, framed in its color with a pulsing ring, and
   shows `RUNNING`, its percentage, a moving bar, the dataset (*Dataset 2 of
@@ -532,7 +563,12 @@ what it does under the working config.
   monitor sees it end), red when any row is an error.
 - A cancel leaves its step at the percentage it reached and the later steps
   `not run`. Steps outside the run are dashed.
-- The headline says which step of how many is underway and for how long, or
+- With background sorting, Artifacts and Sorting run together, dataset by
+  dataset: both are underway at once (the Sorting box says *each starts once
+  its dataset's artifacts are found*), Artifacts is done once the last
+  dataset's sort is being prepared, and the time left counts the two as one.
+- The headline says which step of how many is underway (*Steps 3 and 4 of 5:
+  Artifacts and Sorting* while the two run together) and for how long, or
   how the run ended.
 
 Before the first run the diagram previews the ticked steps and follows the

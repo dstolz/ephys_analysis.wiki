@@ -105,11 +105,11 @@ An inverted line's intervals are the complement of its high runs inside the reco
 
 ## Pairing trials with the trial line
 
-Epsych2 holds a line high for the duration of each trial (`InTrial` by default). `pairEpsychTrials` pairs them **in order**: trial 1 with the first interval, and so on. The Epsych2 timestamps are never used.
+Epsych2 holds a line high for the duration of each trial (`InTrial` by default). `pairEpsychTrials` pairs them **in order**: trial 1 with the first interval, and so on. The Epsych2 timestamps do not decide the pairing; they only check it (the timing check, below).
 
 ```matlab
 P = pairEpsychTrials(trials, E.events, E.Fs, TrialLine="InTrial", NumSamples=E.nSamples, Warn=false);
-P.nPaired, P.countMismatch, P.partialIntervals, P.unpairedTrials
+P.nPaired, P.countMismatch, P.timingMismatch, P.partialIntervals, P.unpairedTrials
 ```
 
 | Option | Meaning |
@@ -118,12 +118,15 @@ P.nPaired, P.countMismatch, P.partialIntervals, P.unpairedTrials
 | `InvertedLines` | lines to treat as active low before pairing (pass none if the events already had polarity applied) |
 | `NumSamples` | the recording's sample count, used to flag intervals that touch its start or end |
 | `CutTrials`, `CutIntervals` | `[fromStart fromEnd]` counts dropped before pairing |
+| `DropIntervals` | indices of single trial-line intervals to drop from the middle of the list (a glitch pulse), numbered as in `P.intervals` |
 | `SignalFs` | struct of derived-signal rates, to add sample columns at those rates |
-| `Warn` | `false` silences the count-mismatch warning |
+| `Warn` | `false` silences the count-mismatch and timing-mismatch warnings |
 
-The result has one row per trial: `interval`, `onset` / `offset` (s), `onsetSample` / `offsetSample` (1-based at the recording rate), `signalSamples.<SIG>`, and `flag` (`ok`, `partial`, `cut`, `unpaired`). It also carries `intervals`, `events` (polarity applied), `partialIntervals`, `unpairedTrials`, `unpairedIntervals`, `lines.<line>` (the other lines' intervals within each trial), `countMismatch`, `warnings` and `columns`.
+The result has one row per trial: `interval`, `onset` / `offset` (s), `onsetSample` / `offsetSample` (1-based at the recording rate), `signalSamples.<SIG>`, and `flag` (`ok`, `partial`, `cut`, `unpaired`). It also carries `intervals`, `events` (polarity applied), `partialIntervals`, `unpairedTrials`, `unpairedIntervals`, `lines.<line>` (the other lines' intervals within each trial), `countMismatch`, `timingMismatch`, `timingChecked`, `warnings` and `columns`.
 
-**When the counts differ**, the first `min(nTrials, nIntervals)` still pair and the result carries a warning. Resolve it by cutting from either end. A recording started late loses its first trials; one stopped early loses its last; a spurious pulse adds an interval. See [Trials tab](Trials-Tab#how-trials-are-paired).
+**When the counts differ**, the first `min(nTrials, nIntervals)` still pair and the result carries a warning. Resolve it by cutting from either end, or by dropping a single interval from the middle. A recording started late loses its first trials; one stopped early loses its last; a spurious pulse adds an interval. See [Trials tab](Trials-Tab#how-trials-are-paired).
+
+**Timing check.** Pairing by order cannot tell a good pairing from one thrown off by a glitch pulse plus a missing pulse: the counts still agree, and every trial after the glitch gets the wrong interval. When the session has Epsych2's `computerTimestamp`, each paired trial is checked against it. Epsych2 logs that time after the trial line goes off and starts the next trial only after that, so on the recording's clock a trial's timestamp must fall after its own interval ends and before the next trial's interval begins (within 0.5 s, `timingTolerance`, for the drift between the two clocks). The two clocks differ by one offset for the whole session, so the first trial that no offset fits together with the trials before it is `timingMismatch` (its row; 0 when none), with a `pairEpsychTrials:TimingMismatch` warning when the counts agree. `timingChecked` counts the trials checked; a session without `computerTimestamp` is not checked (0).
 
 ## On a dataset
 
@@ -131,6 +134,7 @@ The result has one row per trial: `interval`, `onset` / `offset` (s), `onsetSamp
 P = ds.pairTrials();                      % reads the session and the cached events; reuses recorded cuts
 P = ds.pairTrials(Cuts="none");           % ignore the recorded cuts
 P = ds.pairTrials(Cuts=struct('trials', [3 0], 'intervals', [1 0]));   % try these cuts
+P = ds.pairTrials(Cuts=struct('trials', [0 0], 'intervals', [0 0], 'drop', 17));   % ... or drop interval 17 (a glitch pulse)
 P.status, P.recorded, P.stale
 ```
 
@@ -144,9 +148,9 @@ ds.setTrialPairing(P, "unreviewed");
 ds.setTrialPairing([]);                              % clear the record
 ```
 
-`saved` says whether the manifest was written (`writeManifest` warns why when it was not; the record then holds only in this dataset object). An existing `<Name>_behavior.mat` that does not already carry this record is rewritten with `P`, so the status the analysis and the epoch export read from it follows every approval; `file` names it (`""` when there was none to rewrite). No behavior file is created here.
+`saved` says whether the manifest was written (`writeManifest` warns why when it was not; the record then holds only in this dataset object). The manifest holds this call's record even when another session (the app) saved a different pairing since this object last read the manifest; that session's other edits stay. An existing `<Name>_behavior.mat` that does not already carry this record is rewritten with `P`, so the status the analysis and the epoch export read from it follows every approval; `file` names it (`""` when there was none to rewrite). No behavior file is created here.
 
-Later calls reuse the recorded cuts while the fingerprint still matches (the session, trial count, trial line, its polarity and the line's intervals). When something changed, the cuts are dropped and the result comes back with `stale = true`.
+Later calls reuse the recorded cuts and drops while the fingerprint still matches (the session file, its trial count, start time and first timestamp, the trial line, its polarity and the line's intervals). When something changed, the cuts are dropped and the result comes back with `stale = true`.
 
 **Automatic approval.** The easy case need not wait for a review:
 
@@ -155,7 +159,7 @@ Later calls reuse the recorded cuts while the fingerprint still matches (the ses
 P.status, P.autoApproved
 ```
 
-It approves and records `P`, marked automatic (`auto_approved` in the manifest, `autoApproved` in the result), only when it is not approved yet, cuts nothing, and the session has as many trials as the trial line has intervals (at least one). A count mismatch, and any pairing that needed cuts, is left for review. With `Behavior.AutoApprove` in the config, the behavior step and the Trials tab call it for you; the result row then reads `auto-approved`.
+It approves and records `P`, marked automatic (`auto_approved` in the manifest, `autoApproved` in the result), only when it is not approved yet, cuts and drops nothing, the session has as many trials as the trial line has intervals (at least one), the Epsych2 timestamps agree with the line (`timingMismatch` is 0) and no trial is paired with an interval cut off by the recording's start or end (no `partial` flag). A count mismatch, a timing mismatch, a partial edge interval and any pairing that needed cuts or drops are left for review. With `Behavior.AutoApprove` in the config, the behavior step and the Trials tab call it for you; the result row then reads `auto-approved`.
 
 ## Derived events
 
@@ -226,7 +230,7 @@ out.nTrials, out.paired                   % paired: the pairing columns were wri
 out.derivedEvents                         % the derived events made from the pairing
 ```
 
-The file holds the variable `behavior`, with the trials table (plus the pairing columns), the Epsych2 `Info`, metadata, a `pairing` summary and the `derivedEvents`, and the variable `conversion`, the file's provenance. It is the only output that carries behavior data. `Overwrite=true` replaces an existing file, `File=` writes elsewhere, and `ds.behaviorStruct(Pairing=P)` gives the same struct without writing. Field by field: [Output files](Output-Files#behavior).
+The file holds the variable `behavior`, with the trials table (plus the pairing columns), the Epsych2 `Info`, metadata, a `pairing` summary and the `derivedEvents`, and the variable `conversion`, the file's provenance with the dataset's tags and [variables](Working-with-Datasets#dataset-variables) as they were when it was written. It is the only output that carries behavior data. `Overwrite=true` replaces an existing file, `File=` writes elsewhere, and `ds.behaviorStruct(Pairing=P)` gives the same struct without writing. Field by field: [Output files](Output-Files#behavior).
 
 Writing it is also what the manifest's `processing.behavior` record notes: the options, the pairing taken, the trial settings with the derived events' definitions, and the extract files brought up to date. Read the file back with `ds.outputs().Behavior`, or in the [dataset browser](Dataset-Browser-Scripting) and the analysis, which take the trials, the pairing status and the derived events from it.
 
@@ -245,7 +249,7 @@ for d = P.Datasets
         d.BehaviorFile = m.file;  d.writeManifest();
     end
     pr = d.pairTrials(Warn=false);
-    pr = d.autoApproveTrialPairing(pr);     % approves matching counts without cuts
+    pr = d.autoApproveTrialPairing(pr);     % approves matching counts without cuts, when the timing agrees
     if ~pr.recorded; d.setTrialPairing(pr, pr.status); end   % record the rest as unreviewed
     if pr.status ~= "approved"
         fprintf("%s: %d trials vs %d intervals - review on the Trials tab\n", ...

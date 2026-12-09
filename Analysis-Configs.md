@@ -5,7 +5,7 @@ is a value class that describes a set of quick-look figures: which datasets
 to read, how to align them, which multi-panel [figures](#figures) to
 design for one unit, channel or dataset (and which to draw
 [across sessions](#session-figures)), and how to export and
-report them. `EphysAnalysisApp` edits one, `EphysAnalysisRunner` runs one and
+report them. `EphysFigGenApp` edits one, `EphysAnalysisRunner` runs one and
 `EphysAnalysisScript` writes scripts from one ([Analysis](Analysis-Scripting)).
 It is saved as JSON (schema `ephys-analysis-config`, version 2) and
 round-trips exactly, `Inf`, `NaN` and empty values included. A version 1
@@ -43,6 +43,8 @@ keep the result (`cfg = cfg.addFigure(...)`, `cfg = cfg.save(...)`).
 - [Class](#class)
 - [JSON example](#json-example)
 - [Source](#source)
+  - [Downsampled signals](#downsampled-signals)
+  - [Filtered signals](#filtered-signals)
 - [Defaults](#defaults)
 - [Building blocks](#building-blocks)
   - [EventRef](#eventref)
@@ -52,11 +54,13 @@ keep the result (`cfg = cfg.addFigure(...)`, `cfg = cfg.save(...)`).
   - [Style](#style)
   - [Stacks](#stacks)
   - [Y limits](#y-limits)
+  - [Color limits](#color-limits)
   - [auROC](#auroc)
   - [Raster sort by an event](#raster-sort-by-an-event)
   - [Raster event marks](#raster-event-marks)
   - [First-spike latency](#first-spike-latency)
   - [Trial counts](#trial-counts)
+  - [Smoothed line](#smoothed-line)
   - [Unit waveforms](#unit-waveforms)
   - [Waveforms panels](#waveforms-panels)
   - [Aux signals](#aux-signals)
@@ -64,19 +68,24 @@ keep the result (`cfg = cfg.addFigure(...)`, `cfg = cfg.save(...)`).
   - [Panel notes](#panel-notes)
   - [Panel overlays](#panel-overlays)
 - [Figures](#figures)
-  - [Figure, grid and observe fields](#figure-grid-and-observe-fields)
+  - [Figure, layout and observe fields](#figure-layout-and-observe-fields)
+  - [Label variables](#label-variables)
+  - [Special characters](#special-characters)
   - [Figure ids](#figure-ids)
   - [Panel fields](#panel-fields)
   - [Layer fields](#layer-fields)
   - [Panel types](#panel-types)
   - [Spectral panels](#spectral-panels)
+  - [Phase coherence panels](#phase-coherence-panels)
+  - [STRF panels (TORCs and dynamic moving ripples)](#strf-panels-torcs-and-dynamic-moving-ripples)
   - [Event traces](#event-traces)
+  - [Trial measures](#trial-measures)
   - [Panel options](#panel-options)
   - [Copying options between panels](#copying-options-between-panels)
   - [Source categories](#source-categories)
   - [What a layer reads](#what-a-layer-reads)
   - [Shared time axis](#shared-time-axis)
-  - [Editing the grid](#editing-the-grid)
+  - [Placing panels](#placing-panels)
   - [Resolving a figure](#resolving-a-figure)
   - [Observations and skip reasons](#observations-and-skip-reasons)
   - [computeFigure](#computefigure)
@@ -103,9 +112,9 @@ keep the result (`cfg = cfg.addFigure(...)`, `cfg = cfg.save(...)`).
 | --- | --- |
 | `Name`, `Description` | text; `Name` (default `"Untitled"`) fills `{Name}` in the report title |
 | `Source`, `Defaults`, `Export`, `Report` | sections (structs), coerced on assignment |
-| `Figures` | struct array, one entry per [figure](#figures): one observation's panels (a unit, a channel or the dataset) on a grid. Its ids are unique among figures (`EphysAnalysisConfig:DuplicateFigureId`; a figure's panel ids `EphysAnalysisConfig:DuplicatePanelId`); a cell array (what `jsondecode` gives for figures whose fields differ) is accepted too. A run draws the enabled figures, a page per observation ([Export](#export), [Report](#report)); one with `sessions.enabled` is a [session figure](#session-figures), drawn once across the datasets instead |
+| `Figures` | struct array, one entry per [figure](#figures): one observation's panels (a unit, a channel or the dataset), each placed freely on the page. Its ids are unique among figures (`EphysAnalysisConfig:DuplicateFigureId`; a figure's panel ids `EphysAnalysisConfig:DuplicatePanelId`); a cell array (what `jsondecode` gives for figures whose fields differ) is accepted too. A run draws the enabled figures, a page per observation ([Export](#export), [Report](#report)); one with `sessions.enabled` is a [session figure](#session-figures), drawn once across the datasets instead |
 | `File`, `LoadWarnings` | transient: where it was loaded from / saved to; the unknown fields `load` dropped |
-| `Schema`, `Version`, `Sections`, `SpikeSources`, `SignalSources`, `FigureSources`, `ObserveData`, `WaveformLocations`, `ErrorTypes`, `ListFields` | constants. `Version` is 2 (a version 1 file is [migrated](#loading-a-version-1-config) on load); `FigureSources`: what a figure's layer reads, `ObserveData`: what a figure is drawn for (`observe.data`: `units`, `detected`, `LFP`, `MUA`, `SPIKE`, `AUX`, `dataset`); `Figures` is a list, not one of the four `Sections`. The continuous panels' and notes' choices: `AuxStatistics`, `AuxTransforms`, `AuxErrorTypes`, `NotePlacements`, `OverlayLayers`, `OverlayLineStyles`. The [session figures'](#session-figures): `SessionSeries`, `SessionErrors`, `SessionTrialGroups`, `SessionFacets`, `SessionColorOrders`, `FigureSessionMatches` (`"site"`, `"mapping"`: a figure observes one matched unit, so no pooling) and `FigureSessionUnmerged` (the panel types that cannot be merged across sessions: `probemap`, `corrmap`, `spectrum`, `spectrogram`, `coherence`). The [probe figures'](#probe-figures): `ProbeLayouts` (`schematic`, `physical`), `ProbeOverlaps` (`nudge`, `lanes`, `shrink`, `allow`) and `ProbeTileLabels` (`short`, `full`, `none`). There are no plot constants (`Kinds`, `AuxModes`, `AuxPlacements`, `AuxDisplays`, `AuxColorBy`, `OverlayPanels`, `SessionKinds`, `SessionMatches`, `SessionData`): the plots are gone |
+| `Schema`, `Version`, `Sections`, `SpikeSources`, `SignalSources`, `FigureSources`, `ObserveData`, `WaveformLocations`, `PanelErrorTypes`, `ListFields` | constants. `Version` is 2 (a version 1 file is [migrated](#loading-a-version-1-config) on load); `FigureSources`: what a figure's layer reads, `ObserveData`: what a figure is drawn for (`observe.data`: `units`, `detected`, `LFP`, `MUA`, `SPIKE`, `AUX`, `dataset`); `Figures` is a list, not one of the four `Sections`. A PSTH's, rate and tuning panel's error (`PanelErrorTypes`: `off`, `sem`, `std`, `ci95`). The continuous panels' and notes' choices: `AuxStatistics`, `AuxTransforms`, `AuxErrorTypes`, `NotePlacements`, `OverlayLayers`, `OverlayLineStyles`. The [session figures'](#session-figures): `SessionSeries`, `SessionErrors`, `SessionTrialGroups`, `SessionFacets`, `SessionColorOrders`, `FigureSessionMatches` (`"site"`, `"mapping"`: a figure observes one matched unit, so no pooling) and `FigureSessionUnmerged` (the panel types that cannot be merged across sessions: `probemap`, `corrmap`, `spectrum`, `spectrogram`, `coherence`). The [probe figures'](#probe-figures): `ProbeLayouts` (`schematic`, `physical`), `ProbeOverlaps` (`nudge`, `lanes`, `shrink`, `allow`) and `ProbeTileLabels` (`short`, `full`, `none`). There are no plot constants (`Kinds`, `AuxModes`, `AuxPlacements`, `AuxDisplays`, `AuxColorBy`, `OverlayPanels`, `SessionKinds`, `SessionMatches`, `SessionData`): the plots are gone |
 | `toStruct()`, `toJson()`, `save(file)` | plain struct; the JSON `save` writes (`Inf` / `-Inf` / `NaN` as `"Inf"` / `"-Inf"` / `"NaN"`) |
 | `EphysAnalysisConfig.load(file)`, `fromStruct(s)` | version 2; a version 1 file (or struct) is [migrated](#loading-a-version-1-config) first. `load` errors `EphysAnalysisConfig:BadSchema` on another schema or any other version |
 | `validate(CheckPaths=true)` | issues table `Section, Field, Severity, Message` ([rules](#validation)) |
@@ -113,7 +122,7 @@ keep the result (`cfg = cfg.addFigure(...)`, `cfg = cfg.save(...)`).
 | `figureFor(idOrIndex)` | a figure with every `"default"` resolved and each panel's type facts and each layer's category added: what the compute draws ([Resolving a figure](#resolving-a-figure)). `EphysAnalysisConfig:NoFigure` for an unknown one |
 | `isequalConfig(other)` | same values (NaN equal) |
 | `defaults(section)`, `normalizeSection(section, s)` | static: the single source of truth for fields, types and shapes |
-| `panelTypes()`, `sourceCategories()`, `figureTemplates()`, `categoryOf(source, type)`, `observeKind(fig)`, `followedData(fig)`, `autoFigureId(fig)`, `defaultLayer(type)`, `normalizeFigure(f)`, `normalizePanel(p)`, `normalizeLayer(L)` | static: the figures' tables and helpers ([Figures](#figures)). `placePanel`, `removePanel`, `movePanel` and `figureCells` are the [grid editing](#editing-the-grid) |
+| `panelTypes()`, `sourceCategories()`, `figureTemplates()`, `categoryOf(source, type)`, `observeKind(fig)`, `followedData(fig)`, `autoFigureId(fig)`, `defaultLayer(type)`, `normalizeFigure(f)`, `normalizePanel(p)`, `normalizeLayer(L)` | static: the figures' tables and helpers ([Figures](#figures)). `placePanel`, `placeBlock`, `removePanel`, `orderPanel`, `freeRect`, `rectOverlaps` and `panelOrder` [place the panels](#placing-panels) |
 
 Values are coerced to the class and shape of their default on every
 assignment: a one-element list read back from JSON is a list again, `"Inf"`
@@ -142,10 +151,13 @@ distinct as file names: `{Plot}` replaces every character outside
   "name": "AM quick look", "description": "",
   "Source": { "Mode": "project", "Root": "D:\\EPHYS", "OutputRoot": "",
               "NamePattern": "{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}", "Recordings": "concatenate",
-              "Selection": "all", "Datasets": [], "Folders": [] },
+              "Selection": "all", "Datasets": [], "Folders": [],
+              "Filter": { "Subjects": "", "ExcludeSubjects": "", "Tags": "ofc", "TagMode": "any",
+                          "ExcludeTags": "pilot", "Search": "" } },
   "Defaults": {
     "EventRef":  { "line": "Stim", "edge": "onset", "which": "first", "n": 1, "scope": "auto",
-                   "minDurationSec": 0, "maxDurationSec": "Inf", "timeRange": ["-Inf", "Inf"], "offsetSec": 0,
+                   "minDurationSec": 0, "maxDurationSec": "Inf", "stitchGapSec": 0, "refractorySec": 0,
+                   "timeRange": ["-Inf", "Inf"], "offsetSec": 0,
                    "offsetParam": "", "offsetParamUnit": "ms" },
     "Window":    { "mode": "fixed", "pre": -0.2, "post": 0.8, "stop": [] },
     "Selection": { "filter": "", "response": [], "pairingFlags": "ok", "trials": [],
@@ -154,16 +166,16 @@ distinct as file names: `{Plot}` replaces every character outside
   "Figures": [
     { "id": "unit_card", "autoId": false, "enabled": true, "title": "",
       "observe": { "data": "units", "units": { "classes": ["su"], "...": "..." }, "...": "..." },
-      "grid": { "rows": 3, "cols": 1, "rowHeights": [1.5, 1, 1], "colWidths": [], "spacing": "none", "...": "..." },
+      "layout": { "boxesMean": "plot", "padding": 0.15 },
       "ref": "default", "window": "default", "selection": "default",
       "sessions": { "enabled": false, "...": "..." },
       "probe": { "enabled": false, "layout": "schematic", "...": "..." },
       "latency": { "method": "first", "minSec": 0, "maxSec": "Inf", "...": "..." },
-      "panels": [ { "id": "raster_1", "type": "raster", "row": 1, "col": 1, "...": "..." },
-                  { "id": "psth_1", "type": "psth", "row": 2, "col": 1, "...": "..." },
-                  { "id": "continuous_1", "type": "continuous", "row": 3, "col": 1, "...": "..." } ],
+      "panels": [ { "id": "raster_1", "type": "raster", "rect": [0, 0.6, 1, 0.4], "...": "..." },
+                  { "id": "psth_1", "type": "psth", "rect": [0, 0.3, 1, 0.3], "...": "..." },
+                  { "id": "continuous_1", "type": "continuous", "rect": [0, 0, 1, 0.3], "...": "..." } ],
       "style": { "...": "..." }, "aesthetics": [] } ],
-  "Export": { "Enabled": true, "Formats": ["png", "svg"], "Folder": "{OutputFolder}\\analysis",
+  "Export": { "Enabled": true, "Formats": ["png", "svg"], "Folder": "{OutputRoot}\\analysis",
               "FilenamePattern": "{Name}_{Plot}", "Dpi": 150, "FigureSizeCm": [18, 12], "Overwrite": true,
               "SessionsFolder": "{OutputRoot}\\analysis\\sessions",
               "Data": { "Enabled": false, "Folder": "{OutputRoot}\\analysis\\data",
@@ -208,9 +220,12 @@ has plots is version 1: [below](#loading-a-version-1-config)).
 | `OutputRoot` | `""` | the project's output root; `""` = outputs next to each recording |
 | `NamePattern` | `EphysDataset.DefaultNamePattern` (`"{SubjectID}_{Date:yyMMdd}_{Time:HHmmss}"`) | [dataset-name tokens](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#dataset-name-tokens), as in the pipeline config |
 | `Recordings` | `"concatenate"` | what an Open Ephys session with several recordings is (`"concatenate"`, `"separate"`, `"single"`), as in the pipeline config's `Acquisition.OpenEphys.Recordings`: with `"separate"` the datasets are the part folders |
-| `Selection` | `"all"` | project mode: `"all"` datasets under the root, or the `"list"` in `Datasets` |
-| `Datasets` | none | root-relative [dataset keys](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#dataset-keys) for `"list"`. A key not found is warned about (`EphysAnalysisRunner:UnknownDataset`) and skipped |
+| `Downsample` | every field `[]` | the rate, Hz, each signal is brought to before any figure reads it: a field per signal (`LFP`, `MUA`, `SPIKE`, `AUX`), `[]` = the rate on file. Low-pass filtered first, so nothing aliases ([Downsampled signals](#downsampled-signals)) |
+| `SignalFilter` | every field off | the filter each signal is read through by every figure: a field per signal (`LFP`, `MUA`, `SPIKE`, `AUX`), each a [`SignalFilter`](#filtered-signals) (`enabled false` = none). Each channel's whole recording is filtered before the epochs are cut ([Filtered signals](#filtered-signals)) |
+| `Selection` | `"all"` | `"all"` datasets (under the root, or every folder of `Folders`), or the `"list"` in `Datasets`: the analysis app's **Run** ticks, in either mode |
+| `Datasets` | none | for `"list"`: in project mode root-relative [dataset keys](https://github.com/dstolz/ephys_analysis/blob/main/documentation/EphysPipeline.md#dataset-keys) (matched as `EphysProject.findByKey` matches them: `\` or `/`, and on Windows case, alike); in folders mode the folders to run, each one of `Folders` (compared as paths, `EphysAnalysisRunner.selectedFolders`). A key or folder not found is warned about (`EphysAnalysisRunner:UnknownDataset`) and skipped; the analysis app says so on its status bar and in its Log when it scans. In folders mode a list that names no folder of `Folders` and holds no absolute path, while every entry of `Folders` is absolute (as the analysis app writes them), is a project's keys, saved before folders mode had a selection of its own (the analysis app carried them over when the source became output folders, and folders mode then ran every folder): every folder runs, as it did then, with the warning `EphysAnalysisRunner:LegacySelection`; `validate` lists it as a warning, and the analysis app ticks every folder and says so. Tick the folders to run and save the config to replace it |
 | `Folders` | none | dataset output folders (`"folders"` mode) |
+| `Filter` | off | the analysis app's [Data tab filter](Analysis-App#data-tab), saved so the config opens with it: `Subjects`, `ExcludeSubjects`, `Tags`, `TagMode` (`"any"` or `"all"` of `Tags`), `ExcludeTags` and `Search`, each text as typed (several values comma-separated; `""` = off), the options of [`datasetFilter`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/datasetFilter.m). It only chooses which datasets the app's table shows: what runs is `Selection` and `Datasets`, and the runner and scripts ignore it |
 
 Project mode only lists the recording folders (`EphysProject`, no header
 read, nothing written); each dataset's files are found under its output
@@ -221,6 +236,110 @@ processed files: each folder holds one dataset's files, named after the
 folder (`<Name>_*`, `<Name>` the folder's last part).
 
 More on finding a dataset's files: [Loading outputs](Loading-Outputs).
+
+### Downsampled signals
+
+`Source.Downsample` gives a signal a lower rate for every figure: less
+memory, faster previews and runs, and lighter figure files (a vector PDF of
+a 30 kHz AUX trace holds every sample). Each signal has its own rate; a
+signal left at `[]`, or given a rate at or above its rate on file, is read
+as it is.
+
+```matlab
+cfg.Source.Downsample.LFP = 250;   % flat to 95 Hz
+cfg.Source.Downsample.AUX = 100;   % an accelerometer: flat to 38 Hz
+```
+
+The signal is low-pass filtered before it is downsampled, so nothing above
+the new Nyquist frequency folds back into it
+([`resampleSignal`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/resampleSignal.m): the Signal Processing
+Toolbox's `resample`, a linear-phase FIR from a Kaiser window, its delay
+taken out so nothing shifts in time, the ends mirrored so the first and last
+samples stay true). Content up to 0.38 × the new rate passes within 0.1 %;
+everything that could fold into that band is at least 60 dB down; the
+response is −3 dB at 0.475 × and −6 dB at 0.5 × the new rate. **Pick a rate
+at least 2.6 × the highest frequency you study.**
+
+What reads it: every layer of a signal (continuous, heat map, spectrum,
+spectrogram, coherence panels) takes its signal's rate
+([`figureFor`](#resolving-a-figure) adds it to each layer as `downsample`), and reads
+its columns at that rate (`selectChannels(src, signal, Channels=cols,
+Rate=r)`, which resamples only the columns a layer reads, each kept once
+made while the outputs cache their data: another panel or redraw on the
+same channel filters nothing again). A layer's result keeps both rates:
+`R.fs` (the rate read at) and `R.fsFile` (the rate on file). The preview
+script reads a channel figure's signal at the same rate. The rate changes
+the figure's data, so a preview drawn at another rate computes again.
+
+A spectrum, spectrogram, coherence or ITPC whose `fpass` runs past 0.38 × a
+layer's rate would show the anti-aliasing filter's roll-off as if it were
+the signal's own: `validate` warns (at `<figure>.<panel>.options.fpass`) and
+names the rate that would keep `fmax`.
+
+### Filtered signals
+
+A signal can be filtered before any figure computes from it: a band-pass
+for an EEG band (theta, gamma, ...), a notch for line noise, a low-pass or
+a high-pass. **Each channel's whole recording is filtered first, and then
+cut into epochs**, so no epoch has an edge of its own and a long filter
+reaches into the samples before and after each window. Two places set one:
+
+- `Source.SignalFilter.<signal>`: every figure reads that signal through it
+  (the app's Data tab, **Filter...**).
+- a panel's `options.filter`: that panel's signal layers are read through
+  it, after the signal's own (the continuous, heat map, spectrum,
+  spectrogram, coherence and phase coherence panels; [Panel options](#panel-options)). A
+  figure can so draw one channel raw in one panel and its theta band in
+  another.
+
+```matlab
+cfg.Source.SignalFilter.LFP = SignalFilter.preset("notch60");   % every figure: the LFP without 60 Hz line noise
+k = cfg.figureIndex("lfp");
+f = SignalFilter.preset("theta");                                % 4-8 Hz, Butterworth order 4, zero-phase
+f.phase = "causal";                                               % or forward only, as a recording system filters
+cfg.Figures(k).panels(1).options.filter = f;
+```
+
+A filter is a struct ([`SignalFilter`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/SignalFilter.m)):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | `false`: no filter (its settings are kept) |
+| `name` | `""` | the preset or saved filter it came from, in words (`"Theta"`); nothing is computed from it |
+| `type` | `"bandpass"` | what it passes: `"bandpass"`, `"bandstop"`, `"lowpass"` or `"highpass"` |
+| `cutoff` | `[4 8]` | Hz: `[low high]` for a band-pass or band-stop, one value for a low-pass or high-pass |
+| `design` | `"butter"` | `"butter"` (Butterworth: a flat passband, the cutoffs at −3 dB for one pass), `"cheby1"` (Chebyshev I: a steeper edge, ripple in the passband, the cutoffs at the passband edge), `"cheby2"` (Chebyshev II: ripple in the stopband, the cutoffs where it is `attenuation` down), `"ellip"` (elliptic: the steepest edge, ripple in both) or `"fir"` (a linear-phase FIR from a Hamming window, the cutoffs at −6 dB) |
+| `order` | 4 | an IIR design's order, 1 to 20 (a band-pass or band-stop has twice as many poles, as `butter`'s `n`); an FIR's order (its taps less one, made even; 0 = automatic: 3 cycles at the lowest cutoff, or at the band's width when that is narrower, so a notch is as sharp as its band) |
+| `ripple` | 1 | dB, the passband ripple of `"cheby1"` and `"ellip"` |
+| `attenuation` | 40 | dB, the stopband attenuation of `"cheby2"` and `"ellip"` |
+| `phase` | `"zero"` | `"zero"`: zero-phase, acausal. An IIR filter runs forward then backward (`filtfilt`), so nothing shifts in time and its gain is squared (−6 dB at a Butterworth's cutoffs); an FIR runs once and its delay is taken out. `"causal"`: forward only, as a recording system filters: each sample depends on the past alone, so the signal comes out delayed (`SignalFilter.delay`) and its phase shifted |
+
+`SignalFilter.presets()` lists the built-in filters, each a Butterworth,
+zero-phase: *Delta* 1–4 Hz, *Theta* 4–8 Hz, *Alpha* 8–13 Hz, *Beta* 13–30
+Hz, *Low gamma* 30–60 Hz, *High gamma* 60–150 Hz and *Ripple* 150–250 Hz
+(order 4), and the line-noise notches *60 Hz line noise* (58–62 Hz
+band-stop) and *50 Hz line noise* (48–52 Hz), order 2. Band edges differ
+between fields and species (rodent hippocampal theta runs about 6–10 Hz):
+change a preset's cutoffs and keep it with `SignalFilter.save(name, f)`.
+Your saved filters live with your preferences, so every config and both
+apps list them (`SignalFilter.saved()`, `SignalFilter.remove(name)`); a
+config holds the whole filter, not its name, so it runs the same anywhere.
+
+What reads it: [`figureFor`](#resolving-a-figure) gives each signal layer
+its `filters` (the signal's, then the panel's, the enabled ones), and the
+layer reads its columns through them (`selectChannels(src, signal,
+Channels=cols, Rate=r, Filter=F)`, [`DatasetOutputs.prepared`](https://github.com/dstolz/ephys_analysis/blob/main/documentation/DatasetOutputs.md)):
+at the rate the signal is read at, after [downsampling](#downsampled-signals),
+each filtered column kept while the outputs cache their data, so another
+panel or redraw with the same filter filters nothing again. A layer's
+result keeps the chain as `R.filters`. A filter whose cutoff is at or above
+the Nyquist frequency of that rate skips the layer with the reason (*The
+filter's band (60-150 Hz) reaches the Nyquist frequency (125 Hz) of a signal
+at 250 Hz ...*); with `Source.Downsample` set, `validate` says so before
+the run, and warns when a cutoff runs past the 0.38 × rate the
+anti-aliasing filter keeps unchanged. Spike layers are not filtered. The
+preview script reads a channel figure's signal through
+`Source.SignalFilter` too.
 
 ## Defaults
 
@@ -270,6 +389,8 @@ already applied. `"Trial"` is the paired trial line: each trial's own
 | the end of the response window | `line "RespWindow"`, `edge "offset"` |
 | 50 ms before each platform entry | `line "Platform"`, `which "all"`, `scope "recording"`, `offsetSec -0.05` |
 | only long platform visits | `line "Platform"`, `which "all"`, `scope "recording"`, `minDurationSec 1` |
+| each platform exit, not the brief re-entries after it | `line "Platform"`, `edge "offset"`, `which "all"`, `scope "recording"`, `refractorySec 0.5` |
+| the end of each platform visit, the sensor's dropouts closed | `line "Platform"`, `edge "offset"`, `which "all"`, `scope "recording"`, `stitchGapSec 0.2` |
 | the response (Epsych2's `RespLatency`, ms after the response window opens) | `line "RespWindow"`, `edge "onset"`, `offsetParam "RespLatency"`, `offsetParamUnit "ms"` |
 
 An event shifted by `offsetParam` keeps its trial (the one holding the
@@ -286,6 +407,26 @@ them by another event's latency without making it the stop:
 A line whose intervals lie between trials (`Platform` in the synthetic
 project) has no event in trial scope: use recording scope for it.
 
+#### Stitching and the refractory period
+
+A beam or a touch sensor often reports one visit as several intervals: it
+drops out for a moment, or the animal touches it again on the way out. Two
+settings clean the line before anything else looks at it:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `stitchGapSec` | 0 | intervals at most this far apart (the end of one to the start of the next) become one interval, from the first onset to the last offset. The offsets inside it are gone: the visit ends at the last one |
+| `refractorySec` | 0 | an interval that starts less than this after the interval before it ends is dropped: its onset is not a new event. The interval before keeps its offset. Each gap is measured from the interval before, kept or not, so a run of blips each closer than this to the last goes whole |
+
+Use `stitchGapSec` when the line dropped out but the animal stayed (the
+event you want is the last offset), and `refractorySec` when the first
+offset is the real one and what follows is noise. With both, stitching
+comes first. The line is cleaned over the whole recording, in trial scope
+too, and the length filter (`minDurationSec`, `maxDurationSec`), `which`
+and the rest see the cleaned intervals. A [sequence step](#event-sequences)
+has the two fields for its own line, and a figure's events layers take the
+alignment's for the same line ([Event traces](#event-traces)).
+
 #### Event sequences
 
 An event can be a sequence of events: the line's event, then steps that
@@ -300,6 +441,7 @@ which event of the sequence each epoch is aligned to.
 | `n` | 1 | followedBy: the nth such event after the event before |
 | `maxGapSec` | `Inf` | within this long after the event before |
 | `minDurationSec`, `maxDurationSec` | 0, `Inf` | count only intervals of this length |
+| `stitchGapSec`, `refractorySec` | 0, 0 | the step's line stitched and past its refractory period first ([above](#stitching-and-the-refractory-period)) |
 
 - Each step looks for its event after the event before it: the line's
   own event, or the last followedBy step's. A step on the same line and
@@ -331,11 +473,13 @@ which event of the sequence each epoch is aligned to.
 | the end of the first long Trough visit after the response window | `line "RespWindow"`, `edge "offset"`, `sequence [{line "Trough", edge "offset", minDurationSec 0.5}]` |
 | stimuli that a Trough onset follows within 1 s, at the stimulus | `line "Stim"`, `sequence [{line "Trough", maxGapSec 1}]`, `alignStep 0` |
 | trial ends with no Trough onset before the next trial | `line "Trial"`, `edge "offset"`, `sequence [{relation "notFollowedBy", line "Trough"}]` |
+| the first platform exit within 7 s of the trial onset, re-entries within 0.5 s not counted as new visits | `line "Trial"`, `sequence [{line "Platform", edge "offset", maxGapSec 7, refractorySec 0.5}]` |
 
 ```json
 "ref": { "line": "Trial", "edge": "offset", "which": "first", "scope": "trial",
          "sequence": [ { "relation": "followedBy", "line": "Trough", "edge": "onset", "n": 1,
-                         "maxGapSec": "Inf", "minDurationSec": 0, "maxDurationSec": "Inf" } ],
+                         "maxGapSec": "Inf", "minDurationSec": 0, "maxDurationSec": "Inf",
+                         "stitchGapSec": 0, "refractorySec": 0 } ],
          "alignStep": "Inf" },
 "selection": { "response": ["CR"] }
 ```
@@ -401,13 +545,6 @@ A figure's `observe.units` and a fixed layer's `units` (the source is the figure
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `LineWidth` | 1.2 | traces, PSTH lines and bar outlines |
-| `ShowSEM` | `true` | the error of the means: bands behind traces (PSTH and continuous panels, population curves), error bars on means (rate bars, tuning curves); which error is `ErrorType` ([Error bands](#error-bands)) |
-| `ErrorType` | `"sem"` | `"sem"`: mean +/- SEM; `"std"`: mean +/- SD of the values; `"ci95"`: the 95% confidence interval of the mean from bootstrap resamples (`bootci`, percentile; Statistics and Machine Learning Toolbox). Over the epochs (the group's, or the x value's), as the compute function makes it (`R.err`); across the units for an overlay of several units (PSTH, tuning) |
-| `ErrorResamples` | 1000 | `"ci95"`: the bootstrap resamples. They come from a stream of their own (seed 0), so a figure gives the same band every time it runs |
-| `ErrorFaceColor` | `""` | bands: `""` = the trace's color; or one color (a name or `#rrggbb`) for every band, drawn as given |
-| `ErrorFaceAlpha` | `NaN` | bands: `NaN` = opaque, the trace's color paled 75% towards the ground (vector exports stay vector); 0-1 = the fill at that opacity, unpaled, so what is under it shows through. |
-| `ErrorEdgeColor` | `"none"` | bands: their outline: `"none"`, `"auto"` (the fill's color) or a color |
-| `ErrorEdgeStyle`, `ErrorEdgeWidth` | `"-"`, 0.5 | bands: the outline's line style (`-`, `--`, `:`, `-.`) and width, points |
 | `ShowStop` | `true` | stop-event marks (mean per group; a dot per raster row) |
 | `ShowZeroLine` | `true` | a dotted line at the event |
 | `ShowArtifactNote` | `true` | a line under the figure's title when some of the drawn epochs touch an artifact period, which happens only with the trial selection's `excludeArtifacts` off: *"3 of 40 epochs touch an artifact period"*. When panels with epochs of their own count differently, each count names its panels (*"Epochs that touch an artifact period: 3 of 40 (raster_1, psth_1); 5 of 38 (psth_2)"*). Only the periods the selection counts (at least `minArtifactSec` long) are noted |
@@ -415,13 +552,13 @@ A figure's `observe.units` and a fixed layer's `units` (the source is the figure
 | `HeatColormap` | `""` | heatmaps, probe maps and unit correlations; `""` = parula, or `blueWhiteRed` for corrmap |
 | `FontSize` | 9 | |
 | `SiteSize` | 8 | probe map: the sites' marker size, points |
-| `YLim`, `XLim`, `CLim` | `[]` | fixed limits (`[]` = automatic); two ascending values, low then high. A figure does not use them: each panel has its own `options.yLim` / `cLim`, and the time panels show the epoch window. The automatic color limits are the range of the map, `[0 1]` for an auROC heat map and `[-1 1]` for a unit correlation |
+| `YLim`, `XLim`, `CLim` | `[]` | fixed limits (`[]` = automatic); two ascending values, low then high. A figure does not use them: each panel has its own `options.yLim` / `cLim`, and the time panels show the epoch window. The automatic color limits are the range of the map, `[0 1]` for an auROC heat map and `[-1 1]` for a unit correlation; `CLim` also takes text whose ends name the data (`"0 max"`: [Color limits](#color-limits)) |
 | `Grid`, `Legend` | `true` | |
-| `LegendLocation` | `"auto"` | where the legend goes: `"auto"` (east of the panels), `"inside"` (in the first panel), or `"north"`, `"south"`, `"east"`, `"west"`: outside the whole figure, on that side. A stacked PSTH has no legend |
-| `LegendOrientation` | `"auto"` | `"vertical"` or `"horizontal"` entries; `"auto"` lays a legend north or south of the grid out horizontally, any other vertically |
+| `LegendLocation` | `"auto"` | where the legend goes; it never shrinks a plot area. `"auto"`: in the figure's [legend panel](#panel-types) when it has one, else floating in the page's largest free space (`freeRect`) when the legend fits there, else inside the first panel; `"inside"`: in the first panel; `"none"`: no legend. A stacked PSTH has no legend |
+| `LegendOrientation` | `"auto"` | the legend inside a panel or floating: `"vertical"` or `"horizontal"` entries (`"auto"`: vertical). A legend panel has its own `options.orientation` |
 | `LegendBox` | `false` | the legend's outline and background |
 | `MaxTiles` | 16 | not used by a figure (it draws one observation per page); a version 1 plot's value is reset to the default when it is migrated |
-| `TileSpacing` | `"compact"` | not used by a figure: its panels take `grid.spacing` |
+| `TileSpacing` | `"compact"` | not used by a figure: its panels are placed by their `rect` |
 | `SortDepth` | `true` | units / channels with the top of the probe first (probe `y`); applies to every panel type but the probe map (rate bars, heat map and unit correlation rows, ...) |
 | `SortShank` | `false` | units / channels grouped by shank first (ascending); with `SortDepth`, top first within each shank. Neither ticked: as listed |
 | `LabelDepth`, `LabelShank` | `false` | append the probe depth (`y`, µm) and / or the shank to the unit / channel labels, e.g. `su3 (sh1, 640 µm)` |
@@ -445,13 +582,14 @@ groups), on the panel's one x axis. One vocabulary serves every such type
 | --- | --- | --- |
 | `psth` | `groups` | each group's PSTH from its own zero (bars or a line, its band); the groups' values on the left axis, each row's peak on the right. With `display "heatmap"` the stack is not used (the image has a row per group already) |
 | `continuous` | `groups`, `items` | line rows: each row's traces, bands and (with `trials`) epochs; the rows named on the left axis, each row's top value on the right; y label `Channel (<height> <unit> per row)` (a stack of groups: the group-by parameters) |
-| `spectrum`, `coherence` | `groups` | line rows, every item or pair overlaid in each; a spectrum's `scale "log"` draws log10 of the power in a stack (a log axis holds no offset rows); a coherence panel's phase strip stays overlaid |
+| `spectrum`, `coherence`, `itpc` | `groups` | line rows, every item or pair overlaid in each; a spectrum's `scale "log"` draws log10 of the power in a stack (a log axis holds no offset rows); a coherence panel's phase strip stays overlaid |
 | `tuning` | `groups` | a row per series (`seriesParam`), every item in each |
 | `heatmap` | `groups` (rows `"items"`) | a block of the layer's units or channels per group, every block in the same row order and on one color scale; not used for rows `"trials"` (they list the groups in blocks already: a validation warning) |
-| `spectrogram`, `coherence` over time | `groups` | an image row per group sharing the time axis, one color scale and one color bar for all, y label `<parameters> (<f1>-<f2> Hz per row)` |
+| `spectrogram`, `coherence` and `itpc` over time | `groups` | an image row per group sharing the time axis, one color scale and one color bar for all, y label `<parameters> (<f1>-<f2> Hz per row)` |
+| `strf` | `groups` | an image row per set (trial group or bank item) of the view drawn, sharing its x axis, one color scale and one color bar, when the sets' grids agree |
 | `raster`, `rate`, `waveforms`, `probemap`, `corrmap`, `eventTrace` | — | none: a raster lists its groups in blocks already and an event trace has a row per line; a rate panel puts its groups along x; waveforms and the probe map have no trial groups, and a unit correlation map is a units-by-units matrix (draw one panel per group with `options.group`) |
 
-- **Line rows** (PSTH, continuous, spectrum, coherence, tuning): a thin gray line
+- **Line rows** (PSTH, continuous, spectrum, coherence, ITPC, tuning): a thin gray line
   along each row (role `stackBase`; at the row's zero, else its bottom), the
   rows' names on the left axis (the group's value, `0.5` or `0.5, 1` for two
   `groupBy` parameters, the parameters naming the axis), each row's top value
@@ -475,13 +613,13 @@ groups), on the panel's one x axis. One vocabulary serves every such type
 ### Y limits
 
 Every panel type with a y axis of values (PSTH, continuous, waveforms, rate,
-tuning, spectrum, coherence) takes `options.yLimMode`, one vocabulary
+tuning, spectrum, coherence, ITPC) takes `options.yLimMode`, one vocabulary
 (`EphysAnalysisConfig.YLimModes`), with `options.yLim` the limits it uses when
 `"fixed"`:
 
 | `yLimMode` | Overlaid groups (one axis) | Stacked rows ([Stacks](#stacks)) |
 | --- | --- | --- |
-| `"auto"` (default) | the axis fits the data (the type's own range: an auROC and a coherence 0 to 1) | each row fits itself: scaled to its own reach, its top value on the right axis; y label `... (each row on its own scale)` |
+| `"auto"` (default) | the axis fits the data (the type's own range: an auROC, a coherence and an ITPC 0 to 1) | each row fits itself: scaled to its own reach, its top value on the right axis; y label `... (each row on its own scale)` |
 | `"rows"` | as `"auto"` (the groups share the one axis already) | every row on one scale, the reach of them all; y label `... (<height> <unit> per row)` |
 | `"batch"` | one range for every observation of a run of the figure | every row on that one range |
 | `"fixed"` | `yLim` (`[lo hi]`, required) | every row's range is `yLim` |
@@ -506,6 +644,39 @@ quantities. **Apply to all panels** copies `yLimMode` to every panel that has
 one (`yLim`, in the type's units, only to panels of the same type; a
 `"fixed"` mode is kept out of a panel with no `yLim` of its own). Validate:
 `yLimMode` one of the four; `"fixed"` needs `yLim`.
+
+### Color limits
+
+Every panel drawn as an image or a colored map (a PSTH drawn as a heat map,
+heat map, probe map, unit correlation, spectrogram, and a coherence or
+phase coherence panel over time) takes `options.cLim`, its color scale:
+
+| `cLim` | Color scale |
+| --- | --- |
+| `[]` (default) | automatic: the type's own (the map's range; an auROC, a coherence and an ITPC 0 to 1; a unit correlation `[-1 1]`; a spectrogram its 1st to 99th percentile) |
+| `[lo hi]` | those two numbers, `lo < hi` |
+| text `"lo hi"` | two ends, low then high, each a number or a word for the data the panel draws: `min` or `max` (the smallest or largest finite value), a percentage of either (`80%max`: 0.8 × the largest), or its negative (`-max`) |
+
+| Example | Scale |
+| --- | --- |
+| `"0 max"` | 0 to the largest value drawn |
+| `"min 0.5"` | the smallest value to 0.5 |
+| `"min 80%max"` | the smallest value to 80 % of the largest (the top 20 % saturates) |
+| `"10%max max"` | 10 % of the largest to the largest |
+| `"-max max"` | symmetric about 0, to the largest value |
+
+The data are the values the panel draws: a PSTH heat map's one item, a heat
+map's rows (every group of a stack), a probe map's values, a unit
+correlation's pairs (the diagonal left out), a spectrogram's or
+coherogram's bins (every group of a stack). Letter case, a comma between the
+ends and a space or `of` after the `%` (`80% of max`) do not matter; the
+config keeps the ends tidied (`"min 80%max"`), and text of two numbers
+(`"0 30"`) is kept as `[0 30]`. When the two ends do not come out ascending
+(`"min 0"` on data all above 0), or the panel has no finite value, it is drawn
+at its automatic scale. The renderers take the same text in `Style.CLim`
+(`renderHeatmap`, `renderProbeMap`, `renderCorrMap`), and `colorLimits(spec,
+values, auto)` resolves one for any image. Validate: `[]`, an ascending pair,
+or text of two ends of these kinds.
 
 ### auROC
 
@@ -803,6 +974,36 @@ the aesthetics editor can restyle or hide; the right-click menu goes to **Trial 
 in the PSTH's options. The Figures tab's **Trial count** row is a drop-down of the three
 values.
 
+### Smoothed line
+
+A PSTH panel's `options.smoothLine` draws a line over each trial group's trace: the
+PSTH smoothed on its own. `bins.SmoothSec` smooths the histogram, `smoothLine.smoothSec`
+the line, and neither changes the other:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | draw the line |
+| `smoothSec` | 0.025 | the line's Gaussian SD, s, over the PSTH's bins (0: the unsmoothed PSTH as a line); 0 or more |
+| `legend` | `true` | give the line a legend entry, *Smoothed (SD 25 ms)*; `false` leaves it out |
+
+The line starts from the rates without the histogram's smoothing (`spikePSTH`'s
+`R.rateUnsmoothed`: each group's mean over its unsmoothed epochs, after the baseline),
+so with `bins.SmoothSec` 0.01 and `smoothSec` 0.05 the bars are smoothed by 10 ms and
+the line by 50 ms, not by both. It is smoothed on the bins (renormalized at the window's
+edges and next to masked bins, as the histogram is), divided as the rates are
+(`normalize`), and for a layer's mean taken over its units. It is the drawing's alone:
+changing it redraws the preview without computing the figure again.
+
+It is drawn on top of every trace, in the trial group's color (a darker shade over the
+group's own fill, so it shows), the item's line style, 1.5 times the design's line
+width; stacked (`stack "groups"`), in each row on the row's scale, and the rows make
+room for it. The legend gets an entry *Smoothed (SD 25 ms)*, unless `legend` is `false`. Role `smoothLine` (group:
+the trace's), which the aesthetics editor can restyle or hide; the right-click menu
+goes to **Smoothed line** in the PSTH's options. Not drawn with `display "heatmap"`,
+nor for the member sessions of a [session figure](#session-figures). A result computed
+before `R.rateUnsmoothed` existed draws no line and its "cannot draw" sign says so (preview it
+again).
+
 ### Unit waveforms
 
 A raster, PSTH, firing rate or tuning panel of spikes
@@ -816,7 +1017,7 @@ the rate axes of a PSTH). The `waveform` settings
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `mode` | `"off"` | `"mean"`, `"subsample"` (the individual spikes read, thin and pale), `"both"` (the mean over the spikes), `"template"` (a sorted unit's template, `units.templateWaveform`: no spikes read; detections have none), or `"off"` |
-| `band` | `"off"` | an error band round the mean: `"std"` (the SD of the spikes the mean is over: `maxSpikes` of a sorted unit's, all of a detection channel's), `"sem"` (that SD over the square root of their number), or `"off"`; none on a template. Role `waveBand`, drawn as every [error band](#error-bands) is (`ErrorFaceColor`, `ErrorFaceAlpha`, ...) |
+| `band` | `"off"` | an error band round the mean: `"std"` (the SD of the spikes the mean is over: `maxSpikes` of a sorted unit's, all of a detection channel's), `"sem"` (that SD over the square root of their number), or `"off"`; none on a template. Role `waveBand`, drawn as every [error band](#error-bands) is, in the panel's `band` look |
 | `maxSpikes` | 100 | the spikes drawn per unit, picked at random (the same ones each run) |
 | `timeMs` | `[]` | the x scale: the span drawn, `[from to]` ms from the spike (`-Inf` / `Inf`: the cut's edge); `[]` = the whole cut. A span holding fewer than two samples draws the whole cut |
 | `width` | 1 | the box's width: 1 = a third of the panel's; at most 3 |
@@ -895,7 +1096,7 @@ columns, 1 = its first input, `[]` = all). The panel's options are the continuou
 | `stack` | `"off"`: a trace per channel (and trial group); `"items"`: every channel in a row of its own, on one amplitude scale; `"groups"`: every trial group in a row of its own ([Stacks](#stacks)) |
 | `statistic` | what is drawn at each sample over a group's epochs: `"mean"` or `"median"` |
 | `transform` | `"none"`: the signal as recorded (after the baseline); `"rectify"`: each epoch's absolute value at every sample, before the statistic; `"magnitude"`: the layer's channels as one trace, their vector magnitude √(x² + y² + z² …) at every sample of each epoch, after the baseline and before the statistic (the mean of the magnitudes, not the magnitude of the means). For a 3-axis accelerometer, fix the AUX layer to its three channels and set `baseline` to `"subtract"`, so each axis's offset (gravity) comes out first |
-| `errorType` | the band over the epochs, chosen for this panel alone (not by `Style.ShowSEM` / `Style.ErrorType`): `"off"`; `"sem"`: statistic +/- SEM; `"std"`: +/- SD; `"ci95"`: the bootstrap 95% CI (of the median for `"median"`; `Style.ErrorResamples` resamples); `"iqr"`: the 25th to 75th percentile of the epochs (`"ci95"` and `"iqr"` need the Statistics and Machine Learning Toolbox; `"sem"` and `"std"` with the median are drawn around the median, and validate warns) |
+| `errorType` | the band over the epochs, chosen for this panel alone ([Error bands](#error-bands)): `"off"`; `"sem"`: statistic +/- SEM; `"std"`: +/- SD; `"ci95"`: the bootstrap 95% CI (of the median for `"median"`; `errorResamples` resamples); `"iqr"`: the 25th to 75th percentile of the epochs (`"ci95"` and `"iqr"` need the Statistics and Machine Learning Toolbox; `"sem"` and `"std"` with the median are drawn around the median, and validate warns) |
 | `trials` | `"faint"` or `"only"`: each epoch's own trace as well, or alone |
 | `yLimMode`, `yLim` | the signal's y limits in its units (V): `"auto"` from the traces (and their bands), `"fixed"` at `yLim`, `"batch"` one range over a run ([Y limits](#y-limits)) |
 
@@ -905,9 +1106,9 @@ of the amplifier rate). An epoch that leaves the AUX signal or holds a missing s
 left out of this panel only (the raster and PSTH panels keep it). `maskAfterStop` does
 not apply: each epoch's aux samples cover the whole window. A dataset without an AUX
 extract skips the layer with its reason (enable AUX in the pipeline's Signals step). A
-panel below a raster and a PSTH shares their time axis; set `grid.spacing` `"none"` to
-draw the three flush (a figure of a unit's panels and a fixed AUX panel is the usual
-one), and give it half their height with `rowHeights`.
+panel below a raster and a PSTH shares their time axis; put the three flush (`placePanel`
+`"below"` the PSTH: a figure of a unit's panels and a fixed AUX panel is the usual
+one), and give it half their height with its `rect`.
 
 The [spectral panels](#spectral-panels) take a fixed AUX layer too: a power
 spectrum or a spectrogram of each axis, or a coherence of the observed unit (or
@@ -917,7 +1118,7 @@ taken out first.
 
 The traces take the trial groups' colors (or the layer's `color`) and each channel a
 line style (the layer's `lineStyle`, else by order: `-`, `--`, `:`, `-.`); the bands are
-`errorType`'s (their fill, opacity and edge are the Style's `ErrorFace*` / `ErrorEdge*`).
+`errorType`'s (their fill, opacity and edge are the panel's `band`).
 Each trace and band is a component for the
 [aesthetics](Analysis-Scripting#plot-aesthetics) editor (roles `trace`, `channelTrace` for a
 channel of a layer that draws several, and `sem`, like any continuous panel's); the
@@ -926,16 +1127,18 @@ plot was [migrated](#looks-on-retired-roles).
 
 ### Error bands
 
-With `Style.ShowSEM` a figure draws the error of its means, of `Style.ErrorType`:
+Each panel that draws the error of its means chooses it in its own options:
+a PSTH its band, a firing rate panel its error bars (`display "bar"`), a
+tuning curve its error bars, in `errorType` (`EphysAnalysisConfig.PanelErrorTypes`;
+`"off"` draws none), with `errorResamples` for the bootstrap:
 
-| `ErrorType` | Band / bar | Needs |
+| `errorType` | Band / bar | Needs |
 | --- | --- | --- |
 | `"sem"` (default) | mean +/- SEM (std / sqrt(n)) | |
 | `"std"` | mean +/- the standard deviation of the values | |
-| `"ci95"` | the 95% confidence interval of the mean: `ErrorResamples` bootstrap resamples of the values, percentile method (`bootci`); asymmetric where the values are | Statistics and Machine Learning Toolbox |
+| `"ci95"` | the 95% confidence interval of the mean: `errorResamples` bootstrap resamples (default 1000, from a stream of their own, seed 0, so a figure gives the same band every time it runs) of the values, percentile method (`bootci`); asymmetric where the values are | Statistics and Machine Learning Toolbox |
 
-A continuous panel's band is chosen in its own `errorType` (the same three,
-plus `"off"` and `"iqr"`, the interquartile range, `prctile`; it needs the
+A continuous panel's `errorType` takes the same values (plus `"iqr"`, the interquartile range, `prctile`; it needs the
 same toolbox for `"ci95"` and `"iqr"`), and follows its `statistic`:
 for the median `"sem"` and `"std"` are drawn around the median (Validate
 warns) and `"ci95"` is the bootstrap CI of the median.
@@ -953,15 +1156,26 @@ fewer than twice has no band. The caption names the error and what it is
 across ("bands: mean +/- SEM across epochs"; "the bootstrap 95% CI of the
 mean (1000 resamples, percentile)").
 
-Bands are patches (`errorPatch`) in the bands' look: `ErrorFaceColor`,
-`ErrorFaceAlpha`, `ErrorEdgeColor`, `ErrorEdgeStyle`, `ErrorEdgeWidth`
-([Style](#style)); the defaults draw them as before. Each band is a
+Bands are patches (`errorPatch`) in the look of the panel's `band`
+(`EphysAnalysisConfig.defaults("ErrorBand")`), which a PSTH, continuous,
+spectrum, coherence, unit waveforms and probe map panel each have, and a
+waveform inset takes from its panel:
+
+| `band` field | Default | Meaning |
+| --- | --- | --- |
+| `faceColor` | `""` | `""` = the trace's color; or one color (a name or `#rrggbb`) for every band, drawn as given |
+| `faceAlpha` | `NaN` | `NaN` = opaque, the trace's color paled 75% towards the ground (vector exports stay vector); 0-1 = the fill at that opacity, unpaled, so what is under it shows through |
+| `edgeColor` | `"none"` | the outline: `"none"`, `"auto"` (the fill's color) or a color |
+| `edgeStyle`, `edgeWidth` | `"-"`, 0.5 | the outline's line style (`-`, `--`, `:`, `-.`) and width, points |
+
+Each band is a
 component for the [aesthetics](Analysis-Scripting#plot-aesthetics) editor
 (role `sem`, "Error band"), so a right-click
 restyles one group's bands, and a design's rules reach them. Error bars (rates, tuning) are `errorbar` objects in their own look; only
-`ErrorType` concerns them. `populationSummary` takes `ErrorType=` and
+`errorType` concerns them. `populationSummary` takes `ErrorType=` and
 `ErrorResamples=` too (across the units of each group) and `renderPopulation`
-draws its bands in the style's look.
+draws its bands (`ShowError`, default true) in the look of its `Band`, as
+`renderWaveforms`, `renderProbeMap` and `renderChronux` do.
 
 ### Panel notes
 
@@ -972,7 +1186,7 @@ words; the other fields are not checked until then.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `text` | `""` | the words; a new line starts a new line of text |
+| `text` | `""` | the words; a new line starts a new line of text; [label variables](#label-variables) are filled in (escaped for TeX with `interpreter` `"tex"`); drawn as typed, its [special characters](#special-characters) (`\mu`, `\pm`) print as µ, ± |
 | `placement` | `"below"` | outside the panel: `"below"`, `"above"`, `"right"`, `"left"` (the panel's area gives up a band for the text); over it, in the panel's whole area: `"northwest"`, `"north"`, `"northeast"`, `"west"`, `"center"`, `"east"`, `"southwest"`, `"south"`, `"southeast"`; or `"custom"`, at `x`, `y` |
 | `x`, `y` | `0.5`, `0.5` | custom: the text's anchor, 0-1 across (from the left edge) and up (from the bottom edge) the panel's area; may lie outside it |
 | `align` | `"left"` | `"left"`, `"center"` or `"right"`: how the lines line up; below and above the panel, also where the text sits across it; custom, the anchor's side of the text |
@@ -1045,7 +1259,7 @@ patch with equal edges, is not drawn.
 ## Figures
 
 `Figures` is a list of *figures*: panels of different types (a raster, a PSTH, a
-signal trace, a probe map, ...) arranged on a grid and drawn for **one
+signal trace, a probe map, ...), each placed freely on the page, and drawn for **one
 observation** at a time. A figure puts several kinds of data side by side for one
 unit, for example a raster flush above its PSTH above the LFP of its own
 channel, with the stimulus offset marked on every raster row.
@@ -1108,44 +1322,40 @@ page per dataset.
 `EphysAnalysisConfig.defaults("Figure" | "FigureSessions" | "FigureProbe" | "Observe" | "Panel" | "Layer")`
 give the fields below; every field exists on every entry.
 
-### Figure, grid and observe fields
+### Figure, layout and observe fields
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `id` | automatic | unique among figures (`EphysAnalysisConfig:DuplicateFigureId`), file-name safe and distinct once sanitized (`{Plot}` replaces characters outside `A-Z a-z 0-9 _ - .` by `_`, and Windows ignores case: a [validation](#validating-figures) error). Names the exported files (`{Plot}`). With `autoId` the content's ([Figure ids](#figure-ids)); blank with `autoId` false: `figure_<n>` |
 | `autoId` | `true` | the id follows the figure's active panel types and data ([Figure ids](#figure-ids)) whenever the figure is stored (every edit, load); `false`: the id is the user's own and stays. A new figure's is `true` until an id is given (`addFigure(..., Id=)`, a struct with an id, an id typed in the app). An entry that leaves it out (a file written by hand) takes `true` for a blank id and `false` for an id it names |
 | `enabled` | `true` | unticked, it stays in the config: `figureSkipReason` says "disabled", and `computeFigure` still computes it when asked, as the preview does |
-| `title` | `""` | `""` = automatic: the id, the observation's label, the aligned event and the epoch count (a dataset figure names no observation, a figure with no aligned panel no event); the dataset is the subtitle. With a title of your own, the top-left panel names the observation |
+| `title` | `""` | `""` = automatic: the id, the observation's label, the aligned event and the epoch count (a dataset figure names no observation, a figure with no aligned panel no event); the dataset is the subtitle. With a title of your own, the top-left panel names the observation (unless the title names `{Unit}` or `{Observation}`). It may use [label variables](#label-variables) |
 | `size` | below | the page the figure is exported on, and the shape of its preview |
 | `observe` | below | what the figure is drawn for |
-| `grid` | below | the arrangement of the panels |
+| `layout` | below | how the panels' rects are read: what a rect is (`boxesMean`) and the clear space kept around the panels' labels (`padding`). The places themselves are each panel's [`rect`](#panel-fields) |
 | `panels` | none | the [panels](#panel-fields), a list of any length |
 | `ref`, `window`, `selection` | `"default"` | `"default"` = [`Defaults`](#defaults), or the figure's own [EventRef](#eventref) / [EpochWindow](#epochwindow) / [TrialSelection](#trialselection). Every aligned panel starts from them |
 | `latency` | `defaults("Latency")` | how the first-spike latencies and response onsets its panels read are found, once per unit and alignment for every panel ([First-spike latency](#first-spike-latency)): the method, the window, the baseline and the CUSUM's settings. The panels keep only their looks |
 | `sessions` | `defaults("FigureSessions")` | the [session figure](#session-figures) settings: with `sessions.enabled` the figure is drawn once across several datasets instead of once per dataset; `sessions.enabled` false keeps the block and leaves it unused. Which datasets, how the observation is matched across them and how the sessions are colored, merged and grouped |
 | `probe` | `defaults("FigureProbe")` | the [probe figure](#probe-figures) settings: with `probe.enabled` the whole figure is drawn once per unit or channel as a tile at its site on the probe, every tile on one page per dataset; `probe.enabled` false keeps the block and leaves it unused. The layout (schematic or physical), how tiles are kept apart, which shanks, channels and depths, how many tiles and their look |
-| `style` | [Style](#style) | the figure's look: fonts, line widths, error bands, legend, colors and probe sorting apply. `XLim`, `YLim`, `CLim`, `MaxTiles` and `TileSpacing` are not used: the time panels show the window, each panel has its own `options.yLim` / `cLim`, and the spacing is `grid.spacing` |
-| `aesthetics` | none | remembered looks of the figure's components, a list of rules `{role, group, property, value}` ([Plot aesthetics](Analysis-Scripting#plot-aesthetics)) |
+| `style` | [Style](#style) | the figure's look: fonts, line widths, legend, colors and probe sorting apply (the error a panel draws and its bands' look are the panel's options: [Error bands](#error-bands)). `XLim`, `YLim`, `CLim`, `MaxTiles` and `TileSpacing` are not used: the time panels show the window, each panel has its own `options.yLim` / `cLim`, and the panels are placed by their `rect` |
+| `aesthetics` | none | remembered looks of the figure's components, a list of rules `{role, group, property, value, panel}` ([Plot aesthetics](Analysis-Scripting#plot-aesthetics)); `panel` is `""` (every panel) or the id of the one panel the rule is for, as the analysis app's [command line](Analysis-App-Command-Line#from-the-command-line) writes it. A rule read without `panel` is for every panel |
 
-`size` (the page the figure is exported on, `figureExportSize` ([Export and reports](Analysis-Scripting#export-and-reports)); the app's **Size** row, which also shapes the preview):
+`size` (the page the figure is exported on, `figureExportSize` ([Export and reports](Analysis-Scripting#export-and-reports)); the app's **Page size** row, which also shapes the preview):
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `source` | `"export"` | `"export"`: the Export section's `FigureSizeCm`, made taller by 3.5 cm for each row of the grid plus 2 cm for the title and x label, never below `FigureSizeCm(2)`; `"own"`: `width` x `height` in `units` as they are |
+| `source` | `"export"` | `"export"`: the Export section's `FigureSizeCm` as it is, however many panels the page holds (their rects are parts of it); `"own"`: `width` x `height` in `units` as they are |
 | `width`, `height` | 18, 12 | `source "own"`: the page, in `units` (> 0); kept, unused, while `source` is `"export"` |
 | `units` | `"cm"` | `"px"` (pixels of the exported PNG, so inches at the Export `Dpi`), `"in"` or `"cm"` (`FigureSizeUnits`); also the units the app shows the Export size in |
 | `lock` | `false` | the app keeps the aspect ratio when one side is edited (a setting of the editor; the page is `width` x `height`) |
 
-`grid`:
+`layout`:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `rows`, `cols` | 1, 1 | the grid's size; whole numbers >= 1 |
-| `rowHeights`, `colWidths` | `[]` | `[]` = equal; else one positive relative size per row / column, e.g. `[1.5 1 1]`: the rows' plot areas take exactly these shares (`[1 1.37]` is 1 : 1.37), once the room the labels take and the gaps are set aside ([layout](#renderfigure)). Every panel of a row (column) has its height (width); a panel's own `size` makes it smaller in its cell |
-| `spacing` | `"tight"` | the gap between the panels: the clear space between neighboring panels' labels (tick labels, axis labels, titles). `"loose"`, `"compact"`, `"tight"` or `"none"`: every gap 24, 12, 6 or 0 px (`EphysAnalysisConfig.GridSpacings`, `GridSpacingPx`); 0 makes plot areas flush where no label sits between them, so `"none"` draws stacked time panels flush. `"custom"`: the gaps below |
-| `gapUnits` | `"px"` | `spacing "custom"`: `"px"` (pixels at the size drawn; an export is drawn at its own size) or `"%"`: a row gap a share of the mean row's plot height, a column gap of the mean column's plot width, so the figure keeps its look at any size |
-| `rowGap`, `colGap` | 6, 6 | `spacing "custom"`: the gap between every two rows (vertical) and every two columns (horizontal), in `gapUnits`; numbers >= 0 |
-| `rowGaps`, `colGaps` | `[]` | `spacing "custom"`: `[]` = `rowGap` (`colGap`) each; else one gap >= 0 between every two rows (`rows - 1` values, the first between rows 1 and 2) or columns (`cols - 1`), to set them apart. A preset leaves these four fields stored and unused |
+| `boxesMean` | `"plot"` | what a panel's `rect` is (`EphysAnalysisConfig.BoxesMeans`). `"plot"`: the panel's plot area; its tick labels, axis labels and title are kept clear of its neighbors and the page edge by shrinking the plot area as little as they need. `"outer"`: the panel with its labels; the plot area is the rect less the labels and the padding |
+| `padding` | 0.15 | cm, a finite number >= 0: the clear space kept between a panel's labels and its neighbors or the page edge (`"outer"`: between the rect's edge and the labels). Two panels put flush (a raster over its PSTH) stay flush: no padding between them |
 
 `observe` (what the preview's picker lists and what a run repeats the figure over):
 
@@ -1159,26 +1369,95 @@ give the fields below; every field exists on every entry.
 
 `addFigure` takes a template's name (`EphysAnalysisConfig.figureTemplates()`) or
 a partial figure struct; without an id (`Id=` or the struct's) the figure's id is
-[automatic](#figure-ids), with one it is the figure's own (`autoId` false). `"rasterPsth"` (the default) is a 2 x 1 grid of equal
-rows drawn flush (`spacing "none"`): `raster_1` over `psth_1`, each with one
-`units` layer that follows the observation. Each panel type has a template of
-its own (`"psth"`, `"raster"`, `"continuous"`, `"eventTrace"` for [event traces](#event-traces), `"heatmap"`, `"waveforms"`,
+[automatic](#figure-ids), with one it is the figure's own (`autoId` false). `"rasterPsth"` (the default) is
+`raster_1` on the page's top half (`rect [0 0.5 1 0.5]`) flush over `psth_1` on its bottom half (`[0 0 1 0.5]`), each with one
+`units` layer that follows the observation. Each panel type that draws data has a template of
+its own (`"psth"`, `"raster"`, `"continuous"`, `"eventTrace"` for [event traces](#event-traces), `"trialDist"`,
+`"trialHist"` and `"trialScatter"` for the [trial panels](#trial-measures), `"heatmap"`, `"waveforms"`,
 `"probemap"`, `"corrmap"`, `"rate"` for a firing rate panel, `"tuning"` for a
 tuning curve, `"spectrum"`, `"spectrogram"` and `"coherence"` for the
-[spectral panels](#spectral-panels)): one panel `<type>_1` holding
+[spectral panels](#spectral-panels), `"itpc"` for a [phase coherence
+panel](#phase-coherence-panels), `"strf"` for an [STRF panel](#strf-panels-torcs-and-dynamic-moving-ripples)): one panel `<type>_1` over the whole page (`[0 0 1 1]`) holding
 `defaultLayer(type)`, a layer of the first source of the type's first
-[category](#source-categories) (`units`; `LFP` for continuous; an events layer of the `Stim` line for event traces) bound as the
+[category](#source-categories) (`units`; `LFP` for continuous; an events layer of the `Stim` line for event traces; a
+`trials` layer measuring Stim onset to Trial offset for the trial panels, a scatter's x Trial onset to Stim onset) bound as the
 type's `DefaultBinding` says, so a new panel draws at once, with the type's
-default options. `"blank"` is an empty 1 x 1 grid. A figure given to `addFigure` without an
+default options; a [legend panel](#panel-types) has none. `"blank"` has no panels. A figure given to `addFigure` without an
 `observe.data` (every template) observes what its enabled following layers
 read (`EphysAnalysisConfig.followedData(fig)`): `"units"` when one reads sorted
 units, else `"detected"` when one reads detections, else the signal of the
 first one that reads a signal, else `"dataset"`. So the unit templates observe
 sorted units, `"continuous"` and `"spectrogram"` the LFP channels, and
-`"heatmap"`, `"probemap"`, `"corrmap"` and `"blank"` (fixed layers, or none) the dataset. After that `observe.data`
+`"heatmap"`, `"probemap"`, `"corrmap"`, the trial panels' and `"blank"` (fixed layers, or none) the dataset. After that `observe.data`
 is the figure's own: adding or rebinding layers does not change it. The app
 offers no template (its **Add** makes a blank figure and asks for its first
 panel); the templates stay for scripts and tests.
+
+### Label variables
+
+A figure's `title`, a panel's `title`, `xLabel`, `yLabel` and `note.text` and a
+layer's `name` may name variables in braces, which `renderFigure` (and
+`renderProbeFigure`) fill in for each figure drawn: `"Time (s) re {Line} {Edge}"`
+draws *Time (s) re Stim onset*, `"{Response} trials"` *Hit trials*. The config
+keeps the text as typed. `figureLabelVariables()` lists them (a table of `Name`,
+`Topic`, `Meaning`, `Example`):
+
+| Topic | Variables |
+| --- | --- |
+| Alignment | `{Line}`, `{Edge}` (the event aligned to; with a sequence, the step `alignStep` names), `{Event}` (`eventRefLabel`), `{Window}` (`"-1 to 1 s"`; a `between` window `"-0.2 s to Lick onset +0.5 s"`) |
+| Trials | `{Response}` (the selection's response words joined by `" or "`; `"all"` without), `{Filter}`, `{GroupBy}` (blank without), `{Group}` (a perGroup observation's group, else `"all"`), `{Epochs}` (the panel's epochs, else the figure's) |
+| Observation | `{Unit}` (the short label of the files' `{Unit}`: `su12`, `ch7`, `dataset`, `probe`), `{Observation}` (its label), `{Channel}`, `{Shank}`, `{Depth}` (blank where unknown) |
+| Data | `{Name}` (`F.dataset`), `{Subject}` (`F.subject`, the subjects merged for a session figure), `{Sessions}` (`F.nSessions`, else 1) |
+| Figure | `{Figure}`, `{Panel}` (ids), `{Bin}`, `{Smooth}` (the panel's `options.bins` in ms; blank without), `{Measure}` (a [trial panel's](#trial-measures) measure: `trialMeasureLabel` of its first enabled trials layer's, *Stim onset → Platform offset (ms)*; the figure's own text: its first trial panel's; blank without), `{MeasureX}` (a trial scatter's x measure; blank elsewhere), `{Date}` (today, `yyyy-MM-dd`) |
+| Dataset variables | one per [dataset variable](Analysis-Scripting#dataset-variables), named as it is: `{probeDepth}` prints the value recorded on the figure's dataset (`F.variables`; `DatasetVariables.valueText`: `"1200"`, without its units). A figure across sessions prints the values of the sessions merged (the `var_` columns of `F.sessions`, status `"done"`), joined `", "`. One named as a variable above (`Depth`) is `{var_Depth}`. A dataset without the variable leaves its name as typed |
+
+Unlike the others, the dataset variables depend on the datasets:
+`figureLabelVariables(Variables=sets)` adds a row for each variable in use in
+`sets` (a cell of the datasets' sets, as `outputVariables` reads them; `Topic`
+`"Dataset variables"`, `Meaning` the label and units, `Example` the values in
+use), and with `F` also those `F` holds. The analysis app passes the scanned
+datasets' sets.
+
+`[T, V] = figureLabelVariables(spec, F, Panel=k)` gives each one's value for
+panel `k` of `spec` (a `figureFor` spec; `0`, the default, is the figure's own:
+its title) as computed in `F` (`[]`: the observation's, the dataset's and the
+epochs' are `"<Name>"`; `PerObservation=false` keeps the observation's so even
+with `F`); `figureFileName(text, V, Kind="label")` fills a text with them. Each
+panel's texts take its own values (its own `ref`, `window` and `selection`
+after `figureFor`), the figure's title the figure's. Names are case-sensitive;
+a brace that names no variable is left as typed (so TeX's `x^{2}` is safe), and
+a note drawn with `interpreter` `"tex"` gets its values escaped. A title of the
+figure's own that names `{Unit}` or `{Observation}` keeps the top-left panel
+from naming the observation; one that names `{Group}` gets no `· <group>`. The
+report's heading and caption of a figure fill its title with
+`PerObservation=false`: one heading serves every observation. Validate warns of
+a name in braces that is no variable ([Validating figures](#validating-figures));
+`validate(DatasetVariables=sets)` counts the datasets' variables as variables
+(the app passes the scanned datasets'), and without it the warning says the
+name may still be a dataset variable's.
+
+### Special characters
+
+The same texts (a figure's `title`, a panel's `title`, `xLabel`, `yLabel` and
+`note.text`, a layer's `name`) and a [trial measure's](#trial-measures) `label`
+print TeX character names as the characters they name: `"Amplitude (\muV)"`
+draws *Amplitude (µV)*, `"\Deltat (ms)"` *Δt (ms)*, `"Phase (^\circ)"` *Phase
+(°)*. Only the names change. The text is still drawn as typed (`Interpreter`
+`"none"`), so an `_` or `^` in it, or in a variable's value, stays as it is. A
+name is the longest on the list that the letters after the backslash start
+with, as MATLAB's TeX reads them (`\muV` is µ then V, `\infty` is ∞); a
+backslash before anything else stays. The names are converted before the
+[label variables](#label-variables) are filled in, so a value is never read as
+one. The config keeps the text as typed. A note with `interpreter` `"tex"`
+reads the names itself, with powers and subscripts (`x^2`, `x_i`). The report's
+heading and caption of a figure print its title the same way.
+
+| Kind | Names |
+| --- | --- |
+| Greek | `\alpha` α, `\beta` β, `\gamma` γ, `\delta` δ, `\epsilon` (`\varepsilon`) ε, `\zeta` ζ, `\eta` η, `\theta` θ, `\vartheta` ϑ, `\iota` ι, `\kappa` κ, `\lambda` λ, `\mu` µ (the micro sign, as in the figures' own *µm*), `\nu` ν, `\xi` ξ, `\pi` π, `\varpi` ϖ, `\rho` ρ, `\sigma` σ, `\varsigma` ς, `\tau` τ, `\upsilon` υ, `\phi` (`\varphi`) φ, `\chi` χ, `\psi` ψ, `\omega` ω; `\Gamma` Γ, `\Delta` Δ, `\Theta` Θ, `\Lambda` Λ, `\Xi` Ξ, `\Pi` Π, `\Sigma` Σ, `\Upsilon` Υ, `\Phi` Φ, `\Psi` Ψ, `\Omega` Ω |
+| Math | `\pm` ±, `\times` ×, `\div` ÷, `\cdot` ·, `\circ` and `^\circ` °, `\leq` ≤, `\geq` ≥, `\neq` ≠, `\approx` ≈, `\sim` ∼, `\equiv` ≡, `\cong` ≅, `\propto` ∝, `\infty` ∞, `\partial` ∂, `\nabla` ∇, `\int` ∫, `\surd` √, `\prime` ′, `\ast` ∗, `\perp` ⊥, `\angle` ∠, `\neg` ¬, `\wedge` ∧, `\vee` ∨, `\forall` ∀, `\exists` ∃, `\in` ∈, `\ni` ∋, `\subset` ⊂, `\subseteq` ⊆, `\supset` ⊃, `\supseteq` ⊇, `\cap` ∩, `\cup` ∪, `\oplus` ⊕, `\otimes` ⊗, `\oslash` ⊘, `\aleph` ℵ, `\Re` ℜ, `\Im` ℑ, `\wp` ℘, `\lceil` ⌈, `\rceil` ⌉, `\lfloor` ⌊, `\rfloor` ⌋, `\langle` ⟨, `\rangle` ⟩, `\mid` \| |
+| Arrows | `\leftarrow` ←, `\rightarrow` →, `\leftrightarrow` ↔, `\uparrow` ↑, `\downarrow` ↓, `\Leftarrow` ⇐, `\Rightarrow` ⇒ |
+| Other | `\bullet` •, `\ldots` …, `\copyright` ©, `\clubsuit` ♣, `\diamondsuit` ♦, `\heartsuit` ♥, `\spadesuit` ♠ |
 
 ### Figure ids
 
@@ -1186,9 +1465,10 @@ A figure whose `autoId` is true is named by what it holds,
 `EphysAnalysisConfig.autoFigureId(fig)`: *&lt;types&gt; &lt;data&gt;*.
 
 - *&lt;types&gt;*: the `Short` name ([panel types](#panel-types)) of each active
-  panel's type, a panel with an enabled layer, in grid order (by row, then
-  column), each once, joined by `+`: `Raster+PSTH`. *Blank* when no panel is
-  active.
+  panel's type, a panel with an enabled layer, in reading order
+  (`panelOrder`: the top edge highest first, then left to right), each once,
+  joined by `+`: `Raster+PSTH`. *Blank* when no panel is active (a legend
+  panel never is: it has no layers).
 - *&lt;data&gt;*: `observe.data` (unless `"dataset"`), then each source the
   active panels' enabled layers read, in that order, each once, joined by
   `+`: `units+LFP`. An events layer counts only where it is the data (an
@@ -1237,16 +1517,14 @@ follow its id.
 | --- | --- | --- |
 | `id` | auto | unique within the figure (`EphysAnalysisConfig:DuplicatePanelId`); blank: `<type>_<n>`. The aesthetics editor names a panel's tile by it |
 | `type` | `"psth"` | one of the [panel types](#panel-types) |
-| `title` | `""` | `""` = none, but for the observation's label on the top-left panel under a title of the figure's own |
+| `title` | `""` | `""` = none, but for the observation's label on the top-left panel under a title of the figure's own. It may use [label variables](#label-variables) |
 | `box` | `"auto"` | the frame around the panel's axes (and a coherence panel's phase axes): `"auto"` leaves it to the [design](Analysis-Scripting#plot-designs) (Tufte and Journal turn it off) and to the looks remembered for the panel's kind; `"on"` or `"off"` is the panel's own and wins over all of them, the figure's own `aesthetics` rules included (a right-click edit of a panel's *Box* does not show while `box` is not `"auto"`: set the panel's Box row instead). Validate: `auto`, `on` or `off` |
-| `xLabel`, `yLabel` | `""`, `""` | the panel's own x and y axis labels, any text (no TeX); `""` = automatic: the label the panel type draws (`"Time (s)"` on a time axis, the rate's unit, `"Frequency (Hz)"`, ...). A stack of time panels tells the time once ([shared time axis](#shared-time-axis)): `xLabel` shows where the panel tells it. On a coherence panel with its phase strip the y label is the magnitude's; on a stacked PSTH, its left axis' |
+| `xLabel`, `yLabel` | `""`, `""` | the panel's own x and y axis labels, any text (no TeX markup, but [special characters](#special-characters) such as `\muV`; [label variables](#label-variables) filled in); `""` = automatic: the label the panel type draws (`"Time (s)"` on a time axis, the rate's unit, `"Frequency (Hz)"`, ...). A stack of time panels tells the time once ([shared time axis](#shared-time-axis)): `xLabel` shows where the panel tells it. On a coherence panel with its phase strip the y label is the magnitude's; on a stacked PSTH, its left axis' |
 | `xSide`, `ySide` | `"bottom"`, `"left"` | where the panel's x axis' ticks and label go, `"bottom"` or `"top"`, and its y axis', `"left"` or `"right"`; drawn once the type has drawn, for every type. A coherence panel's x axis on top goes on its magnitude, its phase strip dropping its tick labels; a stacked PSTH keeps its two y axes (left: the groups, right: the peaks) whatever `ySide` says. A color bar outside on the side an axis moves to goes to the opposite side. Validate: `bottom` or `top`, `left` or `right` |
-| `row`, `col` | 1, 1 | the top-left cell |
-| `rowSpan`, `colSpan` | 1, 1 | the rows and columns it covers |
-| `size` | `[1 1]` | `[width height]`: its share of its cell's plot area, each over 0 and at most 1, so one panel can be narrower or shorter than the others of its column or row (`[0.5 1]`: half as wide) |
-| `align`, `valign` | `"center"`, `"middle"` | where a panel smaller than its cell sits in it: `"left"`, `"center"` or `"right"`; `"top"`, `"middle"` or `"bottom"`. A panel smaller than its cell keeps its own time tick labels ([shared time axis](#shared-time-axis)) |
+| `xShow`, `yShow` | `"all"`, `"all"` | what the panel's x and y axes show (`PanelAxisShows`): `"all"` its label and ticks, `"ticks"` its ticks with the label blanked, `"label"` its label with the ticks (marks and numbers) blanked, `"none"` neither (the axis line alone). Applied last, after the [shared time axis](#shared-time-axis) has hidden or named the stack's labels; a blanked part leaves its room to the plot. Every y axis of a stacked line panel goes alike; a coherence panel's phase strip goes with its magnitude. A panel's own `xLabel` is kept while its label is blanked. Not copied by **Apply to all panels** (`adoptPanelOptions`). Validate: one of `PanelAxisShows` |
+| `rect` | `[0 0 1 1]` | the panel's place on the page, `[x y width height]`, normalized 0-1 of the page with the origin at its bottom-left corner (as a MATLAB `Position`): `[0 0.5 1 0.5]` is the top half. It is the panel's plot area or its outer box, as the figure's `layout.boxesMean` says. Panels may overlap; the later one in `panels` is drawn on top (`orderPanel`). The app shows and takes it in `RectUnits` (`figureRectConvert`). [Placing panels](#placing-panels) |
 | `ref`, `window` | `"default"` | `"default"` = the figure's, or the panel's own [EventRef](#eventref) / [EpochWindow](#epochwindow) (aligned types only). A panel with its own cuts its own epochs, with the figure's selection or its own (next row); with the figure's, its groups must match the figure's by label, or the panel is skipped. It then no longer [shares the time axis](#shared-time-axis) |
-| `selection` | `"default"` | `"default"` = the figure's, or the panel's own [TrialSelection](#trialselection) (aligned types only): its own epochs and groups, [colored apart with a legend inside the panel](#panel-types). Its groups are not matched to the figure's, and a per-group figure does not cut them. A panel with only its own `selection` still shares the time axis, which depends on `ref` and `window` alone |
+| `selection` | `"default"` | `"default"` = the figure's, or the panel's own [TrialSelection](#trialselection) (aligned types and the [trial panels](#trial-measures), which select trials but cut no epochs): its own epochs and groups, [colored apart with a legend inside the panel](#panel-types). Its groups are not matched to the figure's, and a per-group figure does not cut them. A panel with only its own `selection` still shares the time axis, which depends on `ref` and `window` alone |
 | `layers` | none | the [layers](#layer-fields), a list of any length |
 | `options` | the type's [options](#panel-options) | all of the options the panel draws, coerced to the type's, so changing `type` re-seeds them: fields the new type has keep their values, the others are dropped |
 | `note` | `defaults("Note")` | descriptive text on or beside the panel: a [note](#panel-notes) (nothing is drawn until `text` has words), after `options`. `placement` `"below"`, `"above"`, `"right"` or `"left"` gives up a band of the panel's own area beside its axes; a compass point, `"center"` or `"custom"` (at `x`, `y`, 0-1 across and up the panel's axes) puts the text in the axes |
@@ -1256,15 +1534,17 @@ follow its id.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `name` | `""` | the legend and aesthetics label; `""` = automatic: the unit's label, `LFP ch 3`, the event's label |
+| `name` | `""` | the legend and aesthetics label; `""` = automatic: the unit's label, `LFP ch 3`, the event's label. It may use [label variables](#label-variables) |
 | `enabled` | `true` | unticked, the layer stays in the config and is not drawn |
-| `source` | `"units"` | one of `FigureSources`: `"units"`, `"detected"`, `"events"` (a digital or derived line's events), `"LFP"`, `"MUA"`, `"SPIKE"` or `"AUX"`; the panel type decides which a panel takes ([source categories](#source-categories)) |
-| `binding` | `"observation"` | `"observation"`: follows the previewed or generated unit or channel ([what a layer reads](#what-a-layer-reads)); `"fixed"`: reads what `units`, `channels` or `event` name. Events layers are always fixed |
+| `source` | `"units"` | one of `FigureSources`: `"units"`, `"detected"`, `"events"` (a digital or derived line's events), `"LFP"`, `"MUA"`, `"SPIKE"`, `"AUX"` or `"trials"` (one number per trial: `measure`); the panel type decides which a panel takes ([source categories](#source-categories)) |
+| `binding` | `"observation"` | `"observation"`: follows the previewed or generated unit or channel ([what a layer reads](#what-a-layer-reads)); `"fixed"`: reads what `units`, `channels`, `event` or `measure` name. Events and trials layers are always fixed |
 | `units` | [UnitSelection](#unitselection) without `source` | fixed point and unit layers: which units (it may keep several). A layer following the observation uses it only for the other spike source, on the observed channel. `source` is taken from the layer's |
 | `channels` | `[]` | fixed signal layers: the extract's columns (`[]` = all) |
-| `aggregate` | `"each"` | several units or channels in one layer: `"each"` (one trace or block per item) or `"mean"` (their mean, with a band across them: a PSTH overlay, the aux magnitude's mean) on a raster, PSTH, continuous, rate or tuning panel; `"each"` or `"magnitude"` (the channels as one item, their vector magnitude, each channel's 2 s running mean out first: an accelerometer's movement) for a fixed signal layer of a spectrum, spectrogram or coherence panel ([Spectral panels](#spectral-panels)); `EphysAnalysisConfig.aggregates(type, source)` lists them |
+| `aggregate` | `"each"` | several units or channels in one layer: `"each"` (one trace or block per item) or `"mean"` (their mean, with a band across them: a PSTH overlay, the aux magnitude's mean) on a raster, PSTH, continuous, rate or tuning panel; `"each"` or `"magnitude"` (the channels as one item, their vector magnitude, each channel's 2 s running mean out first: an accelerometer's movement) for a fixed signal layer of a spectrum, spectrogram, coherence or phase coherence panel ([Spectral panels](#spectral-panels)); `EphysAnalysisConfig.aggregates(type, source)` lists them |
 | `event` | [EventMark](#raster-event-marks) | source `events`: the line, edge, which / scope / [sequence](#event-sequences) and the mark's look (`marker`, `size`, `color`, and a span's `spanStyle`, `spanWidth`, `spanAlpha`) |
 | `eventsAs` | `"marks"` | source `events`: `"marks"` (a mark on every raster row; a latency line and a rug on a PSTH, signal or heat map panel), `"train"` (the events as a spike train of their own: rows in a raster, a PSTH, a heat map row) or `"span"` (a line from each onset to its offset on every raster row; a line per trial group from the median onset to the median offset elsewhere: [Spans](#raster-event-marks)). Not used on an [event-trace panel](#event-traces) |
+| `measure` | [TrialMeasure](#trial-measures), Stim onset → Trial offset | source `trials`: the value each trial gives, a delay, a duration, a count or a trial parameter (a scatter's y) |
+| `xMeasure` | [TrialMeasure](#trial-measures), Trial onset → Stim onset | source `trials` on a trial scatter: the x value each trial gives; unused elsewhere |
 | `color` | `""` | `""` = the trial group's color (an event-trace panel: a palette color per line); else a name or `#rrggbb` for every trace of the layer |
 | `lineStyle` | `""` | `""` = by order of the layer's items (`-`, `--`, `:`, `-.`; an event-trace panel: its `lineStyle` option); else one of those |
 
@@ -1286,26 +1566,49 @@ follow its id.
 | `spectrum` | Power spectrum | Spectrum | point, continuous | yes | no | no | yes | `observation` |
 | `spectrogram` | Spectrogram | Spectrogram | continuous, point | yes | yes | yes | no | `observation` |
 | `coherence` | Coherence | Coherence | point, continuous | yes | no | no | yes | `observation` |
+| `itpc` | Phase coherence (ITPC) | ITPC | continuous | yes | no | no | no | `observation` |
 | `eventTrace` | Event traces | EventTraces | point (events layers only) | yes | yes | no | yes | `fixed` |
+| `trialDist` | Trial distribution | Dist | trial | no | no | no | yes | `fixed` |
+| `trialHist` | Trial histogram | Hist | trial | no | no | no | yes | `fixed` |
+| `trialScatter` | Trial scatter | Scatter | trial | no | no | no | yes | `fixed` |
+| `strf` | STRF (TORC / DMR) | STRF | point | yes | no | yes | no | `observation` |
+| `legend` | Legend | Legend | none (no layers) | no | no | no | no | `""` |
 
 - `Short`: one word, the type's part of an [automatic figure id](#figure-ids).
 - `Categories`: the [source categories](#source-categories) its layers draw.
 - `Aligned`: cut into epochs around events, so the panel's `ref` and `window`
-  apply. An unaligned panel (waveforms, probe map) must keep both `"default"`.
+  apply. An unaligned panel (waveforms, probe map, the trial panels) must keep both `"default"`;
+  a trial panel may still take a `selection` of its own.
 - `SharesTime`: its x axis is time from the event; it takes the figure's time
-  axis ([below](#shared-time-axis)) and the events layers. A coherence panel
-  does not share it in the table, but `figureFor` sets `sharesTime` for one
-  drawn over time (`options.overTime`) on the aligned base while its `ref` and
-  `window` are the figure's.
+  axis ([below](#shared-time-axis)) and the events layers. A coherence or
+  phase coherence panel does not share it in the table, but `figureFor` sets
+  `sharesTime` for one drawn over time (`options.overTime`) on the aligned base
+  while its `ref` and `window` are the figure's.
 - `OneGroup`: draws one trial group, `options.group` (a 1-based number); a heat
   map of trials (`rows "trials"`) draws every group and ignores it. A coherogram
-  (a coherence panel's `overTime`) has a `group` too, though the type is not
-  marked.
+  (a coherence or phase coherence panel's `overTime`) has a `group` too, though
+  the type is not marked.
 - `MultiLayer`: draws every enabled layer. Any other type draws the first
   enabled one (validate warns of more).
-- `DefaultBinding`: what a new layer of the type binds to.
+- `DefaultBinding`: what a new layer of the type binds to (`""`: a legend
+  panel takes none; `defaultLayer("legend")` is an empty list).
 
 What each draws:
+
+- `legend`: the figure's legend in a panel of its own, where
+  `Style.LegendLocation` `"auto"` puts it: the figure's one legend, its
+  entries at their natural size, aligned in the panel's `rect` (never scaled
+  to fill it) by `align` and `valign`; `orientation` `"auto"` lays it out
+  horizontally when the rect is wider than tall, and `columns` `0` puts every
+  entry in one row (horizontal) or column (vertical), with more columns
+  (vertical) or fewer (horizontal) when that would run out of the rect. The
+  panel's axes are hidden (Tag `legendHost`: no tile of the aesthetics editor;
+  the legend is the figure's own component), it has no labels, and no panel is
+  moved for it (a neighbor's labels are kept clear of it). Without a legend to
+  hold (no entries, `LegendLocation` `"inside"` or `"none"`) it shows why in
+  small light gray text in a preview, nothing in an export. It draws no data and takes no layers (validate warns of any),
+  and a figure holds one at most (validate: an error at the second one's
+  `type`). There is no `"legend"` figure template.
 
 - `raster`: a row per epoch, by trial group, each group's ticks in its color (as
   the PSTH's traces; `backColor` adds bands), for the first point layer's first unit. Every further unit or layer goes in a block under it
@@ -1452,9 +1755,31 @@ What each draws:
 - `coherence`: the multitaper coherence of a seed layer's first item with each
   item of a partner layer (channels or spike trains), its phase in a strip
   under it; with `overTime` an image of the first pair's coherence over time.
+- `itpc`: the inter-trial phase coherence of a signal's channels over the
+  epochs, how alike each frequency's phase is from trial to trial: a trace per
+  channel and trial group by frequency, with the level random phases stay
+  under; with `overTime` an image of the first channel's ITPC over time and
+  frequency, a coherogram on the figure's time axis ([Phase coherence
+  panels](#phase-coherence-panels)).
 - `eventTrace`: digital or derived lines as a logic analyzer shows them, a row
   per events layer, each interval from its onset to its offset ([Event
   traces](#event-traces)).
+- `strf`: the spectrotemporal receptive field of a unit's spikes from TORC or
+  dynamic moving ripple stimuli made by stimgen: the STRF over lag and
+  frequency, its ripple transfer function, or a DMR's conditioned response
+  histogram ([STRF panels](#strf-panels-torcs-and-dynamic-moving-ripples)).
+- `trialDist`: one value per trial (a trials layer's measure: a delay, a
+  duration, a count or a trial parameter) by category along x (the trial
+  groups, a parameter's levels, the session or the layer), as a swarm, boxes,
+  violins, jittered points or a line of the summary, colored by series, with
+  the summary ± its error and group tests drawn as brackets ([Trial
+  measures](#trial-measures)).
+- `trialHist`: the distribution of each series' values, as bars, an outline or
+  the empirical cumulative distribution, with each series' summary as a dotted
+  line.
+- `trialScatter`: each trial's y measure against its x measure, per series,
+  with a fit and its band, a correlation, logarithmic axes and marginal
+  histograms.
 
 **Per-panel trial selection.** An aligned panel's `selection` may be its own
 [TrialSelection](#trialselection) (`groupBy`, `filter`, `groupOrder`, ...)
@@ -1468,7 +1793,8 @@ that differs from the figure's; the figure's legend keeps the groups of the
 panels on its selection. The panel still shares the time axis while its `ref`
 and `window` are the figure's. `figureSkipReason` checks the panel against its
 own selection (`no trial parameter X`), and Validate as the figure's
-(`<figure>.<panel>.selection`; an error on a type that is not aligned).
+(`<figure>.<panel>.selection`; an error on a type that is not aligned, but for
+the trial panels, whose values come from the trials it selects).
 `adoptPanelAlignment` takes a panel's own selection as the figure's and, like
 `relinkPanels`, sets every panel's back to `"default"`.
 
@@ -1591,13 +1917,14 @@ refuses.
 | all three | `pad` | 0 | the FFT padding (-1, 0, 1, ...) |
 | all three | `fpass` | `[0 100]` | `[fmin fmax]` Hz (`fmax` `Inf` = Nyquist) |
 | `spectrum`, `coherence` | `err` | `"jackknife"` | the error bars: `"none"`, `"theoretical"` or `"jackknife"` (a coherence: the jackknife gives the band and the level independent signals stay under, `"theoretical"` the level alone) |
-| `spectrum`, `coherence` | `errP` | 0.05 | the error bars' p (0.05: 95%) |
+| `spectrum`, `coherence` | `band` | `defaults("ErrorBand")` | the band's look, as the PSTH's ([Error bands](#error-bands)) |
 | all three | `detrend` | `"constant"` | each trial's trend removed: `"none"`, `"constant"` or `"linear"` |
 | `spectrum`, `spectrogram` | `scale` | `"db"` | `"db"` (10 log10), `"log"` (a log y axis; a spectrogram: dB too) or `"linear"` (as is; a spectrogram baseline then in its own units) |
+| `spectrogram`, `coherence` | `freqScale` | `"linear"` | the frequency axis (a spectrogram's or coherogram's y, a coherence's x): `"linear"` or `"log"`, which spreads out the low frequencies: each frequency bin on its share of a log axis (an image on rows evenly spaced in log10 Hz, a bin repeated over the rows it spans, nothing interpolated; a coherence's lines and phase strip on a log x axis), ticks at 2, 5, 10, 20, 50 ... Hz, the 0 Hz bin left out; a stack's rows too. It is the drawing's alone: changing it computes nothing again |
 | all three | `spikeFs` | 1000 | spike layers: the time grid the spike trains are analyzed on, Hz |
 | `coherence` | `overTime` | `false` | a coherogram of the first pair (signals or spike trains) |
 | `spectrogram`, `coherence` | `movingwin` | `[0.5 0.05]` | `[window step]` s (a coherence only with `overTime`) |
-| `spectrogram` | `baseline` | `Mode "none"`, `Window [-0.5 0]` | `Mode` `"none"`, `"db"`, `"percent"`, `"zscore"` or `"ratio"` (`chronuxNormalize`'s) against the power of the moving windows that lie wholly inside `Window` (a window reaching past its end would hold post-event power), which must lie inside the panel's window and be at least one moving window long |
+| `spectrogram` | `baseline` | `Mode "none"`, `Window [-0.5 0]` | `Mode` `"none"`, `"db"`, `"percent"`, `"zscore"` or `"ratio"` (`chronuxNormalize`'s) against the power of the moving windows that lie wholly inside `Window` (a window reaching past its end would hold post-event power), which must lie inside the panel's window and be at least one moving window long (a `"zscore"` needs two windows inside it: its SD is over them) |
 | `coherence` | `showPhase` | `true` | the phase strip under the magnitude (not over time) |
 | `spectrum`, `coherence` | `yLimMode`, `yLim` | `"auto"`, `[]` | the power or coherence axis ([Y limits](#y-limits)); a coherence's automatic axis is `[0 1]` |
 | `spectrogram`, `coherence` | `cLim` | `[]` | the color scale; a coherogram `[]` = `[0 1]` |
@@ -1609,7 +1936,8 @@ reports its message at `<figure>.<panel>.options` (the tapers, `fpass`, `err`
 and `errP`, `detrend`, `scale`, `spikeFs`, the moving window, the range and
 segment, a spectrogram's baseline `Mode` and its `Window` inside the panel's
 window, which must therefore be a fixed one unless the panel is on the range
-base), `yLim` and `cLim` `[]` or ascending, and `group` a whole number. Layers
+base), `yLim` `[]` or ascending, `cLim` as [Color limits](#color-limits) says, `group` a whole number, and a spectrogram's or coherence panel's `freqScale`
+`"linear"` or `"log"` (at `<figure>.<panel>.options.freqScale`). Layers
 are errors at `<figure>.<panel>.layers`: a coherence panel without exactly two
 enabled layers, a spectrogram without a signal or spike layer (events marks
 only). A coherence panel
@@ -1622,6 +1950,229 @@ The generated standalone script runs a figure through `figureCompute`
 and `renderFigure` like any other, so a spectral panel needs Chronux on the
 path of the MATLAB that runs it.
 
+### Phase coherence panels
+
+An `itpc` panel ("Phase coherence (ITPC)") draws the **inter-trial phase
+coherence** of a signal over the panel's epochs: at each frequency, how alike
+the phase is from one trial to the next. 0 means the phases are random across
+trials; 1 means every trial has the same phase. It shows activity locked in
+phase to the event (an evoked oscillation, a phase reset) even where the power
+does not change. `phaseCoherence` computes it
+([Chronux analyses](Analysis-Scripting#chronux-analyses)) with the same multitaper
+settings as the spectral panels, but it needs no Chronux.
+
+Each epoch (detrended, `detrend`) is multiplied by each Slepian taper (`dpss`,
+`TW` and `K`, or `W` and `p`) and Fourier transformed. Each coefficient keeps
+only its phase, and
+
+    ITPC(f) = mean over the K tapers of | mean over the N trials of exp(i·phase) |
+
+One taper (`TW 1`, `K 1`) gives the usual single-taper ITPC. More tapers average
+independent estimates: a smoother ITPC with less variance, at a wider bandwidth.
+The 0 Hz and Nyquist bins are left out (their phase is always 0 or pi).
+
+It reads one layer, the first enabled one, a signal (`LFP`, `MUA`, `SPIKE`,
+`AUX`) that may follow the observation; a further layer is skipped (`A phase
+coherence panel draws its first enabled layer only`; Validate warns). A fixed
+layer's `aggregate` may be `"magnitude"`, as on the spectral panels. It is
+always on the aligned time base (no `timeBase`).
+
+| View | Option | Draws |
+| --- | --- | --- |
+| by frequency | `overTime false` (default) | one ITPC over the panel's whole window: a trace per channel and trial group, the groups overlaid (a layer of several channels colored along the sequential colormap, the groups told apart by line style), a dashed line at the level random phases stay under, and the jackknife band. x is frequency, so it shares no time axis |
+| time/frequency coherogram | `overTime true` | the ITPC over the moving window (`movingwin`): an image of the first channel over time from the event and frequency, 0 to 1 (`cLim`), for the trial group `group`, in the design's heat colormap with a color bar `ITPC`. It shares the figure's time axis while the panel's `ref` and `window` are the figure's (`figureFor` sets `sharesTime`) |
+
+**The level of random phases.** The ITPC is biased up with few trials (by about
+sqrt(pi / 4N)). The dashed line (`R.confC`, role `confLine`) is the level the
+ITPC of N trials of random phases stays under with probability 1 − `errP`.
+It is simulated for that number of trials and tapers (4000 draws, a fixed seed:
+the same line every time). With one taper it is close to Rayleigh's
+sqrt(−ln(`errP`) / N). An ITPC over the line is phase-locked at that level. It
+is drawn unless `err` is `"none"`. `err "jackknife"` also draws the band: the
+leave-one-trial-out jackknife's 1 − `errP` interval (the t quantile, within 0
+and 1). Over time there is no band or line.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `taperMode`, `TW`, `K`, `W`, `p`, `pad`, `detrend` | `"TWK"`, 2, 3, 4, 1, 0, `"constant"` | as the spectral panels' |
+| `fpass` | `[2 100]` | `[fmin fmax]` Hz (`fmax` `Inf` = Nyquist) |
+| `err` | `"jackknife"` | `"none"`, `"theoretical"` (the level of random phases) or `"jackknife"` (the level and the band; by frequency) |
+| `errP` | 0.05 | the level's and the band's p |
+| `band` | `defaults("ErrorBand")` | the band's look ([Error bands](#error-bands)) |
+| `overTime` | `false` | the time/frequency coherogram instead of the ITPC by frequency |
+| `movingwin` | `[0.5 0.05]` | over time: `[window step]` s |
+| `freqScale` | `"linear"` | the frequency axis, `"linear"` or `"log"` (by frequency a log x axis; over time the image on rows evenly spaced in log10 Hz, as a spectrogram's). The drawing's alone |
+| `yLimMode`, `yLim` | `"auto"`, `[]` | the ITPC axis by frequency ([Y limits](#y-limits)); automatic: `[0 1]` |
+| `cLim` | `[]` | over time: the color scale, `[]` = `[0 1]` |
+| `group` | 1 | over time: the trial group drawn; not used in a stack |
+| `stack`, `stackSpacing` | `"off"`, 1.1 | `"groups"`: a row per trial group, the first on top: line rows by frequency, image rows over time ([Stacks](#stacks)) |
+| `filter` | off | the [signal filter](#filtered-signals) its layer is read through |
+
+The result is the layer's `R` (`R.f`, `R.C` `[freq x channel x group]` or over
+time `[time x freq x channel x group]` with `R.t`, `R.Clo` / `R.Chi`,
+`R.confC` `[channel x group]`, `R.nTrials`, `R.names`). A moving window longer
+than the epoch, no frequency left in `fpass`, or a result over the 2000 MB
+limit skip the layer with the reason. Validate checks the options with
+`chronuxSettings`' rules, as the spectral panels', and `freqScale`; it warns
+of a moving window longer than the panel's fixed window when drawn over time.
+The `"itpc"` template gives a panel with an LFP layer that follows the
+observed channel. For example, the ITPC of the observed channel's LFP over
+time, from 2 to 60 Hz on a log axis:
+
+```json
+{ "id": "itpc_1", "type": "itpc", "layers": [ { "source": "LFP", "binding": "observation" } ],
+  "options": { "overTime": true, "fpass": [2 60], "freqScale": "log", "movingwin": [0.4 0.02] } }
+```
+
+### STRF panels (TORCs and dynamic moving ripples)
+
+An `strf` panel ("STRF (TORC / DMR)") draws the **spectrotemporal receptive
+field** (STRF) of a spike train: which spectral and temporal patterns of the
+sound came before its spikes. It needs stimuli designed for reverse
+correlation and made by [stimgen](https://github.com/dstolz/stimgen):
+
+- **TORCs** (`stimgen.TORC`, temporally orthogonal ripple combinations): Klein
+  DJ, Depireux DA, Simon JZ, Shamma SA (2000), *Robust spectrotemporal reverse
+  correlation for the auditory system: optimizing stimulus design*, J Comput
+  Neurosci 9:85-111.
+- **Dynamic moving ripples** and **ripple noise** (`stimgen.DMR`, its
+  `EnvelopeMode` `"DMR"` or `"RippleNoise"`): Escabi MA, Schreiner CE (2002),
+  *Nonlinear spectrotemporal sound analysis by neurons in the auditory
+  midbrain*, J Neurosci 22:4114-4131.
+
+The panel reads one layer, the first enabled one: units or detected spikes
+that may follow the observation; a fixed layer's units are pooled into one
+spike train. It is aligned (its `ref`, `window` and trial selection pick the
+epochs), but each epoch is analyzed over its own stimulus, from the event to
+the stimulus's end; the panel's window is not read. Its x axis is lag (or
+modulation rate), not time from the event.
+
+**Which stimulus each epoch presented** (`options.stim`, `rippleStimuli`).
+The envelope a presentation played is rebuilt from its stimgen generation
+record (`stimgen.TORC.envelope_from_record`,
+`stimgen.DMR.envelope_from_record`: no waveform is synthesized), so stimgen
+must be on the MATLAB path; without it the layer is skipped with the reason.
+Two routes:
+
+| `stim.source` | Reads | Each epoch's stimulus |
+| --- | --- | --- |
+| `"log"` (default) | a stimgen presentation log (`stimgen_run_*.mat`, written by StimPlayer, `FormatVersion` 1) | the k-th onset of the panel's line is presentation k of the log, its `StimRecord`. The line's onsets are every interval of the line over the recording, cleaned and filtered as the event reference says (stitching, refractory period, length, `timeRange` in recording time: narrow it to the run's part of a recording that holds more than one run). Refused unless there are as many onsets as presentations, and unless every interval between two onsets agrees with the log's (`StimOrderTime`) within `stim.tolerance` s. The panel must align to the line's onsets (edge `onset`, no `offsetParam`, no `sequence`; validate says so). `stim.item` (a bank item's name or number, `""` = every item) keeps one item's presentations |
+| `"parameter"` | a trial column, `stim.parameter`, holding the variant (combination) index each trial played; and a file to read that variant from: a presentation log (a presentation of that item and variant), a stimgen bank (`.spl`: the item generated at that variant) or a DMR envelope export (`DMR.export_envelope`: the combination's `Record`) | the record of the trial's variant; `stim.item` names the bank item of a log or bank (`""`: its only one) |
+
+`stim.file` is absolute, or relative to each dataset's output folder (one
+setting then serves every dataset that keeps its log beside its outputs). A
+TORC logged before stimgen recorded its ripple phases is generated again from
+the log's bank at the variant played, and refused unless its length and
+variant values match the logged record and its `Seed` was not negative (a
+negative `Seed` drew phases that were never recorded). An epoch whose stimulus
+runs past the end of the recording, or over an artifact period the selection
+excludes, is left out.
+
+**The STRF** (`rippleStrf`). Times are on a grid of `rate` Hz (4000, the rate
+Escabi & Schreiner sampled their envelopes at): each spike is placed at the
+nearest grid time, and the STRF is read at lags 0 to `maxLag` (0.1 s). The
+first `skip` s of each presentation are left out (`NaN`, automatic: a DMR's
+or ripple noise's `maxLag`, so every lag reads the stimulus and not the
+silence before it; a TORC's one ripple period when it holds two or more, the
+onset response, else nothing). With S the envelope in dB, the sum
+`sum_n S(t_n - tau, x)` over the spikes analyzed is divided by:
+
+| Stimulus | Normalizer | Drawn | Units |
+| --- | --- | --- | --- |
+| DMR, ripple noise | `sigma^2 T` (Escabi & Schreiner Eq. 10): `sigma^2` the envelope's mean square over the time analyzed (`M^2/8` for a DMR), `T` that time | the rate-normalized STRF, `sigma` x STRF | spikes/s |
+| TORC | `a^2 T` per TORC (Klein et al. Eq. 38: `C = 1/T sum_n S(t_n - tau, x)` is the period-averaged response against one period, the envelope periodic, so lags before the onset read the period before; `a` its `RippleAmplitude`). TORCs of one ripple set (the same rates and densities, other phases) are averaged (Eq. 33-34), different sets (method I) summed (Eq. 39); sets sharing a component are refused | the STRF | spikes/s per dB |
+
+The two scales follow their papers and are not comparable with each other.
+**Significant pixels** (Escabi & Schreiner, "Statistically significant
+STRF"): with spike times unrelated to the stimulus each pixel is normal with
+mean 0 and a variance the spikes and the envelope's mean square give; a
+pixel beyond `z = sqrt(2) erfcinv(sigAlpha)` SDs of it is significant
+(`sigAlpha` 0.002: 3.09 SD). Klein et al. state no test for a TORC; the panel
+applies the same null to the TORC's envelope.
+
+**Read from the significant STRF** (the other pixels 0):
+
+- the **ripple transfer function** (RTF): `|H(w, Omega)|`, Klein et al. Eq. 14,
+  `H = 1/(TX) sum STRF(tau, x) exp(-i 2 pi (w tau - Omega x))`, drawn on
+  `Omega >= 0` (the rest is its mirror), zero-padded `rtfPad` times. H is
+  indexed by the stimulus ripple: `w > 0` with `Omega > 0` is a
+  **downward-moving** ripple, as a TORC's positive `RippleDensity` and a DMR's
+  positive `Fm` are. Escabi & Schreiner draw their RTFs with the opposite sign
+  of `Fm` (positive = upward sweep): their figures mirror these along `Fm`.
+  The best ripple (`best.fm`, `best.omega`: the bTM and bRD) is |H|'s peak;
+  the other half's peak is a second best when it is at least half the best's;
+- for a DMR or ripple noise, the **energy** (Eq. 13: `sqrt(sum over x and tau of
+  STRF_r^2 dtau)`, the rate-normalized significant STRF, `dtau` in s) and the
+  **phase-locking index** (Eq. 14: the peak-to-peak of the rate-normalized
+  significant STRF over the mean rate and `Delta`, `Delta = (max S - min S) /
+  sigma` of the envelopes played: `sqrt(8)` for a DMR, `sqrt(12)` for uniform
+  ripple noise);
+- the **SNR** (mean, max): the STRF of 100 spikes chosen at random (a fixed
+  seed; the global random stream is not touched), its significant pixels' rms
+  and maximum in SDs of the null; none with fewer spikes.
+
+A DMR's **conditioned response histogram** (CRH, Eq. 15) counts each spike at
+the modulation rate `Fm` and ripple density its stimulus had `crhLag` s before
+it, in bins of `crhBins` (`[25 0.25]`: Hz, cycles/octave); it shows tuning that
+is not locked in time to the envelope. With `crhScale "rate"` the counts are
+divided by the seconds the stimulus spent in each bin. A TORC or ripple noise
+(a sum of several envelopes) has none.
+
+**Sets and comparisons.** One STRF per set: the trial groups (`split
+"groups"`) or the bank items presented (`split "item"`: a DMR item and a
+ripple noise item, say). Each set holds one kind of stimulus on one carrier
+grid (else the layer is skipped: split them). With two or more, every pair is
+compared (Eq. 11-12): the **similarity index** (the correlation of the two
+STRFs over the pixels significant in either), the **rate disparity index**
+`s((ra/rb)^s - 1) 100` with `s = sign(ra - rb)`, and for DMRs and ripple noise
+the **magnitude disparity index**, the same with the energies.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `stim.source` | `"log"` | `"log"` or `"parameter"` (above) |
+| `stim.file` | `""` | the presentation log, bank or DMR export |
+| `stim.item` | `""` | a bank item's name or number |
+| `stim.parameter` | `""` | `"parameter"`: the trial column holding the variant index |
+| `stim.tolerance` | 0.05 | `"log"`: s an interval between two onsets may differ from the log's |
+| `split` | `"groups"` | one STRF per trial group (`"groups"`) or bank item (`"item"`) |
+| `rate` | 4000 | Hz, the time grid |
+| `maxLag` | 0.1 | s, the longest lag (a TORC's must be shorter than its ripple period) |
+| `skip` | `NaN` | s left out after each onset; `NaN` automatic (above). A DMR's must be at least `maxLag` |
+| `sigAlpha` | 0.002 | the pixels' two-sided significance level |
+| `rtfPad` | 1 | the RTF's zero padding in each dimension (1 = none) |
+| `crhBins` | `[25 0.25]` | a DMR's CRH bins, `[Fm Hz, density c/o]` |
+| `crhLag` | 0 | s, the CRH's lag |
+| `view` | `"strf"` | `"strf"`, `"rtf"` or `"crh"`: what is drawn (the drawing's alone) |
+| `showSig` | `false` | view `"strf"`: the significant pixels only |
+| `contour` | `true` | view `"strf"`: outline the significant pixels (role `strfContour`) |
+| `crhScale` | `"count"` | view `"crh"`: `"count"` or `"rate"` |
+| `stats` | `true` | the set's spikes, rate, bTM and bRD, energy and PLI, SNR and its first comparison in the panel's corner (role `strfStats`) |
+| `cLim` | `[]` | the color scale ([Color limits](#color-limits)); automatic: symmetric about 0 for the STRF, 0 to the largest value for the RTF and CRH |
+| `group` | 1 | the set drawn; not used in a stack |
+| `stack`, `stackSpacing` | `"off"`, 1.1 | `"groups"`: an image row per set ([Stacks](#stacks)) |
+
+The STRF is drawn on the diverging colormap centered on 0 (the significant
+pixels outlined), the RTF and CRH on the heat colormap, the best ripple marked
+`+` (a second best `x`, role `strfBest`). The result is the layer's `R`
+(`rippleStrf`'s: `R.sets(s)` with `strf`, `strfRate`, `strfSig`, `sig`,
+`threshold`, `lags`, `x`, `freq`, `rtf`, `rtfFm`, `rtfOmega`, `best`, `crh`,
+`crhRate`, `crhOccupancy`, the edges, `energy`, `pli`, `delta`, `snrMean`,
+`snrMax`, `nSpikes`, `rate`, `duration`, `notes`; `R.compare`; `R.stimulus`:
+the file, its match and the epochs left without a record). What the stimulus
+file or the settings do not allow (no file, a log that does not match, no
+stimgen, a skip shorter than a DMR's lags, a lag of a TORC's period) skips the
+layer with the reason. Validate checks the options and, for a log, that the
+panel aligns to onsets. The `"strf"` template gives a panel with a units layer
+that follows the observed unit; name its stimulus file. For example, a DMR
+run logged as `stimgen_run_20261114_101500.mat` beside each dataset's outputs,
+aligned to the `Stim` line, its RTF:
+
+```json
+{ "id": "strf_1", "type": "strf", "layers": [ { "source": "units", "binding": "observation" } ],
+  "ref": { "line": "Stim", "which": "all", "scope": "recording" },
+  "options": { "stim": { "source": "log", "file": "stimgen_run_20261114_101500.mat" }, "view": "rtf" } }
+```
+
 ### Event traces
 
 An `eventTrace` panel ("Event traces") draws digital or derived lines as a logic
@@ -1633,7 +2184,12 @@ and is skipped (`An event-trace panel draws events layers only`); the layer's
 `eventsAs` is not used. The layer's `event` picks the intervals as a span does
 ([Spans](#raster-event-marks)): with the EventMark defaults (`which "all"`,
 `scope "recording"`) every interval of the line; `which`, the durations and a
-sequence narrow them. Each interval runs from its onset to its offset and
+sequence narrow them. A layer that sets neither `stitchGapSec` nor
+`refractorySec` takes those the panel's alignment uses for its line (the
+alignment's own, or its first sequence step's on that line), so the row shows
+the line as the epochs were cut from it ([Stitching and the refractory
+period](#stitching-and-the-refractory-period)); the events layers of the other
+panels (marks, spans, trains) do the same. Each interval runs from its onset to its offset and
 belongs to every epoch whose window it overlaps; one that starts before or ends
 after the window is drawn to its edge (a `"between"` epoch: to its own end). A
 line whose intervals are all single instants is skipped with the reason; a
@@ -1683,11 +2239,349 @@ sub-row, and the series (sessions, subjects or all sessions) are its groups
 for `colorBy "group"`, the bands and the sort. The template `"eventTrace"` is
 one panel with one events layer of the `Stim` line.
 
+### Trial measures
+
+Three panel types draw one number per trial instead of activity around an
+event: `trialDist` (*Trial distribution*), `trialHist` (*Trial histogram*) and
+`trialScatter` (*Trial scatter*), `EphysAnalysisConfig.TrialPanelTypes`. They
+answer questions such as how long after Stim onset the animal left the
+platform, how long it stayed off, how many trough pokes a trial had, or how
+those relate to a trial parameter. Each takes **trials layers** only (source
+`"trials"`, category `trial`), and a trials layer goes on no other panel.
+A trials layer is always fixed: its `measure`, a **TrialMeasure**, names the
+events or the parameter it reads. One measure per layer, so several layers
+give several measures in one panel, and the layer is a grouping of its own. The
+panels are not aligned to events: their `ref` and `window` stay `"default"`,
+and they read the figure's trial selection, or a `selection` of their own.
+A figure of trial panels alone is drawn for the dataset. A dataset without
+paired trials skips a trial panel (`no paired trials`). A script that wants the
+numbers without a figure calls
+[`trialMeasure`](Analysis-Scripting#trial-measures) and reads a figure's values
+with [`TrialDataExport`](#the-data-table).
+
+#### What a measure is
+
+`EphysAnalysisConfig.defaults("TrialMeasure")`, a layer's `measure` (a
+scatter's y) and `xMeasure` (a scatter's x; default Trial onset → Stim onset;
+not used on the other types):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `kind` | `"delay"` | `"delay"`: from event A to event B; `"duration"`: A's interval, from its onset to its offset; `"count"`: how many B events follow A; `"param"`: a numeric trial parameter's value (`EphysAnalysisConfig.TrialMeasureKinds`) |
+| `from` | an [EventRef](#eventref), Stim onset | A: the event each value starts from; its `which`, `n`, [sequence](#event-sequences) and shifts pick it in each trial |
+| `to` | an EventRef, Trial offset | B (delay, count): its `which` picks among the B events after A: `"first"` (the nearest), `"last"`, `"nth"`, or `"all"` (a value per B, so several per trial) |
+| `direction` | `"after"` | a delay: `"after"` (the first B at or after A, as a stop event is found) or `"before"` (the last B at or before A, a negative value) |
+| `maxGapSec` | `Inf` | a delay: a B farther than this from A is dropped and counted; a count: the window ends at A + `maxGapSec` at the latest (and at the trial's end) |
+| `param` | `""` | `kind "param"`: the numeric trial parameter, e.g. `RespLatency` |
+| `unit` | `"ms"` | a delay's or duration's unit, `"ms"` or `"s"` (a count has none, a parameter keeps its own) |
+| `label` | `""` | the measure's name in labels and legends (its [special characters](#special-characters) printed: `"\Deltat (ms)"` is *Δt (ms)*); `""` = automatic, `trialMeasureLabel` |
+
+The kinds in short (the rules in full, and the `trialMeasure` result, are on
+[the scripting page](Analysis-Scripting#trial-measures)). A **delay** is B's time
+minus A's, B found among the intervals of A's own trial (in trial or auto
+scope; else over the recording); with `"after"` and `"first"` it is
+`eventLatency`'s delay exactly. A **duration** is the interval's offset minus
+its onset (`"Trial"` is the trial itself). A **count** counts the B events from
+A up to the trial's end (the first low row after the trial is still the
+trial's own) or to `maxGapSec`; a line with no event counts 0. A **param** is
+the trial column's value, a trial without a finite value left out.
+
+`trialMeasureLabel(m)` names a measure: its `label` when set, else *Stim onset →
+Platform offset (ms)* (a delay after), *Platform offset before Stim onset (ms)*
+(before), *Platform duration (ms)*, *Trough onsets after Stim onset* (a count),
+*RespLatency* (a parameter); an event picked by `which` reads *last Platform
+offset* or *2nd Trough onset*, as `eventLatency` names it, and an event with a
+sequence reads as `eventRefLabel` writes it. The layer's automatic name, the
+[label variables](#label-variables) `{Measure}` and `{MeasureX}` and the app use
+it.
+
+#### The distribution panel
+
+`trialDist` puts its categories along x, each labeled (with `showN "ticks"` its
+trial count, *Hit (n = 12)*; past 8 categories the labels turn 45 degrees; with
+`ordinalX` a line's or points' numeric categories at their values), and the
+series side by side in each category's slot. `display`: `"swarm"` (the points
+spread by their density, `swarmchart`), `"points"` (jittered over `jitter` of
+the slot, the same pattern every time), `"box"` (`boxchart`), `"violin"`
+(`violinplot`, MATLAB R2024b or later; an older MATLAB draws boxes and says so
+in the panel; a series without spread draws its points) or `"line"` (each
+series' summary per category with its error bars, joined, in the layer's line
+style). With `showSummary` the swarm, points and violins get a mark at each
+slot's summary with its error.
+
+`opts.trialDist` (look: options only the drawing reads, so changing one
+recomputes nothing):
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `categories` | `"groups"` | the x axis: `"groups"`, `"param"`, `"session"` or `"layer"` ([grouping](#grouping-the-values)) |
+| `categoryParam`, `categoryBins` | `""`, `[]` | categories `"param"`: the trial parameter, and its bins (`[]`, a count or edges) |
+| `series` | `"layer"` | the colors: `"layer"`, `"groups"`, `"param"` or `"session"` |
+| `seriesParam`, `seriesBins` | `""`, `[]` | series `"param"`: as above |
+| `display` | `"swarm"` | `"swarm"`, `"box"`, `"violin"`, `"points"` (jittered) or `"line"` (the summary per category, a line per series) |
+| `ordinalX` | `false` | look; `"line"` and `"points"`: numeric categories at their values instead of evenly spaced |
+| `summary` | `"mean"` | `"mean"` or `"median"`: the summary mark, the line's points and the caption |
+| `errorType`, `errorResamples` | `"sem"`, 1000 | the summary's error |
+| `showSummary` | `true` | look; swarm, points and violin: the summary mark ± its error over the values |
+| `test` | `"auto"` | the group test across the categories in each series ([tests](#summaries-tests-and-brackets)) |
+| `testPairs` | `"all"` | `"all"` pairs, or `"first"` (each category against the first) |
+| `adjust`, `testAlpha` | `"holm"`, 0.05 | the pairs' p adjustment (`pAdjust`) and the tests' significance level, in (0, 1) |
+| `testShow` | `"brackets"` | look; `"brackets"` (the significant pairs bracketed with stars, the overall p in a corner), `"text"` (the overall p alone) or `"off"` (the caption only) |
+| `bracketPairs` | `"significant"` | look; `"significant"` or `"all"` (n.s. brackets too) |
+| `markerSize`, `jitter` | 4, 0.3 | look; the points' size, and `"points"`' jitter as a share of the category's slot (0 to 1) |
+| `showN` | `"off"` | look; `"ticks"`: each category's trial count in its tick label (*Hit (n = 12)*) |
+| `yScale` | `"linear"` | or `"log"` ([scales and limits](#scales-and-limits)) |
+| `yLimMode`, `yLim` | `"auto"`, `[]` | the value axis ([Y limits](#y-limits)) |
+
+#### The histogram panel
+
+`trialHist` counts every series on one set of edges (`binMode`: `histcounts`'
+rule, `binCount` bins or `binWidth`; log-spaced with `xScale "log"`, the values
+at or below 0 left out; covering `xLim` when set) and draws bars at `alpha` (as
+`normalization` says: counts, probabilities or a density), a stair outline, or
+the empirical cumulative distribution (`ecdf`, 0 to 1). `showSummary` draws a
+dotted line at each series' summary. Its y axis reads *Count*, *Probability*,
+*Density (1/unit)* or *Cumulative probability*.
+
+`opts.trialHist`:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `series`, `seriesParam`, `seriesBins` | `"layer"`, `""`, `[]` | a histogram per series, as a distribution's |
+| `display` | `"bars"` | `"bars"`, `"outline"` (a stair line) or `"ecdf"` (the empirical cumulative distribution) |
+| `normalization` | `"count"` | look; bars and outline: `"count"`, `"probability"` or `"pdf"` |
+| `binMode` | `"auto"` | look; `"auto"` (`histcounts`' rule, one set of edges for every series), `"count"` (`binCount` bins) or `"width"` (`binWidth`, in the measure's unit) |
+| `binCount`, `binWidth` | 20, 10 | look; a whole number >= 1; a positive width |
+| `alpha` | 0.5 | look; the bars' opacity, 0 to 1 |
+| `showSummary` | `true` | look; a dotted line at each series' summary |
+| `summary`, `errorType`, `errorResamples` | `"mean"`, `"sem"`, 1000 | as a distribution's (the error goes into the caption) |
+| `test`, `testPairs`, `adjust`, `testAlpha` | `"auto"`, `"all"`, `"holm"`, 0.05 | across the series |
+| `testShow` | `"text"` | look; `"text"` (the overall p in the top right corner, the top left over an ECDF) or `"off"` |
+| `xScale` | `"linear"` | look; or `"log"` (log-spaced bins) |
+| `xLim` | `[]` | look; `[]` (automatic) or `[lo hi]` in the measure's unit |
+
+#### The scatter panel
+
+`trialScatter` draws a point per trial, its y measure against its x
+(`markerSize`, `alpha`), each series' fit over its 95% band (behind the
+points), and lists each series in the legend with its correlation, *Hit (r =
+0.42, p = 0.01)* (ρ for Spearman's). x and y are paired by trial: a measure
+with several values per trial (a delay to every B) pairs its first, and values
+without a partner are counted (`drops.nUnpaired`).
+
+`opts.trialScatter`:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `series`, `seriesParam`, `seriesBins` | `"layer"`, `""`, `[]` | the colors, as a distribution's |
+| `fit` | `"none"` | per series: `"linear"`, `"poly2"`, `"poly3"`, `"movmean"` or `"movmedian"` ([fits](#fits-and-correlations)) |
+| `fitBand` | `true` | a polynomial fit's 95% confidence band |
+| `fitWindow` | 10 | a moving fit's window, a whole number of points >= 2 |
+| `corr` | `"pearson"` | each series' correlation: `"pearson"`, `"spearman"` or `"none"` |
+| `marginals` | `false` | look; a histogram of x above the plot and of y beside it ([layout](#marginal-histograms-and-the-layout)) |
+| `marginalSize` | 0.25 | look; the strips' share of the panel's box, 0.1 to 0.5 |
+| `markerSize`, `alpha` | 5, 0.7 | look; the points' size and opacity |
+| `summary`, `errorType`, `errorResamples` | `"mean"`, `"sem"`, 1000 | each series' y summary (the caption) |
+| `test`, `testPairs`, `adjust`, `testAlpha` | `"auto"`, `"all"`, `"holm"`, 0.05 | y across the series |
+| `testShow` | `"text"` | look; `"text"` (the overall p in the top left corner) or `"off"` |
+| `xScale`, `yScale` | `"linear"` | or `"log"`; the fits are made in the scale drawn |
+| `xLim` | `[]` | look; the x axis' limits |
+| `yLimMode`, `yLim` | `"auto"`, `[]` | the y axis ([Y limits](#y-limits)) |
+
+The three types share their series, summary, error, tests and scales ([Copying
+options between panels](#copying-options-between-panels)); a distribution's
+categories are its own. `alpha` is the opacity on the histogram and the scatter
+(as an event-trace panel's is), and `testAlpha` the significance level on all
+three.
+
+#### Grouping the values
+
+The values are grouped twice: by `categories` (a distribution's x axis; a
+histogram and a scatter have one category) and by `series` (the colors in every
+type). Each is one of `EphysAnalysisConfig.TrialGroupings`:
+
+| Grouping | Levels |
+| --- | --- |
+| `"groups"` | the figure's trial groups, or those of the panel's own selection |
+| `"param"` | the values of the trial parameter `categoryParam` / `seriesParam`: with `categoryBins` / `seriesBins` `[]` each value is a level, a whole number n makes n equal-width bins (*Depth 0.25-0.5*), two or more ascending numbers are the bins' edges (values outside them are left out); a text parameter has a level per string |
+| `"session"` | a [session figure's](#session-figures) sessions |
+| `"layer"` | each trials layer (the layer's name is the level's label) |
+
+The categories and the series may not group alike (two different parameters
+may). The series take the trial groups' colors for `"groups"`, the layer's own
+`color` (else the palette's) for `"layer"`, and the palette for `"param"` and
+`"session"`, a [plot design's](Analysis-Scripting#plot-designs) sequential colors
+for a numeric parameter's ordered levels.
+
+#### Summaries, tests and brackets
+
+Each category and series gets its `summary` (`"mean"` or `"median"`) with its
+error (`errorType`, as a continuous panel's: `"off"`, `"sem"`, `"std"`,
+`"ci95"` with `errorResamples` bootstrap resamples, or `"iqr"`).
+
+A group `test` compares the categories within each series (one category: the
+series): `"auto"` takes the rank sum test (`ranksum`) for two levels and
+Kruskal-Wallis (`kruskalwallis`) for more; `"ranksum"`, `"ttest2"`,
+`"kruskalwallis"` and `"anova1"` name one (`ranksum` with more than two levels
+runs `kruskalwallis`, `ttest2` runs `anova1`); `"none"` tests nothing
+(`EphysAnalysisConfig.TrialTests`). Only levels with at least two values take
+part, and too few give no p, never an error. The pairs (`testPairs` `"all"`, or
+`"first"`: each against the first level) are compared by `ranksum` (`ttest2`
+under a parametric choice) and their p values adjusted per series by `pAdjust`
+(`adjust` `"holm"`, `"bh"`, `"bonferroni"` or `"none"`). Stars follow the
+adjusted p at fixed levels (`*` below 0.05, `**` 0.01, `***` 0.001; `n.s.`
+above); `testAlpha` decides which pairs count as significant: the ones
+`bracketPairs "significant"` draws, and the overall p drawn in bold. The tests
+need the Statistics and Machine Learning Toolbox.
+
+With `testShow "brackets"` the pairs (`bracketPairs "significant"`: those below
+`testAlpha` after the adjustment; `"all"`: every pair with a p) are drawn as
+brackets over the data, each with its stars (`n.s.` a point smaller): two
+categories of one series in that series' slot (in its color when there are
+several series), two series side by side when there is one category. A bracket
+takes the lowest level free of the others, the shortest pairs first (pairs
+that only share an end share a level), the levels stepped by a factor on a log
+axis; the y axis grows to hold them unless its limits are fixed (`yLimMode
+"fixed"` or `"batch"`). The overall tests go in a corner (top left on a
+distribution and a scatter, top right on a histogram), a line per series in its
+color (*Depth 0-0.5: Kruskal-Wallis p = 0.003*; *p < 0.001* below that; a p
+below `testAlpha` in bold; a test across the series in dark gray). `testShow
+"text"` writes those lines alone, `"off"` neither; the report's
+[caption](#the-caption) says what was tested and what it found either way.
+
+#### Fits and correlations
+
+A scatter fits each series (`fit`, `EphysAnalysisConfig.TrialFits`): `"linear"`,
+`"poly2"` or `"poly3"` (`polyfit`: a polynomial of degree 1 to 3, a curve over
+the x range with its 95% band from `fitlm` and `predict`, drawn behind the
+points when `fitBand` is on), or a moving mean or median (`"movmean"`,
+`"movmedian"`) over `fitWindow` points in x order (no band). Each series' `corr`
+is Pearson's or Spearman's coefficient with its p (`corr`, from three points). On a log axis the
+fit and the correlation are made in log10 units, values at or below 0 left out
+and counted; the curve is drawn back in data units. Their numbers go into the
+caption (*Pearson r = 0.61, p = 0.004; linear fit R² = 0.37*).
+
+#### Scales and limits
+
+`yScale "log"` (a distribution, a scatter) and `xScale "log"` (a histogram, a
+scatter) draw a log axis; values at or below 0 are left out and a note in the
+panel counts them. A histogram's bins are then log-spaced. `yLimMode` and `yLim`
+(a distribution, a scatter) and `xLim` (a histogram, a scatter) fix the axes;
+`yLimMode` is as a PSTH's ([Y limits](#y-limits)), and with `"batch"` every
+observation of a run shares the range. A histogram's `xLim` is also the range
+its bins cover.
+
+#### Marginal histograms and the layout
+
+With `marginals` a scatter's box holds three axes: the plot, a strip of x
+histograms over it and a strip of y histograms right of it, flush, each
+`marginalSize` of the box, the strips' limits linked to the plot's and showing no
+tick labels (a histogram per series, as probabilities, on one set of edges).
+With the panel's x axis on top (`xSide`) the x strip goes under the plot, with
+its y axis on the right (`ySide`) the y strip goes to its left. The layout
+splits the panel's box so at every layout ([renderFigure](#renderfigure)), the
+panel's title sits over the top strip, and **Arrange** moves the three together.
+A scatter drawn into a single axes (a probe figure's tile) has no strips.
+
+#### Roles and data tips
+
+The parts' [aesthetics roles](Analysis-Scripting#plot-aesthetics) are
+`distPoints`, `distBox`, `distViolin`, `distSummary`, `distLine`,
+`sigBracket`, `sigText` (a bracket's stars), `statText` (the corner's tests),
+`histBar`, `histLine` (an outline or an ECDF), `histSummary`, `scatterPoints`,
+`fitLine`, `fitBand` and `marginalBar`; their group is the series' label (a
+bracket's "a vs b", with the series when there are several). A design captures
+its palette from the points, boxes and bars. A point's
+[data tip](Analysis-App#figures-tab) names its trial, trial group,
+category and the trial's parameters; a bracket's its pair's test (*ranksum p =
+0.004 (holm 0.012), n = 30 vs 12*).
+
+#### The data table
+
+In the analysis app's preview, and in any visible figure `renderFigure` draws, a
+right-click on a trial panel (its axes, a point, a bar, a strip) offers **Copy
+data table** (tab-separated text with a header, to paste into a spreadsheet) and
+**Export data (CSV)...** (a save dialog, then `writetable`). From a script
+`TrialDataExport` gives the same table
+([an example script](Analysis-Scripting#trial-measures)):
+
+```matlab
+F = runner.computeFigure(src, cfg.figureFor("Dist trials"));
+T = TrialDataExport.valuesTable(F);          % every trial panel; (F, "trialDist_1") one, by id or index
+TrialDataExport.export(F, [], "delays.csv");  % writetable; "" opens a save dialog
+txt = TrialDataExport.tableText(T);          % what Copy data table puts on the clipboard (TrialDataExport.copy)
+```
+
+One row per value, a layer's rows after another's, with the columns `figure`,
+`panel`, `layer`, `measure` (the label, with its unit), `dataset`, `session`,
+`sessionKey`, `trial` (the row of the dataset's trials), `group` and
+`groupLabel` (the trial group), `category` and `categoryLabel`, `series` and
+`seriesLabel`, `value` (in the measure's unit), `x` (a scatter's x measure;
+NaN elsewhere), `tA` and `tB` (the events' times, s), then the trial
+parameters the values carry (the selection's `groupBy`, a category or series
+parameter). `TrialDataExport:NoPanel` for a panel the figure lacks,
+`TrialDataExport:NotTrialPanel` for one that is no trial panel.
+
+#### Trial measures across sessions
+
+In a [session figure](#session-figures) a trial panel's layers are merged like
+an event trace's: no units or channels to match, every session's per-trial values
+in one table (`R.values` with `session`, the row of `R.sessions`, and
+`sessionKey`), each value in the merged series of its session and trial group
+(a value in none is left out and counted, `drops.nNoSeries`). Under
+`trialGroups "pool"` the series are the sessions (or subjects, or all), under
+`"each"` one figure per trial group with the sessions as its series, under
+`"combine"` a series per session and trial group ([Trial groups in a session
+figure](#trial-groups-in-a-session-figure)). The grouping `"groups"` then groups
+by those series (Validate warns under `"pool"`). The categories, series and
+tests are made again over the merged values, so `"session"` has the sessions as
+its levels (labeled as the sessions are) and a test compares the sessions'
+values. The drop counts are summed over the sessions. A session figure's data
+file (`Export.Data.Enabled`) holds the merged figures with their `R.values` and a
+`values` table of every trial panel's values, an `observation` column first
+(`TrialDataExport.resultsTable`; [file
+formats](File-Formats#session-figure-data-mat)).
+
+#### The caption
+
+A figure with trial panels says in its report caption what each measures and how
+it groups, summarizes and tests: *trial measure: Stim onset → Platform offset
+(ms); categories by Depth; mean ± SEM; rank-sum or Kruskal-Wallis test (all
+pairs, holm, alpha 0.05)*, and on a scatter *linear fit, Pearson correlation*.
+Then come the numbers, a line per trial panel (`trialStatsText`, appended by
+`figureCaption`'s `Results=`): each category's center ± error with its unit and
+n, the overall p, each pair's adjusted p with its stars, a scatter's r and fit
+R², and what was left out (*3 trials without a Platform offset*, *2
+unpaired*), e.g. *td: Hit 412 ± 18.3 ms (n = 12), Miss 655 ± 40.1 ms (n = 9);
+Rank-sum p = 0.000123; Hit vs Miss p = 0.000123 (holm)\*\*\**. Numbers have
+three significant digits.
+
+#### Validating trial panels
+
+[Validate](#validating-figures) checks a trials layer's measure (`kind`, the
+events, `direction`, a `maxGapSec` above 0, the parameter's name, `unit`, the
+label's variables; a scatter's delay to every B warns) and each trial panel's
+options (the enumerations, a parameter named where `"param"` groups, the bins,
+categories and series not alike, the numbers' ranges, the toolbox for the tests
+and for the bootstrap or IQR error); in a session figure it warns of a
+`"groups"` grouping under `trialGroups "pool"`. A layer whose compute fails is
+skipped with the reason (`no paired trials`, `trialMeasure:NoParam`, `no trial
+parameter X`), as other panels are ([Observations and skip
+reasons](#observations-and-skip-reasons)).
+
+#### Trial panel templates
+
+The templates `"trialDist"`, `"trialHist"` and `"trialScatter"` are one panel
+with one trials layer (Stim onset → Trial offset; a scatter's x Trial onset →
+Stim onset), and their figures' automatic ids read *Dist trials*, *Hist trials*
+and *Scatter trials*.
+
 ### Panel options
 
 A panel's `options` are the type's (`panelTypes().DefaultOptions`); a field
 that is not the type's is dropped on load (and listed in `LoadWarnings`). `yLim` and `cLim` are
-`[]` (automatic) or an ascending `[lo hi]` and belong to the panel, because one
+`[]` (automatic) or an ascending `[lo hi]` (`cLim` also text whose ends name the
+data, `"0 max"`: [Color limits](#color-limits)) and belong to the panel, because one
 figure holds different axes; the figure's `Style.YLim` and `CLim` are not used.
 The options named `bins`, `measure`, `baseline`, `auroc`, `maskAfterStop` and
 `waveform` (an inset) are the ones several types share: **Apply to all panels** copies
@@ -1711,10 +2605,13 @@ them across types ([Copying options between panels](#copying-options-between-pan
 | `psth` | `measure` | `"rate"` | `"rate"`, `"count"` or `"probability"` |
 | `psth` | `baseline` | `Mode "none"`, `Window [-0.2 0]` | `Mode` `"none"`, `"subtract"`, `"zscore"`, `"percent"` or `"auroc"` (`"ratio"` is for rate and tuning panels) |
 | `psth` | `auroc` | `defaults("Auroc")` | baseline `Mode "auroc"`: the [auROC](#auroc) settings (`method`, `windows`, `windowSec`, `stepSec`, the call window `modulationWindow`, `cutoff`, `threshold`, `test`, `nResamples`, `correction`, `alpha`, `marks`, `modulatedOnly`). `windowSec` and `stepSec` must be whole numbers of the panel's bins (validate checks them) |
-| `psth` | `display` | `"trace"` | `"trace"` (bars or a line per trial group) or `"heatmap"`: the first item (unit or a layer's mean) as an image, a row per trial group, the first on top, colored by its PSTH on that item's own range, never across units; `histStyle`, `fill`, `fillAlpha`, `stack`, `stackSpacing` and `yLim` are not used then, and further items are noted on the panel |
+| `psth` | `errorType` | `"sem"` | the band over the epochs: `"off"`, `"sem"`, `"std"` or `"ci95"` ([Error bands](#error-bands)); not drawn with `display "heatmap"` |
+| `psth` | `errorResamples` | 1000 | `errorType "ci95"`: the bootstrap resamples |
+| `psth` | `band` | `defaults("ErrorBand")` | the band's look: `faceColor`, `faceAlpha`, `edgeColor`, `edgeStyle`, `edgeWidth` ([Error bands](#error-bands)) |
 | `psth` | `histStyle` | `"bar"` | `"bar"` or `"line"` |
 | `psth` | `fill` | `true` | fill the bars, or the area under the line |
 | `psth` | `fillAlpha` | `NaN` | fill opacity 0-1; `NaN` = 0.5 where groups overlay, else 1 |
+| `psth` | `smoothLine` | `enabled false`, `smoothSec` 0.025, `legend true` | a line over each trace, the PSTH smoothed on its own by a Gaussian of SD `smoothSec` (s), independent of `bins.SmoothSec` ([Smoothed line](#smoothed-line)). Not with `display "heatmap"` |
 | `psth` | `normalize` | `"none"` | `"none"`, `"unitPeak"`, `"groupPeak"` or `"allPeak"` |
 | `psth` | `stack` | `"off"` | `"groups"`: one row per trial group, stacked downwards (the first group on top, as a raster lists them), instead of overlaid; a single group is drawn overlaid ([Stacks](#stacks)) |
 | `psth` | `stackSpacing` | 1.1 | `stack`: the step between rows, times the row height (below 1 the rows overlap); positive |
@@ -1726,10 +2623,11 @@ them across types ([Copying options between panels](#copying-options-between-pan
 | `psth` | `colormap` | `""` | `display "heatmap"`: `""` is the style's `HeatColormap`, else the design's heat colormap (an auROC: its diverging one); or a colormap function (`"turbo"`, `"hot"`, `"blueWhiteRed"`). A name that is no function is a validation warning and takes the default |
 | `psth` | `cLim` | `[]` | `display "heatmap"`: the color limits; `[]` = the drawn item's own range (an auROC: 0 to 1) |
 | `psth` | `waveform` | [Waveform](#unit-waveforms), `mode "off"` | the first unit's waveform in a box in the panel |
+| `continuous`, `heatmap`, `spectrum`, `spectrogram`, `coherence` | `filter` | off | the [filter](#filtered-signals) the panel's signal layers are read through, after `Source.SignalFilter`'s: each channel's whole recording filtered before the epochs are cut. A [shared option](#copying-options-between-panels) of these types; spike layers are not filtered |
 | `continuous` | `baseline` | `Mode "none"`, `Window [-0.2 0]` | `Mode` `"none"` or `"subtract"` (each epoch's mean over `Window`, per channel). The window must overlap the panel's window |
 | `continuous` | `statistic` | `"mean"` | `"mean"` or `"median"` over the epochs at each sample |
 | `continuous` | `transform` | `"none"` | `"none"`, `"rectify"` (each epoch's absolute value, before the statistic) or `"magnitude"` (the layer's channels as one: their vector magnitude in each epoch, after the baseline) |
-| `continuous` | `errorType` | `"sem"` | the band over the epochs: `"off"`, `"sem"`, `"std"`, `"ci95"` or `"iqr"`; `"ci95"` and `"iqr"` need the Statistics and Machine Learning Toolbox ([Aux signals](#aux-signals)) |
+| `continuous` | `errorResamples`, `band` | 1000, `defaults("ErrorBand")` | as the PSTH's |
 | `continuous` | `stack` | `"off"` | `"off"` (overlaid), `"groups"` (a row per trial group, the items overlaid in it) or `"items"` (a row per channel or layer mean, the groups overlaid in it) ([Stacks](#stacks)) |
 | `continuous` | `stackSpacing` | 1.1 | `stack`: the step between rows, times the row height; positive |
 | `continuous` | `trials` | `"off"` | each epoch's trace: `"off"`, `"faint"` (paler and thinner than the mean, behind it and its band) or `"only"` (the traces alone, no mean or band) |
@@ -1748,13 +2646,13 @@ them across types ([Copying options between panels](#copying-options-between-pan
 | `heatmap` | `cLim` | `[]` | the color scale |
 | `heatmap` | `maskAfterStop` | `false` | spike layers: as the PSTH's |
 | `waveforms` | `layout` | `"grid"` | `"grid"`: the observed unit's waveform, or the means of a fixed layer's units overlaid; `"probe"`: every unit of the first enabled layer at its place on the probe, a further layer's units framed in red (bind the first layer to fixed units: validate warns when it follows the observation, which draws one glyph). Several enabled layers are not a warning in the probe layout |
-| `waveforms` | `waveform` | [Waveform](#unit-waveforms), `mode "both"` | `mode` `"mean"`, `"subsample"`, `"both"` or `"template"` (never `"off"`), `band`, `maxSpikes` (the spikes drawn), `timeMs`, `ampScale` and `ampLim`, and `showPP` / `showCount` (the label). `width` and `height` (the glyphs' size), `showSites` and `showNames` are for the probe layout |
+| `waveforms` | `band` | `defaults("ErrorBand")` | the look of the means' bands (`waveform.band`), as the PSTH's |
 | `waveforms` | `yLimMode`, `yLim` | `"auto"`, `[]` | the amplitude axis ([Y limits](#y-limits); not the probe layout's) |
 | `probemap` | `value` | `"rate"` | `"rate"`, `"nSpikes"` or `"nUnits"` |
 | `probemap` | `cLim` | `[]` | the color scale |
 | `probemap` | `unitLabels` | `false` | each unit's name beside its shank, with an arrow to the unit (roles `unitLabels`, `unitLeaders`, `unitArrows`) |
 | `probemap` | `waveColor` | `false` | with a `waveform` mode other than `"off"` and `value` `"rate"` or `"nSpikes"`: each unit's glyph (mean, band, spikes) in the color of its value in the color scale, with a color bar |
-| `probemap` | `waveform` | [Waveform](#unit-waveforms), `mode "off"` | `"off"`: a circle per unit; otherwise each unit's waveform as a glyph (`mode`, `band`, `maxSpikes`, `timeMs`, `ampScale`, `ampLim`, `width`, `height`; not `location`, `box`, `showPP`, `showCount`, `showSites`, `showNames`). Not shared by **Apply to all panels** |
+| `probemap` | `band` | `defaults("ErrorBand")` | the look of the glyphs' bands (`waveform.band`), as the PSTH's |
 | `corrmap` | `metric` | `"mean"` | each epoch's `"mean"` rate over its window, or its `"peak"` binned rate |
 | `corrmap` | `correlation` | `"pearson"` | or `"spearman"` |
 | `corrmap` | `fisherZ` | `false` | draw Fisher's z and average the pairwise r in z |
@@ -1765,18 +2663,23 @@ them across types ([Copying options between panels](#copying-options-between-pan
 | `corrmap` | `cLim` | `[]` | the color scale |
 | `rate` | `measure` | `"rate"` | `"rate"` (spikes/s), `"count"` (spikes per window) or `"probability"` (the share of epochs with a spike) |
 | `rate` | `baseline` | `Mode "none"`, `Window [-0.2 0]` | `Mode` `"none"`, `"subtract"`, `"ratio"` or `"zscore"`, as `firingRate`'s `Normalize`: `"subtract"` (that epoch's baseline value), `"ratio"` (over the unit's mean baseline) or `"zscore"` (against the baseline's mean and SD over all epochs) |
-| `rate` | `display` | `"bar"` | `"bar"` (the mean, with an error bar), `"box"` or `"points"` (each epoch's rate, over a bar of their mean) |
+| `rate` | `errorType`, `errorResamples` | `"sem"`, 1000 | `display "bar"`: the error bars over the epochs, as the PSTH's band (`"off"`: none) |
 | `rate` | `yLimMode`, `yLim` | `"auto"`, `[]` | the rate axis ([Y limits](#y-limits)) |
 | `rate` | `waveform` | [Waveform](#unit-waveforms), `mode "off"` | the first unit's waveform in a box in the panel |
 | `tuning` | `param` | `""` | the x axis, a trial parameter; `""` = the figure's first `groupBy` parameter, else the first numeric trial parameter with two or more values |
 | `tuning` | `seriesParam` | `""` | one curve per value of this trial parameter; `""` = one curve; not the same as `param` |
 | `tuning` | `stack`, `stackSpacing` | `"off"`, 1.1 | `"groups"`: a row per series, the first on top ([Stacks](#stacks)) |
 | `tuning` | `measure` | `"rate"` | as the rate panel's |
-| `tuning` | `baseline` | `Mode "none"`, `Window [-0.2 0]` | as the rate panel's |
+| `tuning` | `errorType`, `errorResamples` | `"sem"`, 1000 | the error bars over the epochs of each value, as the PSTH's band (`"off"`: none) |
 | `tuning` | `yLimMode`, `yLim` | `"auto"`, `[]` | the rate axis, or a stack's rows' scale ([Y limits](#y-limits)) |
 | `tuning` | `waveform` | [Waveform](#unit-waveforms), `mode "off"` | the first unit's waveform in a box in the panel |
-| `spectrum`, `spectrogram`, `coherence` | | | the [Chronux options](#spectral-panels), above; none but `stack` and `stackSpacing` is a shared option |
+| `spectrum`, `spectrogram`, `coherence` | | | the [Chronux options](#spectral-panels), above; none but `stack`, `stackSpacing` and `filter` is a shared option |
 | `eventTrace` | | | the [event-trace options](#event-traces), above; none is a shared option |
+| `strf` | | | the [STRF options](#strf-panels-torcs-and-dynamic-moving-ripples), above; `stack` and `stackSpacing` are its shared options |
+| `trialDist`, `trialHist`, `trialScatter` | | | the [trial-measure options](#trial-measures), above; the series, summary, error, tests and scales are shared among the three |
+| `legend` | `orientation` | `"auto"` | `"auto"` (horizontal when the rect is wider than tall, else vertical), `"vertical"` or `"horizontal"` |
+| `legend` | `align`, `valign` | `"center"`, `"middle"` | where the legend sits in its rect when smaller: `"left"`, `"center"` or `"right"`; `"top"`, `"middle"` or `"bottom"` |
+| `legend` | `columns` | 0 | 0 = automatic (from the rect's shape), else that many columns; a whole number >= 0 |
 
 ### Copying options between panels
 
@@ -1789,12 +2692,15 @@ options a type has, in order:
 | --- | --- |
 | `raster` | `maskAfterStop`, `waveform` |
 | `psth` | `bins`, `measure`, `baseline`, `auroc`, `maskAfterStop`, `waveform`, `stack`, `stackSpacing` |
-| `continuous` | `baseline`, `stack`, `stackSpacing` |
-| `heatmap` | `bins`, `measure`, `baseline`, `auroc`, `maskAfterStop`, `stack`, `stackSpacing` |
+| `continuous` | `baseline`, `stack`, `stackSpacing`, `filter` |
+| `heatmap` | `bins`, `measure`, `baseline`, `auroc`, `maskAfterStop`, `stack`, `stackSpacing`, `filter` |
 | `corrmap` | `bins`, `baseline` |
 | `rate` | `measure`, `baseline`, `waveform` |
 | `tuning` | `measure`, `baseline`, `waveform`, `stack`, `stackSpacing` |
-| `spectrum`, `spectrogram`, `coherence` | `stack`, `stackSpacing` (a spectrogram's `baseline` is `chronuxNormalize`'s) |
+| `spectrum`, `spectrogram`, `coherence`, `itpc` | `stack`, `stackSpacing`, `filter` (a spectrogram's `baseline` is `chronuxNormalize`'s) |
+| `trialDist` | `series`, `seriesParam`, `seriesBins`, `summary`, `errorType`, `errorResamples`, `test`, `testPairs`, `adjust`, `testAlpha`, `testShow`, `yScale`, `yLimMode` |
+| `trialHist` | the same but `yScale` and `yLimMode`, with `xScale` |
+| `trialScatter` | the same with `xScale`, `yScale` and `yLimMode` |
 | `waveforms`, `probemap`, `eventTrace` | none (a waveforms panel's `waveform` is its own settings, not an inset) |
 
 Three pure functions edit a figure entry as a value (the app's **Apply to all
@@ -1802,7 +2708,7 @@ panels** and **Re-link all panels** buttons call them):
 
 | Call | Does |
 | --- | --- |
-| `[fig, changed] = EphysAnalysisConfig.adoptPanelOptions(fig, panelId)` | the panel's values of its shared options go to every other panel whose type has them, the `baseline` (with its `auroc`) only where the type takes its `Mode` (a PSTH or a heat map of spikes: `none`, `subtract`, `zscore`, `percent`, `auroc`; a rate or tuning panel: `none`, `subtract`, `ratio`, `zscore`; a continuous, unit correlation or signal heat map panel: `none`, `subtract`); its other options go to the other panels of its own type, and panels of other types keep theirs; its axis sides (`xSide`, `ySide`) go to every other panel, while its label texts (`xLabel`, `yLabel`), like its `title`, stay its own. `changed` is a struct array, one entry per other panel that changed or kept its baseline: `id`, `fields` (the options, and `xSide` / `ySide`, whose values changed) and `kept` (`"baseline"` when its type does not take the `Mode`, `"stack"` when it does not take the `stack` value, e.g. a continuous panel's `"items"`) |
+| `[fig, changed] = EphysAnalysisConfig.adoptPanelOptions(fig, panelId, Fields=names)` | `Fields` (a string array of option names, and the pseudo-names `"xSide"` and `"ySide"` for the axis sides) limits what is copied to those names, each still going where this call's rules send it (a section of the Figures tab passes the names of its rows); left out it is everything this call copies, `Fields=["xSide" "ySide"]` the sides alone, `Fields=string.empty` nothing. The panel's values of its shared options go to every other panel whose type has them, the `baseline` (with its `auroc`) only where the type takes its `Mode` (a PSTH or a heat map of spikes: `none`, `subtract`, `zscore`, `percent`, `auroc`; a rate or tuning panel: `none`, `subtract`, `ratio`, `zscore`; a continuous, unit correlation or signal heat map panel: `none`, `subtract`); its other options go to the other panels of its own type, and panels of other types keep theirs; its axis sides (`xSide`, `ySide`) go to every other panel, while its label texts (`xLabel`, `yLabel`), like its `title`, stay its own. `changed` is a struct array, one entry per other panel that changed or kept its baseline: `id`, `fields` (the options, and `xSide` / `ySide`, whose values changed) and `kept` (`"baseline"` when its type does not take the `Mode`, `"stack"` when it does not take the `stack` value, e.g. a continuous panel's `"items"`) |
 | `fig = EphysAnalysisConfig.adoptPanelAlignment(fig, panelId)` | the panel's own `ref`, `window` and `selection` (the ones that are structs) become the figure's, a `"default"` part leaving the figure's as it is; every panel's `ref`, `window` and `selection` are then `"default"` |
 | `fig = EphysAnalysisConfig.relinkPanels(fig)` | every panel's `ref`, `window` and `selection` are `"default"`; the panels' options stay as they are |
 
@@ -1819,15 +2725,17 @@ it accepts. `EphysAnalysisConfig.sourceCategories()`:
 | `point` | Point process | `units`, `detected`, `events` | yes | event times: sorted units, threshold detections, a digital or derived line's events |
 | `continuous` | Continuous signal | `LFP`, `MUA`, `SPIKE`, `AUX` | yes | sampled signals cut around each event |
 | `unit` | Unit summary | `units`, `detected` | no | one summary per unit over the recording: its waveform, its place on the probe, its rate |
+| `trial` | Trial measure | `trials` | no | one number per trial from its events or parameters ([Trial measures](#trial-measures)) |
 
 `units` and `detected` are in two categories: the panel type decides which
 (`EphysAnalysisConfig.categoryOf(source, type)` is the category the type
 accepts for the source, or `""`). An `events` layer is `point` on every panel
 that shares the time axis (raster, PSTH, continuous, heat map, spectrogram,
-event traces) and nothing elsewhere (so not on a firing rate, tuning, spectrum
-or coherence panel). A heat map takes `point` or `continuous` layers. An
+event traces) and nothing elsewhere (so not on a firing rate, tuning, spectrum,
+coherence or phase coherence panel). A heat map takes `point` or `continuous` layers. An
 event-trace panel takes events layers only: `units`, `detected` and the
-signals are `""` there.
+signals are `""` there. A `trials` layer is `trial` on a trial distribution,
+histogram or scatter panel, which take nothing else, and `""` elsewhere.
 
 ### What a layer reads
 
@@ -1851,8 +2759,9 @@ A layer that **follows the observation** reads (the private
 Under a dataset observation there is nothing to follow: a following point or
 signal layer is skipped (`no unit or channel observed`), and validate refuses
 the combination. A layer that cannot be resolved for an observation is skipped
-with its reason, which the panel prints in small gray text; the panel's other
-layers are still drawn. The reasons: `the observed unit has no recording
+with its reason, which a small "cannot draw" sign at the panel's bottom left
+holds (point at it or click it to read it); the panel's other layers are still
+drawn. The reasons: `the observed unit has no recording
 channel` (a unit on no mapped channel; a channel observation says `the observed
 channel ...`), `no LFP column records channel 7`, `the observed AUX channel has
 no recording channel for LFP to follow`, and the AUX one above. A layer that finds
@@ -1866,15 +2775,19 @@ A panel shares the figure's time axis when its type does (`SharesTime`) and its
 
 - Such a panel shows the figure's `[window.pre window.post]` (set on each axes;
   there is no `linkaxes`).
-- Time panels stacked in a column are labeled once. A time panel's x tick labels
-  and label are hidden when the panel directly below it, in every column it
-  covers, is a time panel with the same limits. Otherwise (nothing below it, a
-  panel with another kind of x axis such as waveforms, or other limits) it keeps its ticks and is labeled `Time (s)` (its `xLabel`, when set): the bottom of a stack is
+- Time panels stacked flush, one on the other, are labeled once; the stacks
+  are read from the rects (`figureNeighbors` at `RectTol`). A time panel's x
+  tick labels and label are hidden when the panels that touch its bottom edge
+  (an edge within `RectTol` of it, sharing at least half the narrower one's
+  width) are all time panels with the same limits. Otherwise (nothing touching
+  it there -- two time panels with a gap between them both keep their labels
+  --, a panel with another kind of x axis such as waveforms or a legend panel,
+  or other limits) it keeps its ticks and is labeled `Time (s)` (its `xLabel`, when set): the bottom of a stack is
   always labeled. A raster also drops its y ticks in its bottom tenth where it
   meets the panel below, unless its ticks name its blocks.
 - A time panel whose x axis is on top (`xSide "top"`) looks up instead: it
-  hides its tick labels and label when the panel directly above it, in every
-  column, is a time panel with the same limits whose x axis is on top too. So a
+  hides its tick labels and label when the panels touching its top edge are
+  all time panels with the same limits whose x axis is on top too. So a
   stack with every x axis on top is labeled once, at its top (a raster then
   drops its y ticks in its top tenth). A panel with its x axis at the bottom
   over one with its x axis on top hides its own: the lower one tells the time,
@@ -1882,30 +2795,72 @@ A panel shares the figure's time axis when its type does (`SharesTime`) and its
   lower one's at the bottom) both keep theirs.
 - A time panel with a `ref` or `window` of its own keeps its own x axis and
   label, and the stack above it is labeled at its own bottom.
-- A panel narrower than its column (a note band left or right of it, or a
-  `size` below 1) keeps its time tick labels, and so does the panel above it.
+- A panel narrower than its rect (a note band left or right of it) keeps its
+  time tick labels, and so does the panel it sits on.
 - Events layers go only on the panels of these types, since marks need a time
   axis. A spectrogram shares it (it is always on the aligned base). A coherogram
   (a coherence panel with `overTime`) is drawn on the figure's time axis too,
   but takes no events layers: only the types with `SharesTime` in the table do.
 
-### Editing the grid
+### Placing panels
 
-Four static functions edit a figure entry (`fig = cfg.Figures(k)`) as a value,
-with no graphics; the app's arrangement editor calls the same ones.
+Each panel's place is its `rect`, `[x y width height]` in 0-1 of the page
+from its bottom-left corner. Static functions edit a figure entry (`fig =
+cfg.Figures(k)`) as a value, with no graphics; the app's Panel and Layout sections call
+the same ones. None of them moves a panel it does not name: a panel keeps its
+rect until it is placed again.
 
 | Call | Does |
 | --- | --- |
-| `cells = EphysAnalysisConfig.figureCells(fig)` | a `rows` x `cols` matrix: 0 for an empty cell, k for a cell that panel k covers. `[cells, overlap] = ...` also lists each pair of overlapping panels once (`[first second]`, an n x 2 matrix); the parts of a panel outside the grid are left out |
-| `fig = EphysAnalysisConfig.placePanel(fig, panel, where, anchorId)` | adds `panel` (a partial panel struct, normalized; a blank id becomes `<type>_<n>`) next to the panel `anchorId`. `where` `"below"`: a new row right after the anchor's last row, its `rowHeights` entry (when given) copied from that row; `"above"`: a new row before the anchor's first row, copying its height; `"right"` and `"left"`: a new column the same way, copying `colWidths`. A gap list (`rowGaps` / `colGaps`, when given) gets the gap where the new row (column) goes on both sides of it (at the grid's edge, the outermost gap again). The panels past the new row (column) move down (right) by one, those whose span crosses it grow by one, and the new panel takes the anchor's columns (rows) and one row (column). The first panel of a figure without panels goes to (1, 1), the grid unchanged, and needs no anchor. Errors: `EphysAnalysisConfig:NoPanel` (no anchor, or none by that id), `EphysAnalysisConfig:DuplicatePanelId` |
-| `fig = EphysAnalysisConfig.removePanel(fig, id)` | removes the panel, then drops every row in which no remaining panel starts and every column likewise: the panels past a dropped row (column) move up (left), the spans that crossed it shrink by one, its `rowHeights` / `colWidths` entry goes, and so does a gap list's gap under it (under the last row, the one over it). Removing the last panel leaves a 1 x 1 grid without gap lists. `EphysAnalysisConfig:NoPanel` for an unknown id |
-| `[fig, moved] = EphysAnalysisConfig.movePanel(fig, id, direction)` | swaps the cells (`row`, `col`) of the panel and its neighbor in `direction` (`"up"`, `"down"`, `"left"`, `"right"`) when that neighbor has the same spans and lines up with it (the same column for up and down, the same row for left and right); else `fig` is returned unchanged and `moved` is false |
+| `fig = EphysAnalysisConfig.placePanel(fig, panel, where, anchorId, rect)` | adds `panel` (a partial panel struct, normalized; a blank id becomes `<type>_<n>`; a rect it gives is not used) by `where`: `"free"` (the default): the largest empty rectangle of the page (`freeRect`); with none, as `"below"` `anchorId`, and with no anchor either `EphysAnalysisConfig:NoRoom`. `"below"`, `"above"`, `"left"`, `"right"`: the anchor's rect is cut in two flush halves, the anchor keeps the half next to that side and the new panel takes the half on it (below: the anchor the top half). `"rect"`: at `rect`, clipped to the page. The first panel of a figure without panels fills the page, `[0 0 1 1]`, whatever `where`. The new panel goes last: on top of any panel it overlaps. Errors: `EphysAnalysisConfig:NoPanel` (no anchor, or none by that id), `EphysAnalysisConfig:DuplicatePanelId`, `EphysAnalysisConfig:BadRect` (not 4 finite numbers, or nothing left on the page), `EphysAnalysisConfig:NoRoom` |
+| `[fig, ids] = EphysAnalysisConfig.placeBlock(fig, block, where, anchorId, rect, Alignment=)` | adds every panel of `block`, another figure entry (a figure saved as a [panel type](Analysis-Scripting#figure-templates), `FigureTemplate.panelFigure`), as one block: the target rect is chosen as `placePanel` chooses a new panel's (an empty figure: the whole page), and every block panel's rect is mapped from the block's page into it (`x' = x0 + x w0`, `y' = y0 + y h0`, the sizes scaled by `w0` and `h0`), so a raster flush over its PSTH stays flush. A panel id the figure has becomes `<type>_<n>`; `ids` are the block's ids in the figure, in its order (the last `numel(ids)` panels). `Alignment="own"` gives each block panel that takes the figure's `ref`, `window` or `selection` (`"default"`) the block's own, where the block has one; `"figure"` (the default) leaves them following the figure. The block's other fields (observe, size, layout, latency, style, aesthetics, sessions, probe) are not used. Errors as `placePanel`; `EphysAnalysisConfig:NoPanel` also for a block without panels |
+| `fig = EphysAnalysisConfig.removePanel(fig, id)` | removes the panel; nothing else moves (its space is free again). `EphysAnalysisConfig:NoPanel` for an unknown id |
+| `[fig, k] = EphysAnalysisConfig.orderPanel(fig, id, step)` | moves the panel `step` places in `fig.panels`, the drawing order: +1 brings it forward, -1 sends it back, `Inf` / `-Inf` to the front / back, stopping at the ends; `k` is its index after. The rects stay. `EphysAnalysisConfig:NoPanel` |
+| `rect = EphysAnalysisConfig.freeRect(fig, MinSize=0.08)` | the largest axis-aligned rectangle of the page that covers no panel (it may touch one), its edges among the page's and the panels'; of equal areas the lowest, then the leftmost. Rectangles narrower or lower than `MinSize` are left out; `[]` when none is left |
+| `pairs = EphysAnalysisConfig.rectOverlaps(fig)` | the panels whose rects overlap by more than `RectTol` (0.005 of the page) both across and up, as `[j k]` index pairs (`j < k`; `zeros(0, 2)` for none). Panels put flush do not overlap |
+| `order = EphysAnalysisConfig.panelOrder(fig)` | the panels in reading order: the top edge highest first, then left to right (`sortrows(round([-(y+h) x], 3))`); `order(1)` is the top-left panel |
 
-**Remove undoes Add**: `removePanel(placePanel(fig, p, where, a), p.id)` gives
-back `fig`, relative sizes and gap lists included. That is why a row in which no panel starts
-is dropped even when it was only crossed by a span (a "wholly empty" rule would
-leave a blank cell behind). The price: a blank row or column that was there
-before also closes at the next Remove.
+Three helpers outside the class read or move the rects:
+
+- `figureRectConvert(v, from, to, pageCm, dpi, axis)` converts places on the
+  page between `RectUnits`: `"normalized"` (0-1), `"%"`, and `"cm"`, `"in"`
+  or `"px"` on a page of `pageCm` (`[width height]` cm; a pixel 1 / `dpi`
+  inch, `figureSizeConvert`). `axis` `"x"` or `"y"` measures every value
+  along the width or the height; `"rect"` takes rects (`[x y w h]` per row),
+  x and w along the width, y and h along the height.
+- `N = figureNeighbors(rects, tol)` (rects n x 4, `tol` default `RectTol`)
+  says how the rects lie to one another, each field n x n: `xShare` /
+  `yShare` (the share of the narrower width / lower height two rects have in
+  common), `gapX` / `gapY` (> 0 apart, 0 flush, < 0 overlapping), `below(j,
+  k)` (k's top within `tol` of j's bottom and `xShare` >= 0.5: k is under
+  j), `above`, `left`, `right` likewise, `inColumn` (`xShare` >= 0.5),
+  `flushV` / `flushH` (stacked or side by side within `tol`, sharing more
+  than `tol` the other way).
+- `[rects, info] = figureAlign(rects, which, how, Feature=, To=, Gap=, Layout=)`
+  lines up the panels `which` (rows of `rects`, the first the one others can
+  be lined up with) or spaces them evenly, as the app's Arrange bar does:
+  `how` `"left"`, `"center"`, `"right"`, `"top"`, `"middle"`, `"bottom"`,
+  `"spaceX"` or `"spaceY"`. They only move, along one axis, and stay on the
+  page. `Feature` `"box"` (the rects, the default), `"axes"` or `"labels"`
+  (the plot areas, or the axes with their labels, as laid out: give `Layout`,
+  the drawing's `getappdata(canvas, 'FigureLayoutResult')` with its panels
+  in the order of `rects`). `To` `"selection"` (default), `"first"` or
+  `"page"`. `Gap` `[]` (even gaps; the outermost stay) or the gap, 0-1 of the
+  page along that axis (`figureRectConvert` turns a length into it). For
+  spacing, panels overlapping across move as one column (rows for
+  `"spaceY"`). `info`: `moved` and `held` (a rect that could not get where it
+  should) per panel, `groups`, `room` and the `gap` left.
+
+```matlab
+f = cfg.Figures(1);                                                   % raster_1 over psth_1
+f = EphysAnalysisConfig.placePanel(f, struct('type', "continuous"), "below", "psth_1");   % psth_1's bottom half
+f = EphysAnalysisConfig.placePanel(f, struct('type', "legend"), "rect", "", [0.8 0.8 0.2 0.2]);   % over the raster's corner, drawn on top
+T = EphysAnalysisConfig.figureTemplates();
+block = EphysAnalysisConfig.normalizeFigure(T.Figure{T.Template == "rasterPsth"});
+[f, ids] = EphysAnalysisConfig.placeBlock(f, block, "right", "continuous_1");
+% ids = ["raster_2" "psth_2"]: the right half of continuous_1's rect, the raster flush over the PSTH
+cfg.Figures(1) = f;
+```
 
 ### Resolving a figure
 
@@ -1924,8 +2879,13 @@ compute and the render take:
   does not matter);
 - each panel's `options` completed against its type's;
 - each layer's `category` added (`"point"`, `"continuous"`, `"unit"`, or
-  `""` where the type does not draw the source) and its `units.source` set to its
-  `source`.
+  `""` where the type does not draw the source), its `units.source` set to its
+  `source`, and its `downsample` added: the rate in
+  [`Source.Downsample`](#downsampled-signals) for its signal (`LFP`, `MUA`,
+  `SPIKE`, `AUX`), `[]` for the rate on file and for any other source; and
+  its `filters`: the [filters](#filtered-signals) its signal is read
+  through, `Source.SignalFilter`'s then the panel's `options.filter`, the
+  enabled ones (1×0 for none and for any other source).
 
 A panel of an unknown type keeps empty options, with `aligned` and `sharesTime`
 false (validate reports the type).
@@ -2047,40 +3007,59 @@ are `computeFigure`'s.
 
 ### renderFigure
 
-`[h, how] = renderFigure(F, spec, target, Design="", UserAesthetics=true, Editable="auto", OnRemember=[], DataTips="auto", Reuse=false, InPlaceOnly=false, Scale=1)`
+`[h, how] = renderFigure(F, spec, target, Design="", UserAesthetics=true, Editable="auto", OnRemember=[], DataTips="auto", Reuse=false, InPlaceOnly=false, KeptOnly=false, LayoutOnly=false, PlaceMoved=false, RectsOnly=false, Scale=1)`
 draws `F` as `spec` says (the spec `F` was computed with; its `aesthetics` may
 differ, as when the aesthetics editor redraws). `target` is an axes (which draws
 panel 1 only), uiaxes, figure, uifigure, panel, tab or grid layout;
-renderers never create figures. `Design` names a [plot design](Analysis-Scripting#plot-designs) for this drawing (default: the user's chosen one), `UserAesthetics=false` leaves the user's remembered rules out, `Editable` (`"auto"`: in a visible figure) turns the right-click editing on or off, and `OnRemember` is called with a figure's new rules ([Plot aesthetics](Analysis-Scripting#plot-aesthetics)). `OnSelect` is called with a panel's id and whether Ctrl was down when a drawn panel (its axes, labels and what is drawn in them) is clicked with Ctrl or the right button; the app selects that panel in its editor on a Ctrl+Click. `DataTips` (`"auto"`: in a visible figure, as `Editable`; `true` or `false`) gives every part drawn data tips that name what the point is (`FigureDataTips.attach`, below). `Reuse=true` (the app's preview) keeps the panels of the target's last drawing that would be drawn alike and draws only the others, the figure the same as a whole drawing ([Render](Analysis-Scripting#render) says when a panel is kept); an edit of text alone (a panel's `xLabel`, `yLabel` or `title`, the figure's `title`) draws nothing: the text is set on what is drawn. `InPlaceOnly=true` makes only such an edit and draws nothing otherwise. `how` says what was done: `"drawn"`, `"inplace"`, or `""` (`InPlaceOnly` and nothing done; `h` is then `[]`). `Scale=S` draws a figure shown `S` times as wide as its export page at 96 dpi (the app's preview and *Open in window*): it is drawn as the export is (on the export page's size first, so the automatic ticks and limits are the export's), then every font size, line width, marker size, error bar cap and legend token is multiplied by `S` (a scatter's marker area by `S`²; `PlotAesthetics.scaleSizes`), whatever set it -- the style, the panel type's own markers, the design, the remembered looks, the figure's own -- and so are the layout's margin and gaps, so the drawing has the proportions of the exported file (and of the report, which shows the exported pages). The target keeps `S` (`PlotAesthetics.drawScale`): `PlotAesthetics.getValue` and `setValue`, and so the aesthetics editor and `PlotDesign.capture`, read and set the sizes as exported.
+renderers never create figures. `Design` names a [plot design](Analysis-Scripting#plot-designs) for this drawing (default: the user's chosen one), `UserAesthetics=false` leaves the user's remembered rules out, `Editable` (`"auto"`: in a visible figure) turns the right-click editing on or off, and `OnRemember` is called with a figure's new rules ([Plot aesthetics](Analysis-Scripting#plot-aesthetics)). `OnSelect` is called with a panel's id and whether Ctrl was down when a drawn panel (its axes, labels and what is drawn in them) is clicked with Ctrl or the right button; the app selects that panel in its editor on a Ctrl+Click. `DataTips` (`"auto"`: in a visible figure, as `Editable`; `true` or `false`) gives every part drawn data tips that name what the point is (`FigureDataTips.attach`, below). `Reuse=true` (the app's preview) keeps the panels of the target's last drawing that would be drawn alike, found by their ids (a panel removed or moved up the list leaves the others kept; a renamed figure keeps its panels), and draws only the others, the kept ones dressed again from how they were drawn, so the figure is the same as a whole drawing ([Render](Analysis-Scripting#render) says when a panel is kept); an edit of text alone (a panel's `xLabel`, `yLabel` or `title`, the figure's `title`) draws nothing: the text is set on what is drawn; nor does an edit of the panels' `rect`s or the figure's `layout` alone (with or without such text): what is drawn is laid out again at the new places, unless the edit changes which panels touch which (a time stack's labels), the top-left panel, or the panels or their order, which draws as above. `InPlaceOnly=true` makes only such an edit and draws nothing otherwise. `KeptOnly=true` makes only a drawing that keeps every panel (or such an edit) and does nothing otherwise. `LayoutOnly=true` lays the drawing the target keeps out at `spec`'s rects and `layout` whatever else differs, and draws and sets nothing (a time stack's labels stay as drawn; the drawing kept is unchanged, so the next `Reuse` drawing compares with what it shows); `spec` may leave panels of the drawing out or give them in another order (by id): those left out are deleted, the rest stacked in the new order, and the drawing kept keeps only them, so the next `Reuse` drawing keeps them by id; only when every panel of `spec` is in the drawing, else nothing. `PlaceMoved=true` (with `InPlaceOnly` or `LayoutOnly`, for an edit of the panels' `rect`s alone) lays out only the panels whose rects changed since the last layout: their parts alone are put back where a new drawing starts and measured, and the others keep their places and last measures unless `figurePlace` moves them (a neighbor flush with a moved panel, whose shared edge moved); anything else, or a layout that does not fit the last one, is laid out whole. It is `figureLayout`'s `Moved=` (which panels) and `Reset=` (puts their parts back). `RectsOnly=true` (with `InPlaceOnly`; implies `PlaceMoved`) is for a caller that knows `spec` differs from the drawing in its panels' rects alone: nothing else is compared, and when which panels touch which and the top-left panel are as drawn the moved panels are laid out, else nothing is done. `how` says what was done: `"drawn"`, `"kept"` (`Reuse` kept every panel), `"inplace"`, `"layout"` (`LayoutOnly`), or `""` (`InPlaceOnly`, `KeptOnly` or `LayoutOnly` and nothing done; `h` is then `[]`). `Scale=S` draws a figure shown `S` times as wide as its export page at 96 dpi (the app's preview and *Open in window*): it is drawn as the export is (on the export page's size first, so the automatic ticks and limits are the export's), then every font size, line width, marker size, error bar cap and legend token is multiplied by `S` (a scatter's marker area by `S`²; `PlotAesthetics.scaleSizes`), whatever set it -- the style, the panel type's own markers, the design, the remembered looks, the figure's own -- and so are the layout's margin and padding, so the drawing has the proportions of the exported file (and of the report, which shows the exported pages). The target keeps `S` (`PlotAesthetics.drawScale`): `PlotAesthetics.getValue` and `setValue`, and so the aesthetics editor and `PlotDesign.capture`, read and set the sizes as exported.
 
 - **Layout.** renderFigure lays its panels out itself (not with MATLAB's tiled
   layout): `target`, emptied (a grid layout gets a borderless panel; `h.layout`),
-  holds one axes per panel, and once everything
+  holds one axes per panel (no panel shows MATLAB's axes toolbar, the icons
+  that appear over a plot on hover; a probe figure's tiles neither), and once everything
   is drawn and dressed (its looks final) `figureLayout` measures the room each
   panel's labels take (its axes' `TightInset`, on the sides where tick labels,
   an axis label, a title or a color bar outside sit: a tick label that only
   reaches past a corner keeps no neighbor away) and places every axes in pixels
-  (`figureArrange`, pure):
-  - the plot areas of the rows and columns line up across the grid, in the exact
-    proportions of `rowHeights` and `colWidths` (no rounding; `[]` = equal);
-  - between two rows goes the room the tallest labels there take (the bottom
-    labels of the panels ending in the row above, the titles of those starting in
-    the row below) and the **gap**, the clear space between neighboring panels'
-    labels; columns the same with the left and right labels. A gap of 0 makes the
-    plot areas flush where no label sits between them: a time stack whose inner
-    tick labels are dropped. The gaps are `grid.spacing`'s: a preset (`"loose"`
-    24 px, `"compact"` 12, `"tight"` 6, `"none"` 0) or `"custom"` (`rowGap`,
-    `colGap`, or each gap of `rowGaps` / `colGaps`, in px or in % of the mean
-    row's plot height / the mean column's plot width);
-  - a panel whose `size` is below 1 takes that share of its cell's plot area,
-    at its `align` and `valign`; its note's band (below) comes off its area, and
-    a coherence panel's phase strip takes the bottom third of what is left;
-  - the title and dataset subtitle sit in a band over the grid (a hidden axes,
-    Tag `titleHost`, holds them: the editor's `plotTitle` and `plotSubtitle`),
-    the figure's legend in a band beside it (below), and a margin of 6 px goes
-    round it all;
+  (`figureArea` and `figurePlace`, both pure):
+  - the page is the target inside a margin of 6 px; the title and dataset
+    subtitle sit in a band at its top (a hidden axes, Tag `titleHost`, holds
+    them: the editor's `plotTitle` and `plotSubtitle`), and the area under it
+    is where the panels go. Each panel's `rect` is read in the page, so its
+    place in cm never moves when the title changes;
+  - with `layout.boxesMean` `"plot"` (the default) a rect is the panel's plot
+    area, moved in only as far as its labels need: a side with labels at the
+    area's edge (the margin, the title band) moves in by its labels' room and
+    `layout.padding` (cm, at 96 dpi); two panels apart (their extents across
+    sharing more than 2 px) get between their plot areas the room their facing
+    labels take and the padding, the shortfall split between them in
+    proportion to their labels' room; edges that line up (within 2 px) all
+    move as far as the furthest of them, so plot edges that lined up still do
+    (a panel can move in for a neighbor it merely lines up with). Boxes only
+    shrink, never shift or grow, and never below 12 px a side (the labels may
+    then overlap). Two panels put **flush** (facing edges within 2 px) stay
+    flush: their shared edge is snapped and nothing moves there, whatever
+    labels face each other (a time stack has none there; a panel that keeps
+    labels on that side draws them over its neighbor). Overlapping rects are
+    left alone, the later panel on top. With `"outer"` a rect holds the panel
+    with its labels: the plot area is the rect, kept in the area, less the
+    labels' room and the padding on each side with labels;
+  - a panel's note's band (below) comes off its plot area, and a coherence
+    panel's phase strip takes the bottom third of what is left; a trial
+    scatter's marginal strips (its draw's `extraLayout`, kind `"marginals"`)
+    split it instead: the plot `1 - marginalSize` of it each way, the x strip
+    over it (under it with the x axis on top) and the y strip right of it
+    (left with the y axis on the right), flush, its labels' room the largest
+    of the three axes' on each side; a legend panel has no labels and is never
+    moved for any;
   - it measures again at the new sizes (an axes' size can change its tick
-    labels) and arranges again when the room changed;
+    labels) and places again when the room changed; then the legend (below)
+    and the notes;
+  - the target keeps where everything went (appdata `FigureLayoutResult`: the
+    page, area and title band, each panel's rect in px (`outer`), plot area
+    (`box`), axes, band, how far each side moved in (`nudged`) and whether
+    the 12 px floor stopped it (`clipped`), `figureNeighbors` of the rects in
+    px, and the legend's box and mode), for the app's overlay;
   - `target` is laid out again whenever it changes size (a listener of its
     `SizeChanged` event; its `SizeChangedFcn` stays its owner's), so a figure in
     a panel or window that is resized follows it (the app's preview), and an
@@ -2089,12 +3068,22 @@ renderers never create figures. `Design` names a [plot design](Analysis-Scriptin
   The layout is deterministic: the same figure at the same size is drawn the
   same, pixel for pixel. Into an axes target only panel 1 is drawn.
 - **Panels.** Each type's draw function (through `figurePanelRegistry`) draws its
-  layers; a skipped layer says why in the panel, a panel with nothing to draw says
-  so in its middle. Every object carries an aesthetics role, so the editor lists
+  layers. No reason is written in a panel, where a long one would run over its
+  neighbors: a panel with nothing to draw shows a "cannot draw" sign in its
+  middle (`brokenGraphic`: a light gray square struck through by a red cross,
+  two marker lines of role `layerNote` that keep their size in pixels and
+  their place as the axes change), a panel that skipped some layers a small
+  one at its bottom left. The sign keeps the reasons (appdata `LayerNote`, a
+  line each), which are its data tip and show in a window (`uialert`) on a
+  click; in a visible figure drawn in a panel or tab (the analysis app's
+  preview), `brokenGraphicTips` lays a clear image over each sign whose
+  tooltip is the reasons, so pointing at it shows them. A figure window and
+  an export get no image (print writes no SVG of a figure holding UI
+  components). Every object carries an aesthetics role, so the editor lists
   the components, the tiles by panel id; the figure adds the roles `eventLine`,
   `eventRug`, `eventSpan`, `layerNote` and the event-trace panel's `eventBar`,
   `eventTick`, `eventLevel`, `eventBaseline` and `eventGroupBand`, and a continuous panel's per-trial traces are the
-  role `trialTrace` ("Trial traces").
+  role `trialTrace` ("Trial traces"); the trial panels' roles are listed under [Trial measures](#trial-measures).
 - **Notes and overlays.** A panel's `overlays` are drawn on its axes after its
   layers (`drawOverlays`: every one of them, a panel having no raster / data
   choice; a coherence panel's x overlays also go on its phase strip, which shares
@@ -2104,10 +3093,10 @@ renderers never create figures. `Design` names a [plot design](Analysis-Scriptin
   the text, fitted to the text as drawn (its looks final) and to the axes' tick
   labels and label on that side, which sit in the band next to the axes, never
   more than half the panel's area. A band below or above leaves the axes' left
-  edge and width equal to those of a plain panel in the column; a panel with a
-  band left or right is narrower than its column, so it keeps its own time tick
-  labels, and so does the panel above it (the shared time axis is not hidden for
-  that pair). A
+  edge and width equal to those of a plain panel of that rect; a panel with a
+  band left or right is narrower than its rect, so it keeps its own time tick
+  labels, and so does the panel it sits on (the shared time axis is not hidden
+  for that pair). A
   band note turned a quarter (`|sin(rotation)| > 0.7`) reads along y, and its
   alignment comes from `valign`: bottom, middle or top is left, center or right
   at +90, mirrored at -90 (below and above, `align` still places it along the
@@ -2129,12 +3118,17 @@ renderers never create figures. `Design` names a [plot design](Analysis-Scriptin
   dataset as the subtitle. The title of a per-group observation names its group:
   the observation's label ends with it already, and a title of your own gets
   `" · <group>"` appended.
-- **Legend.** One, in a band east of the panels (`Style.LegendLocation` `"auto"`
-  or `"east"`; `"north"`, `"south"` or `"west"` put the band on that side,
-  `"inside"` puts the legend in a panel): the trial groups
+- **Legend.** One (none with `Style.LegendLocation` `"none"`): the trial groups
   once, then the layers', units', channels' and marks' entries, each label
-  once; no panel keeps a legend of its own but one with a trial selection of its
-  own, which lists its own groups and entries in a legend inside it.
+  once. It never shrinks a plot area. `"auto"`: in the figure's
+  [legend panel](#panel-types) when it has one (at its natural size, aligned
+  in the panel's box by its options); else floating, centered in the page's
+  largest free space (`freeRect` over the panels' rects and their plot areas
+  with their labels) when it fits there with the padding round it; else inside
+  the first panel (Location `"best"`). Laid out again with the panels, so a
+  floating legend follows them. `"inside"`: inside the first panel. No panel
+  keeps a legend of its own but one with a trial selection of its own, which
+  lists its own groups and entries in a legend inside it.
 - **Look.** The design's common rules everywhere, then on each panel's axes the
   design's rules for its panel type and the user's remembered rules for that type
   (a look remembered for PSTH panels dresses every PSTH panel), then on the
@@ -2164,7 +3158,8 @@ grid layout, holding the panels' axes, the hidden axes of the title and the note
 bands and the legend; `[]` for an axes target), `axes` (the panels'
 axes drawn, in panel order), `panels` (one per panel of the spec: `id`, `type`,
 `axes`, empty when not drawn, and `extraAxes`, the phase axes of a coherence panel
-drawn under its magnitude, dressed with the type's looks; empty for
+drawn under its magnitude, or a trial scatter's marginal strips (the x strip, then
+the y strip), dressed with the type's looks; empty for
 every other panel; `note`, the text object of its note, empty without one; and
 `overlays`, the lines and patches drawn on it) and `title` (the title text).
 `renderFigure:Mismatch` when `F`'s panels are not the spec's, `renderFigure:BadTarget`
@@ -2184,8 +3179,9 @@ over with the same options before anything is cleared and returns its `h` and
 A raster flush over a PSTH over an LFP panel, all following the unit, with the
 stimulus offset marked on every raster row. The `"..."` stand for the rest of a
 nested block (as in the [JSON example](#json-example) above); the config's
-`Defaults` give the alignment (`"default"`), the three rows' plot areas are
-1.5 : 1 : 1, drawn flush (`"none"`), and the options shown are the types'
+`Defaults` give the alignment (`"default"`), the three panels are stacked
+flush over the page, the raster's plot area 1.5 times as tall as each of the
+others (its `rect` 0.43 of the page, theirs 0.285), and the options shown are the types'
 defaults. A file written by hand may leave out any field that keeps its default.
 
 ```json
@@ -2196,8 +3192,7 @@ defaults. A file written by hand may leave out any field that keeps its default.
                             "merge": { "enabled": false, "...": "..." },
                             "quality": { "enabled": false, "...": "..." }, "response": { "enabled": false, "...": "..." } },
                  "channels": [], "starred": false, "perGroup": false },
-    "grid": { "rows": 3, "cols": 1, "rowHeights": [1.5, 1, 1], "colWidths": [], "spacing": "none",
-              "gapUnits": "px", "rowGap": 6, "colGap": 6, "rowGaps": [], "colGaps": [] },
+    "layout": { "boxesMean": "plot", "padding": 0.15 },
     "ref": "default", "window": "default", "selection": "default",
     "sessions": { "enabled": false, "datasets": "ticked", "datasetKeys": [], "facet": "none", "series": "session",
                   "colorOrder": "palette", "showMembers": false, "error": "sem", "match": "site", "mappingFile": "",
@@ -2209,7 +3204,7 @@ defaults. A file written by hand may leave out any field that keeps its default.
                  "baselineRate": "unit", "alpha": 0.01, "surprise": 3, "minSpikes": 3, "cusumBinSec": 0.002,
                  "cusumThreshold": 5, "cusumDrift": 1, "cusumSustainSec": 0.005 },
     "panels": [
-      { "id": "raster_1", "type": "raster", "title": "", "box": "auto", "row": 1, "col": 1, "rowSpan": 1, "colSpan": 1,
+      { "id": "raster_1", "type": "raster", "title": "", "box": "auto", "rect": [0, 0.57, 1, 0.43],
         "ref": "default", "window": "default", "selection": "default",
         "layers": [
           { "name": "", "enabled": true, "source": "units", "binding": "observation", "aggregate": "each", "...": "..." },
@@ -2222,15 +3217,16 @@ defaults. A file written by hand may leave out any field that keeps its default.
                      "maskAfterStop": false, "tickColor": "groups", "tickWidth": 0, "backColor": "none", "yTicks": false,
                      "firstSpike": { "enabled": false, "marker": "o", "...": "..." }, "onsetLine": "off",
                      "waveform": { "mode": "off", "...": "..." } } },
-      { "id": "psth_1", "type": "psth", "title": "", "box": "auto", "row": 2, "col": 1, "rowSpan": 1, "colSpan": 1,
+      { "id": "psth_1", "type": "psth", "title": "", "box": "auto", "rect": [0, 0.285, 1, 0.285],
         "ref": "default", "window": "default", "selection": "default",
         "layers": [ { "name": "", "enabled": true, "source": "units", "binding": "observation", "aggregate": "each", "...": "..." } ],
         "options": { "bins": { "BinSec": 0.01, "SmoothSec": 0.01 }, "measure": "rate",
                      "baseline": { "Mode": "none", "Window": [-0.2, 0] }, "histStyle": "bar", "fill": true,
-                     "fillAlpha": "NaN", "normalize": "none", "maskAfterStop": false, "yLim": [],
+                     "fillAlpha": "NaN", "smoothLine": { "enabled": false, "smoothSec": 0.025, "legend": true },
+                     "normalize": "none", "maskAfterStop": false, "yLim": [],
                      "latencyBox": { "enabled": false, "color": "groups", "...": "..." }, "onsetLine": "off", "trialCount": "off",
                      "waveform": { "mode": "off", "...": "..." } } },
-      { "id": "continuous_1", "type": "continuous", "title": "", "box": "auto", "row": 3, "col": 1, "rowSpan": 1, "colSpan": 1,
+      { "id": "continuous_1", "type": "continuous", "title": "", "box": "auto", "rect": [0, 0, 1, 0.285],
         "ref": "default", "window": "default", "selection": "default",
         "layers": [ { "name": "", "enabled": true, "source": "LFP", "binding": "observation", "aggregate": "each", "...": "..." } ],
         "options": { "baseline": { "Mode": "none", "Window": [-0.2, 0] }, "statistic": "mean",
@@ -2244,8 +3240,8 @@ records the unit's channel. The three panels share the time axis, so only
 the bottom one is labeled. The events layer is `fixed`, as every events layer
 is, and its `event` is an [EventMark](#raster-event-marks). The `sessions` block shown
 is the default, a figure drawn per dataset; ticking `enabled` makes it a
-[session figure](#session-figures). Each panel also holds its `size` (`[1, 1]`), `align` (`"center"`) and `valign`
-(`"middle"`), a `note` and a list of `overlays` ([Panel fields](#panel-fields)), left out above: `"note"` is a
+[session figure](#session-figures). Each panel also holds its `xLabel`, `yLabel`, `xSide`,
+`ySide`, `xShow` and `yShow`, a `note` and a list of `overlays` ([Panel fields](#panel-fields)), left out above: `"note"` is a
 [note](#panel-notes) (`"text": ""` draws nothing) and `"overlays"` a list of [overlays](#panel-overlays), empty by default.
 
 ### Validating figures
@@ -2280,15 +3276,15 @@ Errors:
 - `probe` (`<figure>.probe.<field>`): the known values, whole numbers and shares
   and, with `probe.enabled`, neither `sessions.enabled` nor a `dataset`
   observation: the rules are under [Probe figures](#probe-figures);
-- `grid`: `rows` and `cols` whole numbers >= 1; `rowHeights` and `colWidths` `[]` or
-  one finite positive size per row and column; `spacing` `loose`, `compact`, `tight`,
-  `none` or `custom`; `gapUnits` `px` or `%`; `rowGap` and `colGap` numbers >= 0;
-  `rowGaps` and `colGaps` `[]` or one gap >= 0 between every two rows (`rows - 1`)
-  and columns (`cols - 1`);
-- panels: an id of their own; `row`, `col`, `rowSpan` and `colSpan` whole numbers
-  >= 1 inside the grid; a `size` of two numbers over 0 and at most 1; `align`
-  `left`, `center` or `right` and `valign` `top`, `middle` or `bottom`; no two
-  panels overlapping a cell; a known `type`;
+- `layout`: `boxesMean` `plot` or `outer` (`<figure>.layout.boxesMean`); `padding`
+  a finite number >= 0 (`<figure>.layout.padding`);
+- panels: an id of their own; a `rect` of 4 finite numbers inside the page, `x`
+  and `y` >= 0, a width and height > 0, `x + width` and `y + height` <= 1
+  (`A panel's rect is [x y width height], inside 0-1 of the page, with a positive
+  width and height.`, at `<figure>.<panel>.rect`); a known `type`; one legend
+  panel at most (`A figure has one legend panel at most (legend_1, legend_2).`,
+  at the second one's `type`); a legend panel's `orientation` (`auto`,
+  `vertical`, `horizontal`), `align`, `valign` and whole `columns` >= 0;
 - a panel's own `ref`, `window` and `selection` only on an aligned type, and valid
   (the selection by the figure's rules, at most 2 `groupBy` parameters, reported at
   `<figure>.<panel>.selection`); a
@@ -2301,19 +3297,28 @@ Errors:
   (but for the spike layer of a heat map of trials), probe map or unit correlation
   panel, and AUX never following a unit
   observation; `aggregate` `each` or `mean`, or `magnitude` on a fixed signal
-  layer of a spectrum, spectrogram or coherence panel; `units.maxUnits` >= 1; `channels`
+  layer of a spectrum, spectrogram, coherence or phase coherence panel; `units.maxUnits` >= 1; `channels`
   whole numbers >= 1; an events layer's `eventsAs` `marks`, `train` or `span`
   (`train` only on a raster, PSTH or heat map; not checked on an event-trace
   panel, which does not use it), the mark's event reference, a
   `marker` the aesthetics editor knows and a positive `size`, a span's
   `spanStyle` (`-`, `--`, `:`, `-.`), a positive `spanWidth` and a `spanAlpha` from 0
   to 1; only events layers on an event-trace panel (`An event traces panel draws
-  events layers only (a digital or derived line each), not units.`); a `lineStyle` that is
+  events layers only (a digital or derived line each), not units.`); only trials
+  layers on a trial panel (`A trial distribution panel draws trials layers only (a
+  trial measure each), not units.`) and a trials layer only there, always fixed
+  (`A trials layer is always fixed: its measure names its events or parameter.`);
+  a trials layer's `measure` (a scatter's `xMeasure` too), at
+  `<figure>.<panel>.layers(<j>).measure.<field>`: `kind`, `from` and (delay,
+  count) `to` as event references, `direction`, `maxGapSec` above 0, a `param`
+  kind's parameter name, `unit` `ms` or `s`, and the `label`'s label variables (a
+  warning); a `lineStyle` that is
   `""`, `-`, `--`, `:` or `-.`;
 - a raster whose enabled layers are all events drawn as marks or spans (`A raster's marks
   need rows: add a units, detected or train layer`);
 - options, by type: a raster's `rasterSortOrder` and, with `rasterSort "event"`, a
-  valid `rasterSortEvent`; a PSTH's `trialCount` (`off`, `text` or `legend`); an
+  valid `rasterSortEvent`; a PSTH's `trialCount` (`off`, `text` or `legend`) and
+  `smoothLine.smoothSec` (0 or more); an
   event trace's sub-rows with `rasterSort "latency"` (a warning: no spikes); a raster's `firstSpike` and a PSTH's `latencyBox` while
   `enabled` (the marker and a positive size;
   the box's `lineStyle`, a positive `lineWidth`, `boxHeight` from 0.02 to 0.5,
@@ -2360,7 +3365,8 @@ Errors:
   panel never `off`; `ampScale` `unit`, `common` or `fixed`; while drawn: location,
   `width` and `height` in (0, 3], whole `maxSpikes >= 1`, `timeMs` `[]` or ascending
   (`-Inf` / `Inf` allowed), and with `fixed` an ascending `ampLim`);
-  `yLim` and `cLim` `[]` or ascending; `yLimMode` one of `auto`, `rows`, `batch`,
+  `yLim` `[]` or ascending, `cLim` `[]`, ascending or text of two ends
+  ([Color limits](#color-limits)); `yLimMode` one of `auto`, `rows`, `batch`,
   `fixed`, and `fixed` with a `yLim`; on every type that stacks ([Stacks](#stacks))
   a `stack` the type takes (`stackModes`: `off` or `groups`, a continuous panel's
   `items` too) and a positive `stackSpacing` (a heat map of trials' `stack` other
@@ -2370,24 +3376,47 @@ Errors:
   positive `edgeWidth`, `lineWidth`, `baselineWidth` and `rowSpacing`, a
   `minWidth` of 0 or more, and with `trials "rows"` its sort as a raster's
   (`rasterSortOrder`, a `rasterSortEvent` for `rasterSort "event"`) (an
-  `edgeColor` or `baselineColor` that is not a color is a warning);
+  `edgeColor` or `baselineColor` that is not a color is a warning); a [trial
+  panel's](#trial-measures) `categories` and `series` (`TrialGroupings`; a
+  `"param"` one with its parameter named; not grouping alike), the bins (`[]`, a
+  whole count or ascending edges), `display`, `summary`, `errorType`
+  (`AuxErrorTypes`), `test` (`TrialTests`; the Statistics and Machine Learning
+  Toolbox unless `none`), `testPairs`, `adjust`, `testShow` (`brackets` on a
+  distribution only), `bracketPairs`, `showN`, `normalization`, `binMode`, `fit`
+  (`TrialFits`), `corr`, `xScale` and `yScale`, `testAlpha` in (0, 1), `alpha`
+  (an opacity) and `jitter` from 0 to 1, a positive `markerSize` and `binWidth`, a whole
+  `binCount` >= 1 and `fitWindow` >= 2, `marginalSize` from 0.1 to 0.5, and `xLim`
+  / `yLim` `[]` or ascending; a scatter's delay to every B (`to.which "all"`)
+  is a warning at `<...>.measure.to.which` (the first value per trial is paired);
+- a name in braces in the figure's `title`, a panel's `title`, `xLabel`, `yLabel`
+  or `note.text`, or a layer's `name`, that is no [label variable](#label-variables)
+  (with `DatasetVariables=sets`, nor a variable of those datasets; without it the
+  warning says it may be a dataset variable's)
+  is a warning at that field (it is drawn as typed), naming the variable it likely
+  meant when one differs only in case (*{line} ... did you mean {Line}?*); in a
+  TeX note only such a near miss is reported (its braces group);
 - each panel's text note and overlays, by one function's rules ([Panel notes](#panel-notes), [Panel overlays](#panel-overlays)): a note with no text is not
   checked (a panel of an unknown `type` has its note and overlays checked all the same; `box` is `auto`, `on` or `off`,
-  `xSide` `bottom` or `top`, `ySide` `left` or `right`),
+  `xSide` `bottom` or `top`, `ySide` `left` or `right`, `xShow` and `yShow` `all`, `ticks`, `label` or `none`),
   else its `placement`, a finite `x` and `y` for `"custom"` (`0-1 across and up the panel`), `align`, `valign`,
   `interpreter`, a finite `rotation` and a positive (or `NaN`) `fontSize`; an overlay's
   `shape`, a finite `value` (line) or two different finite `from` and `to` (region), `axis`,
   `layer`, `lineStyle`, a positive `lineWidth` and `alpha` / `faceAlpha` from 0 to 1. A
   panel's overlay `panel` is always `"all"` (`normalizePanel`: its overlays are drawn on its
   own axes), so there is no warning that a panel of the named kind is absent;
-- the figure's `style` (`MaxTiles >= 1`, `TileSpacing`, the legend settings, `ErrorType`, `ErrorResamples`, `ErrorFaceAlpha`, ...; the bootstrap CI
-  needs the Statistics and Machine Learning Toolbox where a PSTH band, a rate
-  panel's error bar or a tuning curve's error bar draws it).
+- each panel's own error: a PSTH's, rate or tuning panel's `errorType` (`PanelErrorTypes`;
+  `"ci95"` needs the Statistics and Machine Learning Toolbox), `errorResamples` (a whole
+  number >= 1) and `band` (`faceAlpha` 0-1 or `NaN`, `edgeStyle`, `edgeWidth` > 0);
+- the figure's `style` (`MaxTiles >= 1`, `TileSpacing`, the legend settings, the font size,
+  line width and site size, the colormaps).
 
 Warnings:
 
-- a figure with no panels; cells that no panel covers (they stay blank);
-- a panel with no enabled layer; several enabled layers on a type that draws one
+- a figure with no panels; two panels whose rects overlap by more than `RectTol`
+  both ways (`Panels "a" and "b" overlap: the later one is drawn on top.`, at the
+  later one's `rect`; panels put flush, or a hair into each other, do not);
+- a panel with no enabled layer (not a legend panel: it draws none, and any
+  layer on it is a warning); several enabled layers on a type that draws one
   (only the first enabled one is drawn; not for a waveforms panel in the probe
   layout, whose further layers ring their units);
 - a waveforms panel in the probe layout whose first enabled layer follows the
@@ -2514,8 +3543,10 @@ RAT1_260918; panels: raster, PSTH; aligned to Stim onset; ...; each panel's y
 shared across the tiles* (`figureCaption` with `spec.probe.enabled`), its
 `Results` message *23 tile(s)*. With the Export section's size
 (`size.source "export"`) the page is `FigureSizeCm(1)` wide and
-`max(FigureSizeCm(2), min(80, 2 + nRows * grid.rows * 1.5))` cm tall, `nRows`
-the rows of tiles `probeTileLayout` lays out (`figureExportSize`,
+`max(FigureSizeCm(2), min(80, 2 + nRows * nLevels * 1.5))` cm tall, `nRows`
+the rows of tiles `probeTileLayout` lays out and `nLevels` the levels of
+panels in a tile (the distinct top edges of their rects, to 0.01 of the page:
+2 for a raster over a PSTH) (`figureExportSize`,
 `newExportFigure`). A probe figure takes no `"batch"` y range (`batchYLimits`
 skips it: `sharedY` shares y across its tiles) and ignores `observe.perGroup`.
 `Observation=` of a run draws the probe whatever is picked, as a figure of the
@@ -2671,8 +3702,10 @@ layout's rings are not drawn across sessions*), a **heat map of trials** (*a
 heat map of trials is not merged across sessions*), and a whole panel of a type
 in `EphysAnalysisConfig.FigureSessionUnmerged` (*probe map panels are not merged
 across sessions*, the type named by its label; likewise unit correlation, power
-spectrum, spectrogram and coherence panels). An event-trace panel is merged:
-every session's epochs, as a raster's ([Event traces](#event-traces)). Events drawn as spans are skipped as marks are. A merge that fails (`combineSessions:TooFew`, `:Bins`,
+spectrum, spectrogram, coherence and phase coherence panels). An event-trace panel is merged:
+every session's epochs, as a raster's ([Event traces](#event-traces)). A trial
+panel is merged too: every session's per-trial values, each in its series, its
+statistics made again over them ([Trial measures](#trial-measures)). Events drawn as spans are skipped as marks are. A merge that fails (`combineSessions:TooFew`, `:Bins`,
 `:TimeBase`, ...) skips that layer with its message, and the rest of the figure
 is drawn. That is what `figureSessionCompute` and so the app's preview do with
 an unmerged panel type. Validate refuses such a figure, though, and so does
@@ -2737,7 +3770,8 @@ them, and `figureSessionSpec` applies it to the compute and the render alike:
   ...*, then the alignment and the series (*a color per session*, *a color per
   subject, its sessions averaged*, *all sessions averaged*), the handling of the
   trial groups (*trial groups pooled*, *one figure per trial group*, *trial
-  groups by line style*) and *one figure per subject*.
+  groups by line style*) and *one figure per subject*. A figure with trial
+  panels adds their statistics ([Trial measures](#trial-measures)).
 - With `Export.Data.Enabled`, one `.mat` per session figure holds the merged
   and each dataset's own figures, `<Data.Folder>/<Data.FilenamePattern>.mat`
   with `{Name}` `all`, `{Plot}` the figure's id and `{Kind}` `figure`
@@ -2746,7 +3780,7 @@ them, and `figureSessionSpec` applies it to the compute and the render alike:
 
 The standalone script carries the same calls
 ([Generated scripts](Analysis-Scripting#session-figures-in-a-standalone-script)),
-and the app edits the block in the Figures tab's Sessions section
+and the app edits the block in the Figures tab's Sessions section (shown with Pages set to Across datasets)
 ([Figures tab](Analysis-App#figures-tab)).
 
 #### Validating session figures
@@ -2764,7 +3798,7 @@ Errors:
   (it names units), without a `mappingFile`, or with one that does not exist
   (with `CheckPaths`), cannot be read or has no `cell` column;
 - with `sessions.enabled`: a probe map, unit correlation, power spectrum,
-  spectrogram or coherence panel (`<figure>.<panel>.type`: *A session figure
+  spectrogram, coherence or phase coherence panel (`<figure>.<panel>.type`: *A session figure
   cannot hold probe map panels: combineSessions does not merge them across
   sessions.*),
   and an auROC baseline
@@ -2780,7 +3814,10 @@ Warnings (with `sessions.enabled`):
   groups are pooled);
 - `trialGroups "combine"` with a PSTH panel drawn as bars (drawn as lines);
 - a heat map of trials (`options.rows "trials"`; not merged, the layer is
-  skipped).
+  skipped);
+- a trial panel grouped by `"groups"` (`categories` or `series`, at
+  `<figure>.<panel>.options.<field>`) under `trialGroups "pool"`: the pooled
+  groups are the sessions' series.
 
 The `observe.perGroup` warning (the selection groups by nothing) does not fire
 on a session figure, which ignores `perGroup`. A config whose only enabled item
@@ -2877,7 +3914,7 @@ carry (one sentence each), by these rules. The figure keeps the plot's `id`, `en
 | `style` | the plot's, with `MaxTiles`, `TileSpacing`, `XLim`, `YLim` and `CLim` back at their defaults (a figure does not use them). `YLim` goes to the data panel's `options.yLim` (a PSTH, continuous, waveforms, rate or tuning panel) and `CLim` to its `options.cLim` (a heat map, probe map or correlation map); one that no panel of the figure takes is a note |
 | panels' `options` | the plot's `bins`, `measure`, `baseline`, `auroc`, `maskAfterStop` and `waveform`, in every panel whose type has them (a waveforms panel's `mode "off"` as `"both"`; but the aux panel and a raster under a PSTH with an inset, below). The auROC baseline is carried, with its `auroc` settings, for a PSTH or a heat map of spikes; a rate or tuning plot takes only `none`, `subtract`, `ratio` and `zscore`; a mode the panel cannot take becomes `none`, with a note |
 | `observe` | below. The plot's `source` (`units` or `detected`) is the layers' source and, for a figure drawn per unit, `observe.data`; its unit filter is `observe.units` when the figure observes units, else the fixed layer's `units` |
-| `grid` | one column, a row per panel top to bottom; `spacing "none"` (flush) for a unit's raster, PSTH and aux panels |
+| `panels`' `rect` | stacked flush over the page, top to bottom, each as tall as its share of the plot's rows (a unit's raster and PSTH twice the aux panel's height) |
 
 The panels, by plot kind (the second column is what the figure is drawn for,
 `observe.data`'s kind; the third its panels, top to bottom, and their layers):
@@ -2946,7 +3983,7 @@ raster) is not carried: one note counts them.
   groups its trials, where the plot drew one per group: set the panel's group, or
   add a panel per group;
 - `MaxTiles`, `TileSpacing` and `XLim` are not used (a figure draws one observation
-  per page, takes `grid.spacing` and shows the epoch window), nor are `YLim` and
+  per page, places its panels by their `rect` and shows the epoch window), nor are `YLim` and
   `CLim` when no panel of the figure takes them;
 - a text note of a figure of several panels went to one of them (`The text note went
   to panel 2 of 2 (psth) ...`);
@@ -2964,11 +4001,11 @@ and layout), apart from what the plot itself held that was invalid.
 | --- | --- | --- |
 | `Enabled` | `true` | write figure files (the runner's default for `run(Export=)`) |
 | `Formats` | `["png" "svg"]` | any of `png`, `eps`, `svg`, `pdf` |
-| `Folder` | `{OutputFolder}\analysis` | a [folder pattern](#file-name-tokens) |
+| `Folder` | `{OutputRoot}\analysis` | a [folder pattern](#file-name-tokens). The default is the report's folder (`Report.Folder`), so a run's figure files and its report are together, the datasets' files told apart by `{Name}` in `FilenamePattern`; `{OutputFolder}\analysis` puts each dataset's files in its own output folder instead |
 | `FilenamePattern` | `{Name}_{Plot}` | a [file-name pattern](#file-name-tokens): `{Name}` (dataset) `{Plot}` (the figure's id) `{Kind}` (`figure`) `{Group}` `{Unit}` `{Index}` `{Date}`. A [figure](#figures) writes a file set per observation: [below](#figures-in-an-export) |
 | `Dpi` | 150 | PNG resolution |
-| `FigureSizeCm` | `[18 12]` | figure size `[width height]`; a figure's page is made taller when its rows need it: 3.5 cm for each row of its arrangement plus 2 cm |
-| `Overwrite` | `true` | `false`: an observation (a figure's page) whose files all exist is not written again, nor drawn unless the report needs its image (HTML) or page (PDF); a session figure's data file is not replaced either (a note in the row's message) |
+| `FigureSizeCm` | `[18 12]` | figure size `[width height]`: a figure's page (its panels' rects are parts of it), unless the figure has a size of its own; a probe figure's page is made taller for its rows of tiles |
+| `Overwrite` | `true` | `false`: an observation (a figure's page) whose files all exist is kept: not written again, nor drawn unless the report needs its image (HTML) or page (PDF), and then the report holds the page as this run draws it, never the file on disk (an earlier run drew that, maybe with other settings). The kept files stay in the result row's `Files`; its `Message` says how many pages were kept (*"; 2 kept: files on disk from an earlier run, not overwritten (Export.Overwrite off)"*) and the HTML report lists them apart, *Kept from an earlier run*. A session figure's data file is not replaced either (a note in the row's message). Whatever `Overwrite` says, a run never writes over a file it wrote itself: a page whose file name another dataset's or figure's page of the same run took already (no `{Name}` or `{OutputFolder}` in the folder or file name: `validate` warns) is not written, and its row says *"; 1 not written: this run already wrote a file at that path ..."* |
 | `SessionsFolder` | `{OutputRoot}\analysis\sessions` | where the [session figures'](#session-figures) pages go: a [folder pattern](#file-name-tokens) whose tokens are the first session's (`{OutputFolder}` is one dataset's folder, so a warning there). Named with `FilenamePattern`, `{Name}` being the facet (`all`, or the subject) and `{Plot}` the figure's id, then `_<trial group>` for `trialGroups "each"`; a session figure adds `_<Unit>` per observation (`site_ch7`, a mapping cell, `ch7`) as a figure does |
 | `Data.Enabled` | `false` | write each session figure's data as a `.mat` file in a run ([format](File-Formats#session-figure-data-mat)); the only data export: there are no per-session data or epoch tables |
 | `Data.Folder` | `{OutputRoot}\analysis\data` | a folder pattern, as `SessionsFolder` |
@@ -3009,11 +4046,12 @@ token values (the folder pattern is the plots'):
   every character outside `A-Z a-z 0-9 _ - .` replaced by `_`, as in every
   token). A pattern that names `{Group}` but not `{Unit}` or `{Index}` gets
   `_<Unit>` after it, as any figure with several observations.
-- A figure's page is `FigureSizeCm(1)` wide and 3.5 cm tall for each row of its
-  arrangement (`grid.rows`) plus 2 cm for the title and x label, never below
-  `FigureSizeCm(2)`.
+- A figure's page is `FigureSizeCm` (or the figure's own `size`), however
+  many panels it holds.
 - With `Overwrite` off an observation whose files all exist is neither computed
-  nor drawn again, unless the report needs its image or page.
+  nor drawn again, unless the report needs its image or page; the report then
+  holds the page as drawn in this run, and the kept files are named as kept
+  (the row's message, the HTML report's *Kept from an earlier run* line).
 - A layer or panel that cannot be computed for one observation (no sorted unit
   left, no event in the window) is drawn as a note in the page, not as a failure;
   a figure that fails is an `error` row and the others still run.
@@ -3122,7 +4160,9 @@ size.
 
 ## File-name tokens
 
-`figureFileName` fills the patterns, of two kinds:
+`figureFileName` fills the patterns, of two kinds (`figureFileTokens(kind)`
+lists each kind's tokens, with what each means; the analysis app's Export tab
+offers them from a **{x}** button beside each pattern):
 
 | Pattern | Tokens |
 | --- | --- |
@@ -3153,8 +4193,8 @@ size.
 
 With the defaults, the figure `unit_card` of dataset `SYNTH-01_260918_101500` with
 20 units is written as
-`<output folder>\analysis\SYNTH-01_260918_101500_unit_card_su1.png`,
-`..._su2.png`, ... (and `.svg`), and the report as
+`<output root>\analysis\SYNTH-01_260918_101500_unit_card_su1.png`,
+`..._su2.png`, ... (and `.svg`), and the report beside them as
 `<output root>\analysis\analysis_report.html`.
 
 ## Validation
@@ -3168,12 +4208,16 @@ With the defaults, the figure `unit_card` of dataset `SYNTH-01_260918_101500` wi
 | --- | --- | --- |
 | Source | Mode is project / folders. Project mode: Root set and existing (CheckPaths), Selection all / list, NamePattern parses, Recordings is one of the three modes. Folders mode: at least one folder, and each exists (CheckPaths) | error |
 | Source | a "list" selection with no datasets; an OutputRoot that does not exist | warning |
+| Source | each `Downsample` rate is `[]` or one rate above 0 (Field `Downsample.<signal>`) | error |
+| Source, Figures | an enabled `SignalFilter.<signal>` or panel `options.filter` whose settings `SignalFilter.problems` refuses (Field `SignalFilter.<signal>.<field>`, `<figure>.<panel>.options.filter.<field>`); a cutoff at or above the Nyquist frequency of the rate `Source.Downsample` reads its signal at ([Filtered signals](#filtered-signals)) | error |
+| Source, Figures | a filter's cutoff past 0.38 × the rate `Source.Downsample` reads its signal at (the anti-aliasing filter cuts its band); a panel's filter on a panel with no signal layer | warning |
+| Figures | a spectrum, spectrogram, coherence or phase coherence panel's `fpass` runs past 0.38 × the rate a signal layer is downsampled to ([Downsampled signals](#downsampled-signals)) | warning |
 | Defaults, Figures | the event reference, window and selection are valid: known values, `n` a whole number >= 1, `0 <= minDurationSec <= maxDurationSec`, `timeRange` ordered, a finite `offsetSec`, `offsetParamUnit` ms or s, each sequence step's relation, line, edge, `n`, positive `maxGapSec` and lengths, an `alignStep` of 0, `Inf` or a followedBy step (the stop's and each raster-mark sequence's too), finite `pre` and `post`, `pre <= post` in a fixed window, a stop event in a `"between"` window, known response words and pairing flags, at most 2 distinct `groupBy` parameters, `maxGroups` and `trials` whole numbers >= 1 | error |
 | Defaults, Figures | a filter that does not parse | warning (it is checked against each dataset's trials when it runs) |
-| Figures | at least one figure or session figure enabled (`No figure is enabled.`); the figure id is not empty, file-name safe and distinct once sanitized from the other figures' (`{Plot}` fills the files' names, case-blind); the figure's alignment is valid; `observe` (`data`, channels, `maxUnits`; on a figure that observes units, an enabled `units.response` test at `<figure>.observe.units.response.<field>` and each spike layer's at `<figure>.<panel>.layers(<j>).units.response.<field>`: the test, `param` for tuning / either / both, ordered `baseline` and `window`, direction, correction, `alpha` in (0, 1], the `"auroc"` test's settings and the Statistics and Machine Learning Toolbox the tests need), `sessions` (the known values, `minSessions`; with `sessions.enabled` no probe map, unit correlation or spectral panel, no auROC baseline, a mapping file for `match "mapping"` and a unit observation for it: [rules](#validating-session-figures)), `probe` (`layout`, `overlap`, `labels` known values, `lanes` / `maxTiles` / `maxPerSite` whole >= 1, `tileWidth` / `tileHeight` in (0, 1], `tileScale` > 0, whole `shanks` and `channels`, `depthRange` `[]` or `[lo hi]`; with `probe.enabled` not a session figure too and not observing the dataset: [rules](#probe-figures)) and `grid` (rows, columns, relative sizes, spacing, gap units, gaps) hold known values; each panel has an id of its own, a known type, a place inside the grid that no other panel overlaps, a size in (0, 1] each way and an alignment, and its own `ref` / `window` / `selection` only when its type is aligned; each enabled layer's source, binding, aggregate, channels, events (`eventsAs`, event reference, marker, size, a span's look; only events layers on an event-trace panel) and line style fit its panel type; a raster has rows, not marks or spans alone; each type's options; the style ([rules](#validating-figures)) | error |
-| Figures | no panels; cells no panel covers; a panel with no enabled layer, or with several on a type that draws one; a unit or channel observation with no layer following it; a session figure's `datasets "list"` with no keys, `showMembers` with `series "session"`, `trialGroups "pool"` over grouped trials, `"combine"` over PSTH bars, a heat map of trials ([rules](#validating-session-figures)); `observe.perGroup` while the figure's selection groups by nothing (not on a session or probe figure); a probe figure's `observe.perGroup` (ignored), probe map panel or waveforms panel in the probe layout ([rules](#probe-figures)); a signal layer following another signal's channel; a waveforms panel in the probe layout whose first layer follows the observation; a fixed raster, PSTH, rate or tuning layer that may keep more than 8 units; a layer, mark, style, note or overlay color that is not a color; two overlays of a figure with one name ([rules](#validating-figures)) | warning |
+| Figures | at least one figure or session figure enabled (`No figure is enabled.`); the figure id is not empty, file-name safe and distinct once sanitized from the other figures' (`{Plot}` fills the files' names, case-blind); the figure's alignment is valid; `observe` (`data`, channels, `maxUnits`; on a figure that observes units, an enabled `units.response` test at `<figure>.observe.units.response.<field>` and each spike layer's at `<figure>.<panel>.layers(<j>).units.response.<field>`: the test, `param` for tuning / either / both, ordered `baseline` and `window`, direction, correction, `alpha` in (0, 1], the `"auroc"` test's settings and the Statistics and Machine Learning Toolbox the tests need), `sessions` (the known values, `minSessions`; with `sessions.enabled` no probe map, unit correlation or spectral panel, no auROC baseline, a mapping file for `match "mapping"` and a unit observation for it: [rules](#validating-session-figures)), `probe` (`layout`, `overlap`, `labels` known values, `lanes` / `maxTiles` / `maxPerSite` whole >= 1, `tileWidth` / `tileHeight` in (0, 1], `tileScale` > 0, whole `shanks` and `channels`, `depthRange` `[]` or `[lo hi]`; with `probe.enabled` not a session figure too and not observing the dataset: [rules](#probe-figures)) and `layout` (`boxesMean`, `padding`) hold known values; each panel has an id of its own, a known type and a `rect` inside the page with a width and height (overlapping rects: a warning), a figure one legend panel at most, and each panel its own `ref` / `window` / `selection` only when its type is aligned; each enabled layer's source, binding, aggregate, channels, events (`eventsAs`, event reference, marker, size, a span's look; only events layers on an event-trace panel) and line style fit its panel type; a raster has rows, not marks or spans alone; each type's options; the style ([rules](#validating-figures)) | error |
+| Figures | no panels; a panel's rect outside the page or without a size, a panel id used twice, more than one legend panel (errors); two panels whose rects overlap (the later is drawn on top); a panel with no enabled layer, or with several on a type that draws one; a unit or channel observation with no layer following it; a session figure's `datasets "list"` with no keys, `showMembers` with `series "session"`, `trialGroups "pool"` over grouped trials, `"combine"` over PSTH bars, a heat map of trials ([rules](#validating-session-figures)); `observe.perGroup` while the figure's selection groups by nothing (not on a session or probe figure); a probe figure's `observe.perGroup` (ignored), probe map panel or waveforms panel in the probe layout ([rules](#probe-figures)); a signal layer following another signal's channel; a waveforms panel in the probe layout whose first layer follows the observation; a fixed raster, PSTH, rate or tuning layer that may keep more than 8 units; a layer, mark, style, note or overlay color that is not a color; two overlays of a figure with one name ([rules](#validating-figures)) | warning |
 | Export | formats are png / eps / svg / pdf (and at least one when enabled); `Dpi` positive; `FigureSizeCm` two positive numbers; the folder and file-name patterns use known tokens, and the file-name pattern is not empty; `SessionsFolder` and `Data.Folder` are folder patterns, `Data.FilenamePattern` a file-name pattern, and `Data.MatVersion` is `-v7.3` or `-v7` | error |
-| Export | a file-name pattern without `{Plot}` while several figures are enabled (every figure's `{Kind}` is `figure`, so only `{Plot}`, the figure's id, tells their files apart); neither the folder nor the file-name pattern names the dataset (`{OutputFolder}` or `{Name}`), unless the source is a single folder: files that would overwrite each other | warning |
+| Export | a file-name pattern without `{Plot}` while several figures are enabled (every figure's `{Kind}` is `figure`, so only `{Plot}`, the figure's id, tells their files apart); neither the folder nor the file-name pattern names the dataset (`{OutputFolder}` or `{Name}`), unless the source is a single folder: pages that can get the same file name (where nothing else in the name tells them apart). A run writes the first such page and leaves the others unwritten, their rows saying so (it never writes over a file it wrote); with `Overwrite` off, a file there from an earlier run is kept for each | warning |
 | Export | `{OutputFolder}` in `SessionsFolder` or `Data.Folder`: it is one dataset's folder, so the session figures' files go to the first dataset's | warning |
 | Report | Format html / pdf / both, EmbedFormat png / svg, Order figure / unit, `FiguresPerPage` a whole number from 1 to 16, PageSize letter / a4, PageOrientation auto / portrait / landscape, `Dpi` positive, a plain `FileName`, the folder pattern | error |
 | Report | `{OutputFolder}` in a report over every dataset | warning |

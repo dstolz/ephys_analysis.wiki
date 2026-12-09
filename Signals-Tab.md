@@ -15,53 +15,97 @@ reads these files.
 
 ![The Signals tab](images/app-signals-tab.png)
 
+The left panel keeps three things in view above its settings tabs, whichever
+tab is open:
+
+- **Enable the Signals step**, and **Reset to defaults**, which puts every
+  Signals setting back but this box.
+- **Compute**: LFP, MUA, SPIKE, AUX (accelerometer): `Signals.LFP` /
+  `MUA` / `SPIKE` / `AUX`, the signals the step derives. LFP is ticked by
+  default.
+- **Overwrite existing**: one box per signal, `Signals.LFP_Overwrite` /
+  `MUA_Overwrite` / `SPIKE_Overwrite` / `AUX_Overwrite` (all off by
+  default). Off: an existing file of that signal is kept; on: it is written
+  again. A box is live only while its signal is computed. With one file per
+  signal type (the **Output** tab), each signal's box decides its own file:
+  with LFP's ticked and MUA's not, a run replaces `<Name>_extract_LFP.mat`,
+  keeps `<Name>_extract_MUA.mat` (a *skipped* result row) and writes any
+  file that is missing. Every computed signal is still derived, so a file
+  written is the one a run writing them all would write (the automatic bad
+  channels, for one, come from the LFP). With one file for every signal, it
+  is replaced when any computed signal's box is ticked. A line under the
+  boxes sums it up, e.g. *Computes LFP, MUA. Existing files: LFP replaced;
+  MUA kept.* A config saved before the per-signal boxes, with
+  `"Overwrite": true`, opens with all four ticked.
+
+Below them, one tab per signal type, then the settings they share. A
+signal's tab is titled *LFP (off)* while it is not computed, and its fields
+are on only while it is ([Processing](#processing)).
+
+- **LFP**, **MUA**, **SPIKE**: what the signal is, then, under *Before
+  deriving*, its two ticks for what is taken out first:
+  - **Common reference: Subtract it from the &lt;TYPE&gt;**:
+    `Signals.LFP_Reference` / `MUA_Reference` / `SPIKE_Reference` (off / on /
+    on by default), whether the common reference (the config's `Reference`
+    section, set on the Artifacts tab's **Reference** tab: CAR or CMR) is
+    subtracted from this signal, once, before it is derived. It
+    suits MUA and SPIKE, which it rids of the noise every channel shares; the
+    LFP is usually kept as recorded, since the reference would take out the
+    LFP the channels share. Nothing is subtracted while the reference is
+    *None*. Every file records what its signal took
+    (`info.<TYPE>.reference`).
+  - **ICA denoising: Remove the chosen components from the &lt;TYPE&gt;**:
+    `Signals.LFP_ICA` / `MUA_ICA` / `SPIKE_ICA` (on by default), whether the
+    ICA denoising of the Artifacts tab's ICA tab takes effect on this signal:
+    the components chosen for each dataset are removed from the amplifier
+    data first, as stored, before the common reference and before the signal
+    is derived. The box is live only while **Enable ICA denoising** is ticked
+    and its signal is computed; nothing is removed for a dataset whose
+    components are not chosen. Every file records it (`info.<TYPE>.ica`).
+    When a signal takes the common reference but not ICA, while another
+    signal takes ICA, the step reads the recording a second time for it,
+    which takes longer; the progress names that read. Without such a pair
+    the recording is read once. With ICA on, signals computed and none of
+    them ticked for ICA, **Validate config** warns (the other steps still
+    take ICA).
+
+  Then the signal's own settings: LFP `LFP_Fs`, high-pass, low-pass, notch +
+  width; MUA `MUA_Fs`, integration, band; SPIKE keep original rate /
+  `SPIKE_Fs`, band.
+- **AUX**: what it is. AUX has no settings: the reference, ICA denoising and
+  the erasing of artifact periods leave it as recorded.
+- **Channels & artifacts**, what every signal shares:
+  - **Erase the artifact periods first (a line across each), and record them
+    in every file**: `Signals.BlankArtifacts` (on by default). Before LFP /
+    MUA / SPIKE are derived, the dataset's artifact periods (the manual ones,
+    plus the automatic detection when the Artifacts tab's *Erase in the
+    signals* is ticked) become a straight line between the levels on either
+    side, so no filter or resampler spreads an artifact into the samples
+    around it. Every file records them (`info.artifacts`), and the analysis
+    and the DatasetBrowser (its **Artifacts** selection) leave out the epochs
+    that touch one. AUX is not changed.
+  - **Channels**: label field (`custom` / `native` names for channels, aux
+    inputs and digital lines; lines renamed on the Trials tab keep their
+    names), keep amp channels (1-based recording channels to read, in the
+    order given; blank = all), bad channels (*None* / *Manual list* of
+    recording channels, like keep channels, those not kept being ignored /
+    *Auto*: channels whose |z-score of the LFP's RMS| exceeds **Auto
+    threshold**, default 3), channel remap (the final column order, 1-based
+    into the kept channels: `32-1` reverses 32 channels),
+    **Manifest exclusions** (what to do with the dataset's channels excluded
+    on the Probe tab: *ignore* (`none`), *drop* them from the kept channels,
+    or *interpolate* them as bad channels). Lists keep order and repeats;
+    anything unparseable stops the run with a message naming the field.
+  - The tab's note gives the order: ICA denoising (the signals ticked for
+    it, while it is on) → keep channels → common reference, CAR / CMR
+    (the signals ticked for it; taken over every channel) → erase artifact
+    periods → LFP (resample, then filters) / MUA / SPIKE → interpolate bad
+    channels → remap.
 - **Output**: folder (blank = the dataset's output folder), suffix
   (`_extract`), MAT version (`-v7.3`, any size, or `-v7`, under 2 GB per
-  variable), overwrite (off: an existing file is skipped), **one file per
-  signal type** (on by default: `<Name>_extract_LFP.mat`, `_MUA.mat`,
-  `_SPIKE.mat`, `_AUX.mat`; one plan / result row per file. Off: one
-  `<Name>_extract.mat` holding every signal).
-- **Signals to compute**: LFP (`LFP_Fs`, high-pass, low-pass, notch +
-  width), MUA (`MUA_Fs`, integration, band), SPIKE (keep original rate /
-  `SPIKE_Fs`, band), AUX (no settings). LFP is ticked by default. A signal's
-  fields are on only while it is ticked ([Processing](#processing)).
-- **Erase the artifact periods first (a line across each), and record them in
-  every file**, under the signal-type row: `Signals.BlankArtifacts` (on by
-  default). Before LFP / MUA / SPIKE are derived, the dataset's artifact
-  periods (the manual ones, plus the automatic detection when the Artifacts
-  tab's *Erase in the signals* is ticked) become a straight line between the
-  levels on either side, so no filter or resampler spreads an artifact into
-  the samples around it. Every file records them (`info.artifacts`), and the
-  analysis and the DatasetBrowser (its **Artifacts** selection) leave out the
-  epochs that touch one. AUX is not changed.
-- **Common reference: LFP / MUA / SPIKE**, the row below it:
-  `Signals.LFP_Reference` / `MUA_Reference` / `SPIKE_Reference` (off / on /
-  on by default), which signals the common reference (the config's
-  `Reference` section, set in the Artifacts tab's common-reference panel:
-  CAR, CMR or the adaptive weighted CAR, which runs here over the whole
-  recording in memory) is subtracted from, once, before they are derived. It suits MUA and SPIKE,
-  which it rids of the noise every channel shares; the LFP is usually kept as
-  recorded, since the reference would take out the LFP the channels share.
-  Each box is on only while its signal is ticked, and nothing is subtracted
-  while the reference is *None*. Every file records what its signal took
-  (`info.<TYPE>.reference`). The tab's note gives the order: keep channels →
-  common reference, CAR / CMR / WCAR (the signals ticked for it; taken over
-  every channel) → erase artifact periods → LFP (resample, then filters) / MUA / SPIKE →
-  interpolate bad channels → remap.
-- **Channels**: label field (`custom` / `native` names for channels, aux
-  inputs and digital lines; lines renamed on the Trials tab keep their
-  names), keep amp channels (1-based recording channels to read, in the
-  order given; blank = all), bad channels (*None* / *Manual list* of
-  recording channels, like keep channels, those not kept being ignored /
-  *Auto*: channels whose |z-score of the LFP's RMS| exceeds **Auto
-  threshold**, default 3), channel remap (the final column order, 1-based
-  into the kept channels: `32-1` reverses 32 channels),
-  **Manifest exclusions** (what to do with the dataset's channels excluded
-  on the Probe tab: *ignore* (`none`), *drop* them from the kept channels,
-  or *interpolate* them as bad channels). Lists keep order and repeats;
-  anything unparseable stops the run with a message naming the field.
-  **Reset to defaults** puts every Signals setting back but the step's
-  **Enable** box.
+  variable), **one file per signal type** (on by default:
+  `<Name>_extract_LFP.mat`, `_MUA.mat`, `_SPIKE.mat`, `_AUX.mat`; one plan /
+  result row per file. Off: one `<Name>_extract.mat` holding every signal).
 - Bad channels are interpolated from the probe geometry (the dataset's
   probe, else the config's default): each is replaced by the
   1/distance-weighted mean of the 4 nearest good sites on its shank. Without
@@ -74,8 +118,10 @@ reads these files.
   `plan(Steps="signals")` for the datasets ticked on the Project tab (all
   when none is ticked), one row per file: **Dataset**, **Subject** and **Date**
   (the dataset's subject ID and the day it was recorded), **Output file**,
-  **Status** (`ready`, `exists: skip`, `exists: overwrite`,
-  `no recording files`, `error: ...` for a setting that cannot apply to the
+  **Status** (`ready`, `exists: skip`, `exists: overwrite`, `exists: up to
+  date`, `skip: no aux inputs recorded` for the `_AUX` file of a recording an
+  earlier run found without aux inputs, `no recording files`,
+  `error: ...` for a setting that cannot apply to the
   dataset, which blocks the run) and **Note**. It is planned again on every edit while the
   tab is shown; **Refresh plan** does it by hand. **Run this step** runs
   `EphysPipeline.runSignals` on the Run tab.

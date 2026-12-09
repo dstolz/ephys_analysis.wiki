@@ -1,9 +1,11 @@
-`TagDialog` is the small modal window that edits tags: the tags of one dataset, or tags added to (or removed from) several datasets at once. The pipeline app opens it from the Project tab's **Tags...** button and the Dataset menu; every rule (what a tag is, the limit per dataset, how sets combine) is [`TagSet`](API-TagSet)'s, and the window only holds the pending edit, so nothing reaches the datasets until **OK**. It does not block: the caller applies the result in `OnDone`, which gets `[]` when the window is canceled, closed or changes nothing, else the new set of each dataset (`R.sets`) and which ones were applied (`R.applied`). A script rarely needs the window, since `ds.Tags` and `TagSet` do the same without one. See the [Project tab](Project-Tab).
+`TagDialog` is the small modal window that edits tags: the tags of one dataset, or tags added to (or removed from) several datasets at once. The pipeline app opens it from the Project tab's **Tags...** button, the Dataset menu and the **Choose...** button of **Tag new datasets**, and the dataset browser from its table ([Editing tags](Dataset-Browser#editing-tags)). When tags are added to several datasets, a tag they all have already is not offered, and one only some have shows how many. Every rule (what a tag is, the limit per dataset, how sets combine) is [`TagSet`](API-TagSet)'s, and the window only holds the pending edit, so nothing reaches the datasets until **OK**. It does not block: the caller applies the result in `OnDone`, which gets `[]` when the window is canceled, closed or changes nothing, else the new set of each dataset (`R.sets`) and which ones were applied (`R.applied`). `TagDialog.describe(R, labels)` words what an OK did, as the apps' status lines show it ("Tagged 3 datasets: added pilot."). A script rarely needs the window, since `ds.Tags`, `TagSet` and [`writeManifestTags`](API-Functions#writemanifesttags) do the same without one. See the [Project tab](Project-Tab#dataset-tags).
 
 ```matlab
 dlg = TagDialog({d.Tags}, TagSet.vocabulary({P.Datasets.Tags}), ...
     Labels=d.Name, Parent=app.Fig, OnDone=@(r) apply(r));   % d: a dataset, P: its project
 ```
+
+**Source:** [`pipeline/TagDialog.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/TagDialog.m)
 
 ## Reference
 
@@ -15,6 +17,7 @@ dlg = TagDialog({d.Tags}, TagSet.vocabulary({P.Datasets.Tags}), ...
 - [Properties](#properties)
 - [Constructor](#constructor)
 - [Public methods](#public-methods)
+- [Static methods](#static-methods)
 - [Non-public methods](#non-public-methods)
 - [Method details](#method-details)
   - [TagDialog.TagDialog](#tagdialogtagdialog)
@@ -22,6 +25,7 @@ dlg = TagDialog({d.Tags}, TagSet.vocabulary({P.Datasets.Tags}), ...
   - [TagDialog.cancel](#tagdialogcancel)
   - [TagDialog.clearAll](#tagdialogclearall)
   - [TagDialog.delete](#tagdialogdelete)
+  - [TagDialog.describe](#tagdialogdescribe)
   - [TagDialog.ok](#tagdialogok)
   - [TagDialog.pick](#tagdialogpick)
   - [TagDialog.removeCurrent](#tagdialogremovecurrent)
@@ -70,6 +74,12 @@ dlg = TagDialog({d.Tags}, TagSet.vocabulary({P.Datasets.Tags}), ...
 | [`removeCurrent(obj, tags)`](#tagdialogremovecurrent) | Take TAGS out of the pending list. |
 | [`setMode(obj, mode)`](#tagdialogsetmode) | Bulk mode only: "add" or "remove"; the pending list starts empty. |
 | [`setPolicy(obj, policy)`](#tagdialogsetpolicy) | "all" (cancel the whole edit) or "skip" (leave out what would go over the limit). |
+
+#### Static methods
+
+| Method | Description |
+| --- | --- |
+| [`[text, detail] = describe(r, labels, noun)`](#tagdialogdescribe) | What an OK did, for a status line: [TEXT, DETAIL] = TagDialog.describe(R, LABELS, NOUN). |
 
 #### Non-public methods
 
@@ -208,6 +218,37 @@ Single: remove every tag. Bulk Add: add nothing. Bulk Remove: remove every tag.
 ```matlab
 delete(obj)
 ```
+
+##### TagDialog.describe
+
+```matlab
+[text, detail] = describe(r, labels, noun)
+```
+
+What an OK did, for a status line: [TEXT, DETAIL] = TagDialog.describe(R, LABELS, NOUN).
+
+| Argument | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `r` | `(1,1) struct` | *(required)* |  |
+| `labels` | `(1,:) string` | *(required)* |  |
+| `noun` | `(1,1) string` | `"dataset"` |  |
+
+<details><summary>Help text</summary>
+
+```text
+  R is the dialog's result (OnDone's, not []), LABELS the
+  targets' names in SETS order, NOUN what a target is
+  (default "dataset"). TEXT is "Tagged recA: draft, pilot.",
+  "recA has no tags now.", "Removed pilot from 3 datasets.",
+  "Tagged 3 datasets: added pilot." or, when policy "skip"
+  left targets out, "Added pilot to 2 of 3 datasets; skipped
+  1 over the tag limit."; DETAIL is "" but then: "remove tags
+  from recB (13 tags, 1 over the limit of 12), then add
+  again." The apps' status lines (EphysPipelineApp,
+  DatasetBrowser) show these.
+```
+
+</details>
 
 ##### TagDialog.ok
 

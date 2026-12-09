@@ -1,17 +1,20 @@
-`ManifestViewerApp` is a window that shows **one dataset manifest** (`<Name>_manifest.json`, the dataset's state that is not in the config: probe, exclusions, artifact periods, the sorted-output and behavior associations, the trial pairing; schema in [File formats](File-Formats#dataset-manifest)), with its paths checked on disk. It only reads the manifest; its **Rewrite** button writes the file again from the dataset's current state. Open it from the pipeline app's **Dataset → View manifest...** (the active dataset) or the Project tab's **Tools** panel, or from a script:
+`ManifestViewerApp` is a window that shows **one dataset manifest** (`<Name>_manifest.json`, the dataset's state that is not in the config: probe, exclusions, artifact periods, the sorted-output and behavior associations, the trial pairing, the tags and the variables; schema in [File formats](File-Formats#dataset-manifest)), with its paths checked on disk. It only reads the manifest; its **Rewrite** button writes the file again from the dataset's current state. Open it from the pipeline app's **Dataset → View manifest...** (the active dataset) or the Project tab's **Tools** panel, or from a script:
 
 ```matlab
 ManifestViewerApp(ds)                                  % an EphysDataset
 ManifestViewerApp("D:\EPHYS\subj1_260101_120000")      % a folder: its newest *_manifest.json
 ManifestViewerApp(ds, DefaultProbeFile=cfg.Probe.DefaultProbeFile)
 T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no window
+v = ManifestViewerApp(ds);
+v.saveFlowChart("flow.html");                         % the Flow chart tab as a page, no dialog
+v.checkDatabase();                                     % the Database tab asks the lab database
 ```
 
 ![The manifest viewer, Summary tab](images/manifest-viewer.png)
 
-`DefaultProbeFile=` names the probe a dataset without one of its own is used with, as `EphysPipeline.probeFor` resolves it; the default is used, never assigned, so the manifest's `probe.file` stays empty. The tabs and buttons are described in [documentation/ManifestViewerApp.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ManifestViewerApp.md).
+`DefaultProbeFile=` names the probe a dataset without one of its own is used with, as `EphysPipeline.probeFor` resolves it; the default is used, never assigned, so the manifest's `probe.file` stays empty. The tabs and buttons are described in [documentation/ManifestViewerApp.md](https://github.com/dstolz/ephys_analysis/blob/main/documentation/ManifestViewerApp.md). The **Variables** tab shows the dataset's [variables](API-DatasetVariables) and when each was created, changed or removed, and by whom; it only reads them, as the rest of the window does. The **Database** tab shows where the dataset's records stand in the [lab database](Lab-Database#where-a-dataset-stands): `v.checkDatabase()` (**Check the database**) asks the database about them, and `v.showLineage()` (**Lineage of the file...**) shows what the file selected in its Files table was made from. `v.load(src)` shows another manifest in the same window, and `v.rewrite()` is **Rewrite** without the question.
 
-**Source:** [`pipeline/ManifestViewerApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ManifestViewerApp.m). Tested by [`test_ManifestViewerApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_ManifestViewerApp.m), headlessly.
+**Source:** [`pipeline/ManifestViewerApp.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/ManifestViewerApp.m)
 
 ## Reference
 
@@ -27,12 +30,15 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
 - [Non-public methods](#non-public-methods)
 - [Method details](#method-details)
   - [ManifestViewerApp.ManifestViewerApp](#manifestviewerappmanifestviewerapp)
+  - [ManifestViewerApp.checkDatabase](#manifestviewerappcheckdatabase)
   - [ManifestViewerApp.delete](#manifestviewerappdelete)
+  - [ManifestViewerApp.hereText](#manifestviewerappheretext)
   - [ManifestViewerApp.load](#manifestviewerappload)
   - [ManifestViewerApp.reload](#manifestviewerappreload)
   - [ManifestViewerApp.resolveFile](#manifestviewerappresolvefile)
   - [ManifestViewerApp.rewrite](#manifestviewerapprewrite)
   - [ManifestViewerApp.saveFlowChart](#manifestviewerappsaveflowchart)
+  - [ManifestViewerApp.showLineage](#manifestviewerappshowlineage)
   - [ManifestViewerApp.summaryRows](#manifestviewerappsummaryrows)
 
 <!-- /toc -->
@@ -63,6 +69,18 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
 | `FlowHideCheckBox` |  | Hidden |  |
 | `FlowSummaryLabel` |  | Hidden |  |
 | `FlowStale` | `logical` = `true` | Hidden | the chart does not show obj.Manifest yet |
+| `VariablesTab` |  | Hidden |  |
+| `VariablesTable` |  | Hidden | the variables now: Label, Name, Value, Units, Description, Created, Updated |
+| `VariableHistoryTable` |  | Hidden | every change: Time, Change, Variable, What changed, User (never a value) |
+| `VariablesNote` |  | Hidden | "3 variables, 7 changes" (or why there are none) |
+| `DatabaseTab` |  | Hidden |  |
+| `DbStateLabel` |  | Hidden | the session (its file) and what the database was last asked |
+| `DbStepsTable` |  | Hidden | Step, Event, Written, Here, In the database |
+| `DbFilesTable` |  | Hidden | File, Size, SHA-256, Here, In the database, Verified |
+| `DbOutboxTable` |  | Hidden | State, Captured, What, Note: the dataset's records in the outbox |
+| `DbCheckButton` |  | Hidden |  |
+| `DbLineageButton` |  | Hidden |  |
+| `DbFileIds` | `string` = `strings(0, 1)` | Hidden | the artifact id of each Files row |
 | `TimeAxes` |  | Hidden |  |
 | `ProbeAxes` |  | Hidden |  |
 | `Tree` |  | Hidden |  |
@@ -79,16 +97,19 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
 
 | Method | Description |
 | --- | --- |
+| [`ok = checkDatabase(obj)`](#manifestviewerappcheckdatabase) | Ask the lab database about the Steps and the Files (OK false when it does not answer). |
 | [`delete(obj)`](#manifestviewerappdelete) |  |
 | [`load(obj, src)`](#manifestviewerappload) | Show the manifest of an EphysDataset, a .json file or a folder. |
 | [`reload(obj)`](#manifestviewerappreload) | Re-read the manifest from disk. |
 | [`tf = rewrite(obj)`](#manifestviewerapprewrite) | Write the manifest again from obj.Dataset (writeManifest) and reload. |
 | [`saveFlowChart(obj, file)`](#manifestviewerappsaveflowchart) | Write the Flow chart as a standalone .html file, its levels included. |
+| [`txt = showLineage(obj)`](#manifestviewerappshowlineage) | What the selected file was made from (the database's lineage, "up"), in a window. |
 
 #### Static methods
 
 | Method | Description |
 | --- | --- |
+| [`t = hereText(id)`](#manifestviewerappheretext) | Where record ID stands in this computer's outbox, in words. |
 | [`[file, note] = resolveFile(src)`](#manifestviewerappresolvefile) | The manifest file for a .json path or a folder. |
 | [`T = summaryRows(m, opts)`](#manifestviewerappsummaryrows) | The Summary table of a decoded manifest struct. |
 
@@ -107,10 +128,12 @@ T = ManifestViewerApp.summaryRows(readJsonFile(file)); % the Summary table, no w
 | `onRewriteAnswer(obj, e)` | private |  |
 | `onSaveFlowChart(obj)` | private |  |
 | `refreshFlowChart(obj)` | private | Draw the chart if it is out of date and its tab is shown. |
+| `renderDatabase(obj, m)` | private | The Database tab from the manifest and this computer's outbox (the database is asked on Check). |
 | `renderProbe(obj, m)` | private | The dataset's own probe, else the default it is used with |
 | `renderSummary(obj)` | private |  |
 | `renderTimeline(obj, m)` | private |  |
 | `renderTree(obj, m)` | private |  |
+| `renderVariables(obj, m)` | private | The Variables tab: the variables now, their history, the plot's choices. |
 | `setStatus(obj, msg)` | private |  |
 | `show(obj, note)` | private | Read obj.File and fill every tab. |
 
@@ -159,6 +182,12 @@ Source: [pipeline/ManifestViewerApp.m](https://github.com/dstolz/ephys_analysis/
                       made (Processing: per record its file, run, the
                       common reference applied, a sort referenced twice,
                       and every option it was made with)
+    Variables         the dataset's variables as they are now (label,
+                      name, value, units, description, when made and
+                      last changed) and when each was created,
+                      updated, renamed or removed, and by whom (only
+                      the latest values are kept). Read-only: the apps' Variables...
+                      dialogs and writeManifestVariables change them
     Flow chart        how the outputs were made, as a flow chart with four
                       levels of detail, from the major steps to each
                       parameter's value, from top to bottom or from left
@@ -190,11 +219,27 @@ Source: [pipeline/ManifestViewerApp.m](https://github.com/dstolz/ephys_analysis/
 
 </details>
 
+##### ManifestViewerApp.checkDatabase
+
+```matlab
+ok = checkDatabase(obj)
+```
+
+Ask the lab database about the Steps and the Files (OK false when it does not answer).
+
 ##### ManifestViewerApp.delete
 
 ```matlab
 delete(obj)
 ```
+
+##### ManifestViewerApp.hereText
+
+```matlab
+t = hereText(id)
+```
+
+Where record ID stands in this computer's outbox, in words.
 
 ##### ManifestViewerApp.load
 
@@ -246,6 +291,14 @@ saveFlowChart(obj, file)
 ```
 
 Write the Flow chart as a standalone .html file, its levels included.
+
+##### ManifestViewerApp.showLineage
+
+```matlab
+txt = showLineage(obj)
+```
+
+What the selected file was made from (the database's lineage, "up"), in a window.
 
 ##### ManifestViewerApp.summaryRows
 

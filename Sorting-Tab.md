@@ -67,7 +67,6 @@ executable to be sorted.
 | Enable the Sorting step, Skip datasets already sorted (on by default: a re-sort takes hours and sets the earlier sort's curation aside) | `Sorting.Enabled`, `SkipExisting` |
 | Sorter, **Find SpikeInterface sorters** | `Sorting.Sorter`: Kilosort4 (`"kilosort4"`, the default), or a SpikeInterface sorter the button found in the Python env ([SpikeInterface sorters](#spikeinterface-sorters)) |
 | Python exe (+ Browse), Conda env | `Sorting.PythonExe`, `CondaEnv` (optional: when set, commands run as `conda run -n <env> "<Python exe>" ...`). A new config starts with the Python exe last set in the app (the `PythonExe` preference), else the `kilosort` conda env's `python.exe` found under `CONDA_EXE` or a `miniconda3`, `anaconda3`, `miniforge3` or `mambaforge` folder in `%LOCALAPPDATA%`, `%USERPROFILE%`, `%ProgramData%` or `C:\` |
-| Phy command | preference `PhyCmd`, not part of the config. Blank = the `phy` executable of the `phy` conda env, found in the conda install that holds the Python exe, the one `CONDA_EXE` names, or `%LOCALAPPDATA%\miniconda3`, `%USERPROFILE%\miniconda3` or `%USERPROFILE%\anaconda3`; else `conda run -n phy phy`. phy is started in the sorted-output folder with `pushd` and delayed expansion, so a folder whose path holds `&` or spaces, or a UNC folder, works |
 | Execution (background / blocking), Dry run | `Sorting.Execution`, `DryRun`. How many background runs go at once is set on the [Run](Run-and-Flow-Tabs#run) tab |
 | Bin folder (+ Browse) | `Sorting.BinDir`: the folder the sorting `.bin` and its `.json` sidecar are written to, as `<Bin folder>/<Name>.bin`. The `.bin` is as large as the recording, so this keeps it out of the per-dataset output folders you copy. Blank (the default) = the dataset's output folder, `<output root>/<Name>`. Only the `.bin` moves: the `kilosort4` folder and every other output stay under the output root. Kilosort4 is given the `.bin`'s full path. Two recordings with the same name would write the same `.bin`, so the plan refuses the second (`error: .bin shared with <key>`) |
 | note about artifact periods | read-only: the periods set on the Artifacts tab are erased in the `.bin` Kilosort4 sorts |
@@ -107,7 +106,7 @@ The run (`EphysDataset.runSpikeInterface`, `run_si.py`):
 
 1. the same `.bin` Kilosort4 would sort: the artifact periods erased and the
    common reference applied once. When the `.bin` carries the common
-   reference (CAR, CMR or the weighted CAR), the sorter's own is kept out: SpikeInterface's internal sorters
+   reference (CAR or CMR), the sorter's own is kept out: SpikeInterface's internal sorters
    (`spykingcircus2`, `tridesclous2`, `lupin`) subtract a median reference on
    32 channels or more, which is skipped, and a `do_CAR` / `car` parameter is
    set false, as Kilosort4's `do_CAR` is. The sorter's other preprocessing
@@ -245,7 +244,7 @@ step, the Review tab, phy and the analysis read the units from there.
 | phy lamp + line, **Refresh** | what phy did in that folder ([What phy changed](#what-phy-changed)). **Refresh** reads the folder again, for instance after you save in phy |
 | **Use folder...** | pick any folder holding sorted (phy) output (`params.py`), or a folder whose `kilosort4` subfolder holds it. Saved as `manual`, and kept while that folder is not there (a disk not connected): the steps then report it missing, and no other sort stands in for it. The [Review](Review-Tab#review) tab's **Use this sort** does the same for the sort it shows |
 | **Use auto** | back to automatic: `kilosort4/` in the dataset's output folder, where the step writes |
-| **Open in phy** | opens the associated output in phy with the **Phy command**. Once the sort is curated in phy (the green state of [What phy changed](#what-phy-changed)) the button is green and reads **Open in phy (curated)**, with the save time in its tooltip |
+| **Open in phy** | opens the associated output in phy with the **Phy command** (set on the [Review](Review-Tab#review) tab). Once the sort is curated in phy (the green state of [What phy changed](#what-phy-changed)) the button is green and reads **Open in phy (curated)**, with the save time in its tooltip |
 
 ## Watching background runs
 
@@ -323,14 +322,19 @@ those clusters is therefore the ids in `cluster_info.tsv` beyond the sorter's
 ## Things to know
 
 - **Channel mapping.** The probe's `chanMap` values are `.bin` rows
-  (positions), not hardware channel numbers. They agree when the channel
-  numbers have no gaps; when channels were disabled at acquisition, the probe
-  map must allow for the gap
+  (positions). For a full recording they equal the hardware channel numbers.
+  When channels were disabled at acquisition, the sites are matched to the
+  recorded channels by hardware number and the sites not recorded are left
+  out, as excluded channels are: for sorting, the Artifacts tab, the Local
+  reference window and the analysis
   ([Python drivers](https://github.com/dstolz/ephys_analysis/blob/main/documentation/python-drivers.md#channel-numbering-caveat)).
 - **Artifact scan before launch.** With automatic artifact detection on, each
   dataset's scan runs **in MATLAB, synchronously**, before Python is launched,
-  even for a background run (and is cached afterwards). Running the
-  `artifacts` step first fills the cache.
+  even for a background run (and is cached afterwards). With the
+  `artifacts` step in the same Run and background execution, the two steps
+  go dataset by dataset, so the first dataset sorts while the next
+  datasets' artifacts are found; with **Parallel** ticked, each `.bin` is
+  written on the process pool while the next dataset's artifacts are found.
 - **Disk space.** `<Name>.bin` is as large as the recording, and Kilosort4
   leaves its own filtered copy (`temp_wh.dat`). The sorted units need neither;
   the [Clean up](Clean-Up-Tab#clean-up) tab removes them. To keep the `.bin` out of the

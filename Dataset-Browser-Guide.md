@@ -23,7 +23,10 @@ has the details of every control.
 - [The window](#the-window)
 - [A typical session](#a-typical-session)
 - [Pick recordings by tag](#pick-recordings-by-tag)
+- [Record values on recordings](#record-values-on-recordings)
+- [Faster changes: the Cache menu](#faster-changes-the-cache-menu)
 - [Common tasks](#common-tasks)
+- [The lab database](#the-lab-database)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Next](#next)
 
@@ -40,6 +43,9 @@ has the details of every control.
   over each group of trials.
 - **Remembers** each recording's part, so ticking one more recording computes
   only that one, and the result is there again the next time you open it.
+- **Keeps the recordings it read in memory**, so trying hits, then misses,
+  or another time window, does not read the files again: only the first
+  **Compute** waits for the disk.
 - **Hands the result to a script** of yours, or to one of the scripts that
   come with it: a summary plot, FieldTrip, Chronux, neuroGLM, the mTRF
   toolbox, or a current source density estimate.
@@ -59,6 +65,9 @@ DatasetBrowser("D:\EPHYS")      % your project folder
 `DatasetBrowser` alone opens the project you used last, with your last
 ticks, settings and result.
 
+A small start-up window shows while it opens. It stays in front of your
+other windows, and it says whether a newer version is on GitHub.
+
 ## The window
 
 - **Top row:** the project folder (**Project root**), the dataset name
@@ -74,7 +83,8 @@ ticks, settings and result.
 - **Right:** the settings, in tabs:
   - **Data**: what to measure: sorted `units`, `detected` spikes, or a
     signal (`LFP`, `MUA`, `SPIKE`, `AUX`). Tick several to get one result
-    for each.
+    for each. **Downsample...**, at the end of the row, sets a lower rate
+    for each signal. The button turns amber while a rate is set.
   - **Event**: the event to align to and the window around it, as in the
     analysis app's Alignment tab. **Epoch Diagram** draws how the epochs are
     cut on one recording.
@@ -82,9 +92,13 @@ ticks, settings and result.
     (by `Depth`, say). **Epochs per group** counts them.
   - **Channels**: which shanks or channels to keep, picked on the probe.
   - **Measure**: firing rate, count or auROC, the bin size, and an optional
-    normalization against the baseline.
+    normalization against the baseline. For sorted `units`, **Unit
+    classes** picks which units count: tick **su** for single units only.
+    With no box ticked, every unit counts.
 - **Bottom:** **Compute**, **Details...**, the post-processing script, and a
   progress bar with **Cancel**.
+- **Cache** menu: what the browser keeps between computes (see
+  [Faster changes: the Cache menu](#faster-changes-the-cache-menu)).
 - **Help → Keyboard shortcuts and right-click menus** lists the keys and what
   the right-click menu of the table does.
 
@@ -113,13 +127,21 @@ ticks, settings and result.
 ## Pick recordings by tag
 
 The browser is where [tags](Pipeline-App-Guide#tag-your-datasets) pay
-off most. Tag your recordings in the pipeline app (by area, cohort,
-condition, training stage), and here a group is one filter away:
+off most. Tag your recordings (by area, cohort, condition, training stage)
+in the pipeline app or right here, and a group is one filter away:
 
 - **Tags** *any of* `ofc`, `acx` keeps the recordings with either tag;
   *all of* `ofc`, `cohort-3` keeps those with both.
 - **not** `pilot`, `exclude` leaves out every recording with either tag.
 - **Tick shown only** ticks exactly what the filter shows.
+
+**Tag recordings here.** Click a recording's **Tags** cell to change its
+tags: pick from the tags in use or type new ones, then **OK**. To tag several
+at once, select their rows (Shift+click, Ctrl+click) or tick them, right-click
+the table and choose **Edit tags...** (the selected rows) or **Edit tags
+(ticked)...**, then **Add to all** or **Remove from all**. The tags are saved
+in each recording's manifest, so the pipeline app and the analysis app see
+them too. After the next **Scan**, a recording you retagged is computed again.
 
 The result is named after the filter's tags (`ofc_StimOnset_Hit_FiringRate`),
 and every row of it carries its recording's tags (the Tags column), so a
@@ -127,17 +149,89 @@ script can split or check the result by tag. The browser reopens with the
 same filter, so the same group can be computed again later: press **Tick
 shown only** and **Compute** to take in the recordings tagged since.
 
+## Record values on recordings
+
+[Variables](Pipeline-App-Guide#record-values-on-your-datasets) are values
+you record on a recording: a probe depth, a dose, a cohort number. Click a
+recording's **Variables** cell, or select (or tick) rows, right-click the
+table and choose **Edit variables...** (**Edit variables (ticked)...**). The
+window has a row per recording and a column per variable: **New variable**,
+type its label (the name tables use is suggested), then each recording's
+value, and **OK**. Only the latest value is kept; the manifest viewer
+(right-click, **Open manifest viewer**) shows when each one changed. Every
+row of a result carries its recording's values, one column each
+(`var_probeDepth`), so a script can sort or split the result by them.
+
+## Faster changes: the Cache menu
+
+The first **Compute** reads each recording from disk, which is the slow part
+on a network drive. After that, the browser keeps what it read in memory: a
+new event, time window, trial choice (Hit, then Miss), grouping or bin size is
+computed without reading the files again. Settings you computed before come
+back at once, with nothing computed at all.
+
+Everything is on when you start; turn things off in the **Cache** menu when
+you need to:
+
+- **Reuse computed results**: off makes every **Compute** start from scratch.
+- **Keep results of earlier settings**: going back to settings you used
+  before (up to 5) is instant.
+- **Save computed results in the result file**: off keeps the result file
+  small; the browser then computes again after a restart.
+- **Keep loaded spike data in memory** and **Keep loaded signals in memory**:
+  which data stay. Signals are large; turn them off if memory runs short.
+- **Memory for loaded data**: the most memory they may take. When it is full,
+  the recordings you used least recently are let go.
+- **Keep data loaded by Compute**, **by Raw Data** and **by scripts**: which
+  buttons keep what they read. **Raw Data** is off at first, because its
+  data are kept in `B.Sessions` already.
+- **Compute here while the data fit**: with **Workers** set, reads the
+  recordings in this MATLAB, so they stay in memory for the next **Compute**.
+- **Clear loaded data** gives the memory back now. Closing the window does too.
+- **Forget all computed results** makes the next **Compute** start from
+  scratch.
+
+The grayed line in the menu shows how much memory the loaded data take now.
+**Scan** keeps them for the recordings whose files did not change.
+
 ## Common tasks
 
 | ...do this | Do this |
 | --- | --- |
 | compare the same measure across two definitions of the event or trials | keep each as an **Event & trial definition** (**+**), then switch between them in one click |
+| keep only single units, not multiunits | tick **units** in **Data**, then on **Measure** tick **su** under **Unit classes** (and leave **mua** unticked) before **Compute** |
 | look at single trials, not just the averages | tick **Keep single trials, not just averages** before **Compute** |
-| get the whole recording, not cut around events (for a model or a toolbox) | **Load whole recordings** (or **Load trials only** for the behavior alone) |
+| get the whole recording, not cut around events (for a model or a toolbox) | **Raw Data** (or **Trials Only** for the behavior alone) |
+| use less memory, or work at a lower rate (an LFP at 250 Hz, say) | **Downsample...** beside **Data**: type a rate for each signal (blank keeps the rate on file), **OK**. The signal is filtered first, so nothing aliases. The window shows the band that passes unchanged (up to 0.38 × the new rate) |
 | hand the data to FieldTrip, Chronux, neuroGLM, the mTRF toolbox or a CSD estimate | pick that script in the **Post-processing script** list and **Run now** |
 | run the same computation without the window | **File → Export compute script...** |
-| compute faster | set **Workers** to compute several recordings at once (needs the Parallel Computing Toolbox and memory for one recording per worker) |
-| start a recording again from scratch | right-click the table: **Forget cached (ticked)** |
+| compute faster | set **Workers** to compute several recordings at once (needs the Parallel Computing Toolbox and memory for one recording per worker); after the first **Compute**, the [Cache menu](#faster-changes-the-cache-menu) keeps the recordings in memory |
+| free memory | **Cache → Clear loaded data**, or a smaller **Cache → Memory for loaded data** |
+| start a recording again from scratch | right-click the table: **Forget cached (ticked)** (all recordings: **Cache → Forget all computed results**) |
+| tag the recordings you picked (`cohort-3`) | tick them, right-click the table: **Edit tags (ticked)...**, type the tag, **Add to all**, **OK** |
+| see how a recording was processed (its manifest) | click its row, then right-click the table: **Open manifest viewer** (or **File → Open manifest viewer**) |
+
+## The lab database
+
+If your lab uses its database, the app can record there what it does. It is
+optional, and the app works the same without it.
+
+- **Set it up once:** **File → Database...**. Tick the box, type the server
+  and your login, click **Set password...**, then **Test connection**.
+- **Its state**, in the Database window, is **connected**, **offline**
+  (the server did not answer; keep working) or **attention** (something on
+  this computer needs fixing; point at the lamp to see what).
+- **Find recordings:** **File → Open from database...**. Type a subject,
+  pick a project or days, **Search**, select the sessions and **Open**: the
+  folder that holds their outputs becomes the root, it is scanned, and
+  those recordings are ticked.
+- **Records wait for you** when the lamp says **· N need you**: open the
+  Database window and read the outbox. A folder whose subject the database
+  does not have asks for it in a small window: create the subject, or pick
+  the right one (the folder name may be misspelled; the folder is not
+  renamed).
+
+See [Lab database](Lab-Database) for the details.
 
 ## When something goes wrong
 
@@ -154,6 +248,8 @@ shown only** and **Compute** to take in the recordings tagged since.
   status line at the bottom says why.
 - **A script fails.** The status line names the script and the line; the
   result is kept, so fix the script and press **Run now** again.
+- **MATLAB runs out of memory.** Turn off **Cache → Keep loaded signals in
+  memory**, or pick a smaller **Cache → Memory for loaded data**.
 - More: [Errors and warnings](Dataset-Browser#errors-and-warnings).
 
 ![The Details window after a Compute: a row per recording and kind of data, with its status](images/dataset-browser-details.png)

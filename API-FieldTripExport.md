@@ -45,11 +45,9 @@ trials = ft_redefinetrial(cfg, G{1});
 | Call | Returns |
 | --- | --- |
 | `F = epochMatrixFieldTrip(R, Class=)` | the epochs of a signal result computed with `keepEpochs=true` (`FieldTripExport.epochs`), or of a spikes result (`FieldTripExport.spikeTrials`); `F{k}` is dataset `k`'s, with a `trialinfo` of `[group trial]` |
-| `F = sessionDataFieldTrip(D, Window=, Align="TrialOnset", Class=)` | whole sessions (`B.Sessions` after **Load whole sessions**): a signal as `FieldTripExport.continuous` with the kept trials' `trl` in `cfg.trl`, spikes as `FieldTripExport.spikeTimes`; every digital pulse as an `event` |
+| `F = sessionDataFieldTrip(D, Window=, Align="TrialOnset", Class=)` | whole sessions (`B.Sessions` after **Raw Data**): a signal as `FieldTripExport.continuous` with the kept trials' `trl` in `cfg.trl`, spikes as `FieldTripExport.spikeTimes`; every digital pulse as an `event` |
 
-The bundled browser script `S_DatasetBrowserToFieldTrip.m` does both, for a signal or for spikes, as a post-processing script of the browser.
-
-Tested by [`test_FieldTripExport.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_FieldTripExport.m) (structure shapes, event samples at the recording and a derived rate, artifact rows, the general builders, and `validate` as a no-op without FieldTrip) and, for the browser's side, [`test_DatasetBrowser.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_DatasetBrowser.m).
+Both keep the dataset in `cfg`, with its recorded variables (`cfg.variables.probeDepth`). The bundled browser script `S_DatasetBrowserToFieldTrip.m` does both, for a signal or for spikes, as a post-processing script of the browser.
 
 ## Reference
 

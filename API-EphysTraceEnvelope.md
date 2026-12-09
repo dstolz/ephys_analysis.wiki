@@ -6,7 +6,7 @@ env.start();                         % build it in the background
 [mn, mx] = env.read(level, k0, n, cols);
 ```
 
-**Source:** [`pipeline/EphysTraceEnvelope.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceEnvelope.m). Tested by [`test_EphysTraceViewer.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysTraceViewer.m) (every level equal to the full-rate min / max block by block, stale and removed caches, builds on a thread, on a timer and canceled).
+**Source:** [`pipeline/EphysTraceEnvelope.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/EphysTraceEnvelope.m)
 
 ## Reference
 
@@ -22,6 +22,7 @@ env.start();                         % build it in the background
 - [Non-public methods](#non-public-methods)
 - [Method details](#method-details)
   - [EphysTraceEnvelope.EphysTraceEnvelope](#ephystraceenvelopeephystraceenvelope)
+  - [EphysTraceEnvelope.blocksFor](#ephystraceenvelopeblocksfor)
   - [EphysTraceEnvelope.blockSizes](#ephystraceenvelopeblocksizes)
   - [EphysTraceEnvelope.build](#ephystraceenvelopebuild)
   - [EphysTraceEnvelope.cancel](#ephystraceenvelopecancel)
@@ -62,6 +63,7 @@ env.start();                         % build it in the background
 | `MaxBaseValues` | = `2^24` | Constant | level 1 holds at most these blocks x channels |
 | `FullReadValues` | = `2^27` | Constant | the widest full-rate read (EphysTraceViewer.MaxReadSamples) |
 | `PlotPixels` | = `4096` | Constant | columns of the widest plot level 1 serves |
+| `StripBlocks` | = `16384` | Constant | blocks of the one level of the ICA components' envelope (blocksFor) |
 | `UseThreads` | `(1,1) logical` = `true` | Access=private |  |
 | `Header` | `uint8` = `uint8.empty(1, 0)` | Access=private | the file's header bytes (a build) |
 | `DataStart` | `(1,1) double` = `0` | Access=private | bytes before level 1 |
@@ -97,6 +99,7 @@ env.start();                         % build it in the background
 
 | Method | Description |
 | --- | --- |
+| [`blocks = blocksFor(src)`](#ephystraceenvelopeblocksfor) | The samples per block of SRC's envelope when none are given: the constructor's default. |
 | [`blocks = blockSizes(nSamples, nChannels)`](#ephystraceenvelopeblocksizes) | Samples per block of each level for a source of NSAMPLES rows of NCHANNELS. |
 | [`file = fileFor(src)`](#ephystraceenvelopefilefor) | The cache file of SRC's envelope. |
 | [`[MN, MX] = reduceSpan(src, a, z, blocks, pieceValues)`](#ephystraceenvelopereducespan) | Rows [A, Z) of SRC as the min / max of every block of each level. |
@@ -175,15 +178,19 @@ Source: [pipeline/EphysTraceEnvelope.m](https://github.com/dstolz/ephys_analysis
   level 1 would hold more than 2^24 blocks x channels (128 MB), finer
   when it would have fewer than 2048 blocks (a short source). A view
   is drawn from the coarsest level whose blocks are no longer than the
-  samples of one pixel column (levelFor).
+  samples of one pixel column (levelFor). The ICA components' activity
+  (EphysTraceSource.components), drawn only on the overview strip, has
+  one level of about StripBlocks (16384) blocks instead (blocksFor).
 
   The cache file
   --------------
   One per source (fileFor), next to the dataset's other outputs:
   <outputFolder>/<Name>_envelope_<what>.dat, <what> "recording" (as
   stored), "recording_car" / "recording_cmr" (with the dataset's
-  common reference, as every step reads it), "bin" (the Sorting .bin)
-  or the signal's type (LFP, MUA, SPIKE, AUX). Its JSON header holds the
+  common reference, as every step reads it), "bin" (the Sorting .bin),
+  the signal's type (LFP, MUA, SPIKE, AUX) or "components" (the ICA
+  components' activity, EphysTraceSource.components; its fingerprint
+  holds the model's key, so another model writes over it). Its JSON header holds the
   Fingerprint: the source's stamp (its files with their sizes and
   modified times, rows, channels, rate, the reference subtracted and
   its channels, the .bin's scale) and the block sizes. A file whose
@@ -209,7 +216,9 @@ Source: [pipeline/EphysTraceEnvelope.m](https://github.com/dstolz/ephys_analysis
   blocking. isReady() looks at the cache file and the .bin or extract
   file again (at most once a second): the cache file removed (Clean
   up's "envelope" kind) or the source written again since, the
-  envelope is "stale" and the viewer makes a new one.
+  envelope is "stale" and the viewer makes a new one. The recording's
+  files and the ICA model are not looked at again (a new model is a
+  new source, with another key).
 
   See also EphysTraceViewer, EphysTraceSource.stamp, backgroundPool.
 
@@ -217,9 +226,33 @@ Constructor:
   The envelope of SRC: State "ready" when its cache file holds it.
     Options: File (default fileFor(SRC)); Blocks, the samples
     per block of each level, B * Factor.^(0:L-1) for a whole B
-    (default blockSizes); UseThreads (default true: the
+    (default blocksFor(SRC)); UseThreads (default true: the
     recording and the .bin are built on backgroundPool; false:
     on a timer, as a signal is).
+```
+
+</details>
+
+##### EphysTraceEnvelope.blocksFor
+
+```matlab
+blocks = blocksFor(src)
+```
+
+The samples per block of SRC's envelope when none are given: the constructor's default.
+
+<details><summary>Help text</summary>
+
+```text
+  blockSizes for every kind but "components" (the ICA
+  components' activity, EphysTraceSource.components), which
+  only the overview strip draws and Go to peak searches: one
+  level of floor(NumSamples / StripBlocks) samples a block
+  (about 16384 blocks, a sample a block for a recording
+  shorter than that), never fewer blocks than the coarsest
+  level of blockSizes has, so its file stays a few MB. The
+  app and the precompute (SessionPrecompute) both take it, so
+  either one's file serves the other.
 ```
 
 </details>
@@ -299,7 +332,9 @@ True when the cache file holds this envelope (State "ready").
   Looked at again at most once a second: the cache file removed
   (by Clean up, say), or the .bin or extract file read written
   again since the envelope was made, it is out of date (State
-  "stale").
+  "stale"). The recording's files are not looked at (the
+  recording and the ICA components: a recording is not written
+  again, and it may be many files).
 ```
 
 </details>

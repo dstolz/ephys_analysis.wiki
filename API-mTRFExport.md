@@ -1,4 +1,4 @@
-`mTRFExport` is a static class of packaging functions that prepare this pipeline's signals and stimuli for the [mTRF-Toolbox](https://github.com/mickcrosse/mTRF-Toolbox), which fits linear encoding and decoding models (a temporal response function) by ridge regression over time-lagged copies of its input. It resamples a signal, makes stimulus features from digital-line pulses or an AUX channel's envelope, cuts trials or artifact-free stretches, and checks the stimulus and response pair (`package`); nothing here reads a recording or calls the toolbox. It is a connector of the [dataset browser](API-DatasetBrowser): `sessionDataMTRF` and `epochMatrixMTRF` build the packages from its whole sessions and its epochs. See [mTRF connector](mTRF-Connector).
+`mTRFExport` is a static class of packaging functions that prepare this pipeline's signals and stimuli for the [mTRF-Toolbox](https://github.com/mickcrosse/mTRF-Toolbox), which fits linear encoding and decoding models (a temporal response function) by ridge regression over time-lagged copies of its input. It resamples a signal, makes stimulus features from digital-line pulses or an AUX channel's envelope, cuts trials or artifact-free stretches, checks the stimulus and response pair (`package`), and makes cross-validation folds of consecutive trials that keep overlapping trials together (`folds`); nothing here reads a recording or calls the toolbox. It is a connector of the [dataset browser](API-DatasetBrowser): `sessionDataMTRF` builds the packages from its whole sessions (`B.Sessions`, from **Raw Data**) and `epochMatrixMTRF` from its single epochs. See [mTRF connector](mTRF-Connector).
 
 ```matlab
 M = sessionDataMTRF(B.Sessions, Stimulus="Stim", Fs=128);        % one package per dataset: stim, resp, fs
@@ -427,6 +427,7 @@ A signal at another rate, t = 0 kept on the first sample.
   sample) and the extra output cut away, so a constant stays
   constant to its ends. Y is double, row j at (j-1)/FS,
   ceil(nSamples*p/q) rows. FsOut = FsIn returns X as double.
+  It is resampleSignal on double(X).
 ```
 
 </details>

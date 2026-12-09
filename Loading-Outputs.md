@@ -11,6 +11,8 @@ out = DatasetOutputs("D:\EPHYS\out\SUBJ-ID-1255_260908_103949");   % or from a f
 
 - [What it finds](#what-it-finds)
 - [Loading](#loading)
+  - [Tags and variables](#tags-and-variables)
+  - [Signals at a lower rate, or filtered](#signals-at-a-lower-rate-or-filtered)
   - [Sorted units and their quality](#sorted-units-and-their-quality)
 - [All units in one table](#all-units-in-one-table)
 - [Trial-aligned analysis](#trial-aligned-analysis)
@@ -39,6 +41,10 @@ out = DatasetOutputs("D:\EPHYS\out\SUBJ-ID-1255_260908_103949");   % or from a f
 
 The sort folder is the one associated with the dataset (the run folder of the config's sorter in its output folder, `kilosort4/` or `si_<sorter>/`, or a folder chosen with **Use folder...** on the [Sorting tab](Sorting-Tab#sorted-output) or **Use this sort** on the [Review tab](Review-Tab)). When that folder holds no sort (or there is no dataset behind `out`), the manifest's `sorting` folder is used, else a `kilosort4/` layout found under the search folders. Files whose provenance names another dataset are ignored (`out.Foreign` lists them), so `rec1` and `rec1_b` in one folder do not mix; built from a dataset, a file whose recorded source folder is another recording's is ignored too, so two recordings with one name in different subject folders keep their own files. When a kind has several files, the newest wins (`out.Candidates` lists them all). Partial files (`~*`) are skipped.
 
+The manifest holds the dataset's tags and variables, and it lives beside the recording, while the outputs are often under an output root. So `refresh()` also looks for `<Name>_manifest.json` in the recording folder that the found files' provenance names (`sourceFolder`), and a folder of outputs opened alone still has its tags and variables, as long as that recording folder is on this machine. A copy of the manifest among the outputs counts too; the newer file wins.
+
+With the optional [lab database](Lab-Database) on, a kind the roots hold nothing of, but which the manifest records as written, is also looked for in the folders the database names for the dataset's session (where the pipeline's output transfer copied or moved it). `pathSource` is then `"database"`, and `out.databaseFiles()` lists what was found this way. A file found in the roots always wins, and the database is asked at most once per `refresh()`, for 2 s at most.
+
 Telling the files apart means opening each one, which over a network share costs a few tenths of a second a file. A `-v7.3` file is read for its variable names only, and what is learned about a file is kept on this machine (`OutputFileIndex`, under its path, size and modification time), so the first scan of a share is the slow one and later scans, in any MATLAB session, open only new or changed files. The index is `%LOCALAPPDATA%\ephys_analysis\output_index.mat`, or the file the environment variable `EPHYS_OUTPUT_INDEX_FILE` names; deleting it costs only the next scan's time.
 
 ```matlab
@@ -66,15 +72,43 @@ M   = out.Manifest;          % the manifest, with M.processing: how each output 
 sp = out.load("spikes", "detected");   % only these variables
 ```
 
-Reading a property loads from disk each time. `DatasetOutputs(..., CacheData=true)` keeps what it loaded; `clearCache()` frees it. A missing file raises `DatasetOutputs:Missing`, and the message names the folders searched.
+Reading a property loads from disk each time. `DatasetOutputs(..., CacheData=true)` keeps what it loaded; `clearCache()` frees it all, `clearCache("manifest")` (any list of kinds: `"LFP"`, `"spikes"`, `"sorting"`, ...) only those, and `cacheBytes()` says how much it holds. A missing file raises `DatasetOutputs:Missing`, and the message names the folders searched.
 
 **Pinning.** Assigning a path property pins it; assigning `""` returns to discovery:
 
 ```matlab
 out.NWBFile    = "E:\shared\subj1_v2.nwb";
 out.SortingDir = "E:\curated\SUBJ-ID-1255_260908_103949";
-out.pathSource("nwb")     % "manual" | "discovered" | "dataset" | "manifest" | ""
+out.pathSource("nwb")     % "manual" | "discovered" | "dataset" | "manifest" | "database" | ""
 ```
+
+**What was read.** `out.Reads` lists every file a load read since `out.clearReads()` (path, size and time as first read; the manifest left out), cached reads included. The analysis runner clears it at each run and, with the lab database on, records it as the run's inputs.
+
+### Tags and variables
+
+Each output file carries the dataset's tags and [variables](Working-with-Datasets#dataset-variables) as they were when it was written: the `.mat` files of the Signals, Spikes and Behavior steps in their `conversion` struct, the NWB file in its notes. The manifest has the current ones; `outputTags` and `outputVariables` (in `analysis/`) read them from it without loading anything else:
+
+```matlab
+S    = out.load("spikes", "conversion");
+S.conversion.tags                          % cellstr, as when the file was written
+S.conversion.variables                     % struct of values: probeDepth = 1200
+S.conversion.variableInfo                  % table: Name, Label, Value, Units, Description, Created, Updated
+tags = outputTags(out);                    % the manifest's tags now
+vars = outputVariables(out);               % the manifest's variables now
+DatasetVariables.values(vars)              % their values alone
+```
+
+### Signals at a lower rate, or filtered
+
+`resampled` and `prepared` give a signal's columns as the analysis app reads them, over the whole recording, before any epoch is cut. `resampled` brings them to a lower rate, low-pass filtered first so nothing folds back (`resampleSignal`); `prepared` also filters them with a [`SignalFilter`](API-SignalFilter), one filter or a chain applied in order:
+
+```matlab
+[Y, fs] = out.resampled("LFP", 250, 1:4);                      % columns 1-4 at 250 Hz
+theta   = SignalFilter.preset("theta");                        % 4-8 Hz band-pass, Butterworth order 4, zero-phase
+[Yt, fs] = out.prepared("LFP", 1:4, Rate=250, Filter=theta);   % at 250 Hz, then filtered
+```
+
+A rate at or above the one on file leaves the columns as they are. With `CacheData`, each column is kept once made (the filtered ones for the last 6 filter chains), so asking again costs nothing. A filter that cannot run at that rate (a cutoff at or above its Nyquist frequency) raises `SignalFilter:Unusable`. `SignalFilter.presets()` lists the EEG bands and line-noise notches, and `SignalFilter.saved()` the filters you saved in the apps.
 
 ### Sorted units and their quality
 
@@ -184,7 +218,8 @@ For PSTHs, rasters, evoked potentials, tuning curves and reports over many datas
 
 ```matlab
 P = EphysProject("D:\EPHYS");  P.refresh();
-for d = P.Datasets
+sel = P.Datasets(TagSet.matches({P.Datasets.Tags}, "ofc", "any"));   % only the datasets tagged ofc
+for d = sel
     o = d.outputs();
     if ~o.has("sorting") || ~o.has("behavior"); continue; end
     U   = o.Units;
@@ -197,7 +232,7 @@ end
 
 ## Copying what the analysis needs
 
-`analysisFiles` lists the files [`EphysAnalysisApp`](Analysis-App) needs to analyze a dataset, so that a copy of just those runs the analysis on another machine (the pipeline app's **Copy files for the analysis app** uses it, [App overview](App-Overview#copying-files-for-the-analysis-app)):
+`analysisFiles` lists the files the [analysis app](Analysis-App) (`EphysFigGenApp`) needs to analyze a dataset, so that a copy of just those runs the analysis on another machine (the pipeline app's **Copy files for the analysis app** uses it, [App overview](App-Overview#copying-files-for-the-analysis-app)):
 
 ```matlab
 [T, notes] = out.analysisFiles(Signals=["LFP" "MUA"], Sorting="essential", SortedData=false);
@@ -217,7 +252,7 @@ p   = S.conversion.provenance;                   % version, commit, dirty, matla
 cfg = EphysPipelineConfig.fromStruct(p.config);  % the config of the run that wrote it
 ```
 
-`p.config` is empty, and `p.runId` is `""`, for a file written by a direct call such as `ds.toMat(...)`. Each pipeline run also leaves a run record, `pipeline_runs/<runId>_<name>.json`, under the output root (else the project root). The manifest's `processing` block says how each output was made, with every option the writer ran with: `out.Manifest.processing.signals.options`, `.spikes`, `.bin`, `.sorting`, `.behavior` and `.nwb` ([Dataset manifest](File-Formats#dataset-manifest)).
+`p.config` is empty, and `p.runId` is `""`, for a file written by a direct call such as `ds.toMat(...)`. Each pipeline run also leaves a run record, `pipeline_runs/<runId>_<name>.json`, under the output root (else the project root). The manifest's `processing` block says how each output was made, with every option the writer ran with: `out.Manifest.processing.signals.options`, `.spikes`, `.artifacts`, `.bin`, `.sorting`, `.behavior` and `.nwb` ([Dataset manifest](File-Formats#dataset-manifest)).
 
 ## Loading files directly
 
@@ -233,7 +268,8 @@ Every file's variables are listed in [Output files](Output-Files) and [File form
 
 ## Related
 
-- [API: DatasetOutputs](API-DatasetOutputs) — every property, option and error.
+- [API: DatasetOutputs](API-DatasetOutputs) — every property, option and error; [API: SignalFilter](API-SignalFilter) — filters, presets and your saved filters.
+- [Working with datasets](Working-with-Datasets#tags) — setting the tags and variables the outputs carry.
 - [Analysis toolbox exports](Analysis-Toolbox-Exports) — handing data to Chronux, FieldTrip, kCSD and the other toolboxes, and the NWB file.
 - [Dataset browser scripting](Dataset-Browser-Scripting) — single epochs and whole sessions across many datasets.
 - [Analysis scripting](Analysis-Scripting) — quick-look figures and reports from these outputs.

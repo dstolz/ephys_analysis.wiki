@@ -1,6 +1,6 @@
-`EphysAnalysisRunner` is a `handle` class that runs an [`EphysAnalysisConfig`](API-EphysAnalysisConfig): it finds the config's datasets, and for every enabled figure on every dataset computes the result, draws it page by page, exports the figure files and builds the report; then it draws the session figures across the datasets. It has no GUI: [`EphysAnalysisApp`](API-EphysAnalysisApp) drives one for its previews and runs, and [`EphysAnalysisScript`](API-EphysAnalysisScript) writes out the same steps as a script.
+`EphysAnalysisRunner` is a `handle` class that runs an [`EphysAnalysisConfig`](API-EphysAnalysisConfig): it finds the config's datasets, and for every enabled figure on every dataset computes the result, draws it page by page, exports the figure files and builds the report; then it draws the session figures across the datasets. It has no GUI: the analysis app, [`EphysFigGenApp`](API-EphysFigGenApp), drives one for its previews and runs, and [`EphysAnalysisScript`](API-EphysAnalysisScript) writes out the same steps as a script.
 
-Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m). How to use it from a script is on [Analysis scripting](Analysis-Scripting).
+Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m). How to use it from a script is on [Analysis scripting](Analysis-Scripting#runner).
 
 <!-- toc -->
 **Contents**
@@ -24,7 +24,7 @@ disp(r.plan());          % dataset x figure, and why a figure is skipped
 R = r.run();             % compute, render, export, report
 ```
 
-`datasets()` resolves `Config.Source`: in `"project"` mode an [`EphysProject`](API-EphysProject) over `Root` (with `OutputRoot`, `NamePattern` and the dataset selection), in `"folders"` mode the listed output folders. Each dataset becomes a [`DatasetOutputs`](API-DatasetOutputs) with `CacheData=true`, so a dataset's files are read once per run. `SearchDirs` are further folders to look for a dataset's outputs in.
+`datasets()` resolves `Config.Source`: in `"project"` mode an [`EphysProject`](API-EphysProject) over `Root` (with `OutputRoot`, `NamePattern` and the dataset selection), in `"folders"` mode the listed output folders. Each dataset becomes a [`DatasetOutputs`](API-DatasetOutputs) with `CacheData=true`, so a dataset's files are read once per run. `SearchDirs` are further folders to look for a dataset's outputs in. Every figure reads its signals at the rates `Source.Downsample` sets and through the filters `Source.SignalFilter` sets.
 
 ## Properties
 
@@ -34,13 +34,15 @@ R = r.run();             % compute, render, export, report
 | `ProgressFcn` | public | `ProgressFcn(fraction, message)`, called before each dataset, figure and figure observation |
 | `PollFcn` | public | called at `computeFigure`'s checkpoints, so a caller (the app's preview) can cancel a long compute |
 | `LogFcn` | public | `LogFcn(message)` per line; the default prints, `[]` is quiet |
-| `Workers` | public | process workers that draw and write the pages (0 = every page in this MATLAB) |
+| `Workers` | public | process workers that draw and write the pages (0, the default = every page in this MATLAB; Parallel Computing Toolbox) |
+| `SearchDirs` | public | further folders each dataset's outputs are searched in; set before `datasets()` |
 | `Outputs`, `Keys`, `Names` | read-only | one `DatasetOutputs` per dataset, its key (root-relative, or the folder) and name |
-| `Sources` | read-only | the [`loadAnalysisSource`](API-Analysis-Functions#loadanalysissource) struct of each dataset, filled as datasets are used |
+| `Sources` | read-only | the [`loadAnalysisSource`](API-Analysis-Functions#loadanalysissource) struct of each dataset, by key, filled as datasets are used |
 | `Project` | read-only | the `EphysProject` in project mode |
-| `Results` | read-only | the last run: `Dataset`, `Plot` (the figure's id), `Kind`, `Source`, `Status` (`done` \| `skipped` \| `error` \| `canceled`), `Message`, `Files`, `Seconds` |
+| `Results` | read-only | the last run: `Dataset`, `Plot` (the figure's id), `Kind`, `Status` (`done` \| `skipped` \| `error` \| `canceled`), `Message`, `Files`, `Seconds` |
 | `Report`, `ReportFiles` | read-only | the last run's report struct ([`newAnalysisReport`](API-Analysis-Functions#newanalysisreport)) and the files written |
 | `RunRecordFile` | read-only | the run record the last run wrote (`""` = none) |
+| `BatchYLim` | read-only | the y ranges the last run shared across observations (panels with `yLimMode` `"batch"`) |
 | `CancelRequested` | read-only | set by `cancel()` |
 
 ## One figure on one dataset
@@ -66,16 +68,16 @@ and then `writeHtmlReport` / `writePdfReport`. Each page is drawn once: the PDF 
 
 | Call | Does |
 | --- | --- |
-| `T = r.plan(...)` | which figure runs on which dataset, and why one is skipped ([`figureSkipReason`](API-Analysis-Functions#figureskipreason)); reads only the small parts of each dataset |
+| `T = r.plan(Datasets=, Figures=, SessionFigures=)` | which figure runs on which dataset, and why one is skipped ([`figureSkipReason`](API-Analysis-Functions#figureskipreason)); reads only the small parts of each dataset |
 | `T = r.run(Datasets=, Figures=, SessionFigures=, Export=, Report=)` | runs `runDataset` on each dataset, then each session figure over the datasets, and returns (and keeps in `Results`) one row per dataset and figure. `Export` and `Report` default to `Config.Export.Enabled` and `Config.Report.Enabled`. One report over all datasets, or one per dataset with `Report.PerDataset` |
 | `r.cancel()` | stops before the next figure observation: the next `progress` call throws `EphysAnalysisRunner:Canceled` and the remaining rows are `canceled` |
 | `src = r.source(k)` | the analysis source of a dataset (index, key or name), loaded once |
 | `r.index(key)` | a dataset's index from a key, name or index (0 = none) |
 | `r.clearSources()` | forgets the loaded sources, every dataset's cached data and what the preview kept |
 | `r.outputRoot()`, `r.datasetFolder(k)` | the `{OutputRoot}` and `{OutputFolder}` tokens of the export and report folder patterns |
-| `S = r.sessionTable(idx)`, `r.runSessionFigure(id, idx)` | the datasets by date, with their subjects, tags and stars; one session figure across them |
+| `S = r.sessionTable(idx)`, `r.runSessionFigure(id, idx)` | the datasets by date, with their subjects, tags, variables and stars; one session figure across them |
 
-A figure that fails on one dataset is recorded as `error` with its message and the run goes on. The export folder is `Export.Folder` with its tokens filled (`{OutputFolder}`, `{OutputRoot}`, `{Root}`, `{Name}`, `{Date}`); with `Export.Overwrite` off, pages whose files all exist are not written again, nor drawn unless the report needs them. After each dataset its cached data is cleared. Every run that reaches a dataset ends by writing a run record (the config, the code version, the machine and `Results`) to `<report folder>/analysis_runs/<runId>_<name>.json` ([File formats](File-Formats#run-records)), and the reports show the code version.
+A figure that fails on one dataset is recorded as `error` with its message and the run goes on. The export folder is `Export.Folder` with its tokens filled (`{OutputFolder}`, `{OutputRoot}`, `{Root}`, `{Name}`, `{Date}`); with `Export.Overwrite` off, pages whose files all exist are not written again, nor drawn unless the report needs them. After each dataset its cached data is cleared. Every run that reaches a dataset ends by writing a run record (the config, the code version, the machine and `Results`) to `<report folder>/analysis_runs/<runId>_<name>.json` ([File formats](File-Formats#run-records)), and the reports show the code version. With the lab database set up on the computer, the run is also recorded there, with the files it read and wrote.
 
 For one table over every unit of every dataset (PSTHs, response tests, auROC called with one cutoff pooled over the whole family, tuning, quality metrics), pass the config or a runner that has found its datasets to [`populationAnalysis`](API-Analysis-Functions#populationanalysis).
 
@@ -91,7 +93,7 @@ For one table over every unit of every dataset (PSTHs, response tests, auROC cal
 | `EphysAnalysisRunner:FigureSkipped` | `figureCompute` on a figure that cannot be computed for the dataset (its reason is the message) |
 | `EphysAnalysisRunner:Canceled` | the run was canceled |
 
-Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysis/blob/main/analysis/test_EphysAnalysisRunner.m).
+The warning `EphysAnalysisRunner:UnknownDataset` names a key in `Source.Datasets` that the project does not have; it is skipped.
 
 ## Reference
 
@@ -116,6 +118,8 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | `Results` | `table` = `EphysAnalysisRunner.emptyResults()` | SetAccess=protected |  |
 | `Report` | = `[]` | SetAccess=protected |  |
 | `ReportFiles` | `(1,:) string` = `string.empty(1, 0)` | SetAccess=protected |  |
+| `KeptFiles` | `(1,:) string` = `string.empty(1, 0)` | SetAccess=protected | the last run's figure files kept from an earlier run (Export.Overwrite off) |
+| `WrittenFiles` | `(1,:) string` = `string.empty(1, 0)` | SetAccess=protected | the figure files the last run wrote (noteWritten): a page whose file is one of them is not written again |
 | `RunRecordFile` | `(1,1) string` = `""` | SetAccess=protected | the run record the last run wrote ("" = none) |
 | `BatchYLim` | = `struct('figure', cell(1, 0), 'id', cell(1, 0), 'lim', cell(1, 0), 'n', cell(1, 0))` | SetAccess=protected | the last run's shared y ranges |
 | `BatchCache` | = `[]` | Hidden, SetAccess=protected | containers.Map 'k\|figure\|i' -&gt; F: figures computed while measuring, for their pages |
@@ -123,7 +127,8 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | `FigureCache` | = `struct('kind', {}, 'dataset', {}, 'key', {}, 'value', {}, 'bytes', {}, 'from', {})` | Hidden, SetAccess=protected | what the preview's computes found or made (computeFigure Reuse), the most recent first |
 | `PagesSeen` | `(1,1) double` = `0` | Hidden, SetAccess=protected | the pages the run has come to (usePagePool starts the workers at MinPoolPages) |
 | `PoolFailed` | `(1,1) logical` = `false` | Hidden, SetAccess=protected | the workers could not start this run: its pages are drawn here |
-| `PageLooks` | = `[]` | Hidden, SetAccess=protected | the design and plot rules the workers draw in (submitPage; once per run) |
+| `PageLooks` | = `[]` | Hidden, SetAccess=protected | the design and plot rules every page draws in, here or on a worker (holdPageLooks: taken when a run starts) |
+| `StrayFiles` | `(1,:) string` = `string.empty(1, 0)` | Hidden, SetAccess=protected | the files a page wrote before it failed (its report image or PDF page): the figure's row lists them (takeStrayFiles) |
 | `LastFraction` | `(1,1) double` = `0` | Hidden, SetAccess=protected | the fraction last reported (progress) |
 | `BatchCacheMB` | = `512` | Constant, Hidden | the most computed figures batchYLimits keeps for the drawing pass, MB |
 | `FigureCacheMB` | = `256` | Constant, Hidden | the most FigureCache keeps, MB |
@@ -150,10 +155,11 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | [`[res, sessions, spec, Fs] = computeSessionFigure(obj, fig, idx, opts)`](#ephysanalysisrunnercomputesessionfigure) | Compute a session figure for one matched observation across the datasets. |
 | [`f = datasetFolder(obj, k)`](#ephysanalysisrunnerdatasetfolder) | The {OutputFolder} token of dataset K: its output folder. |
 | [`outs = datasets(obj)`](#ephysanalysisrunnerdatasets) | Find the config's datasets: one DatasetOutputs each. |
+| [`back = holdPageLooks(obj)`](#ephysanalysisrunnerholdpagelooks) | Take the user's plot design and remembered plot rules once, for every page drawn until BACK is cleared. |
 | [`k = index(obj, key)`](#ephysanalysisrunnerindex) | Dataset index of a key, a name or an index (0 = none). |
 | [`keepFigureCache(obj, K)`](#ephysanalysisrunnerkeepfigurecache) | Keep what a compute found or made (figureCompute's K) first in FigureCache, the rest after it, up to FigureCacheMB. |
 | [`log(obj, fmt, varargin)`](#ephysanalysisrunnerlog) | Send one formatted line to LogFcn (nothing when LogFcn is []). |
-| [`root = outputRoot(obj)`](#ephysanalysisrunneroutputroot) | The {OutputRoot} token: Source.OutputRoot, else Root, |
+| [`root = outputRoot(obj, cfg)`](#ephysanalysisrunneroutputroot) | The {OutputRoot} token: Source.OutputRoot, else Root, |
 | [`out = pageOutput(obj, job, fraction, message)`](#ephysanalysisrunnerpageoutput) | The result of a page submitPage drew or sent to a worker (drawExportPage's OUT). |
 | [`T = plan(obj, opts)`](#ephysanalysisrunnerplan) | Which figure runs on which dataset, and why one is skipped. |
 | [`progress(obj, fraction, message)`](#ephysanalysisrunnerprogress) | Report progress; throw EphysAnalysisRunner:Canceled after cancel(). |
@@ -161,9 +167,10 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | [`rows = runDataset(obj, k, opts)`](#ephysanalysisrunnerrundataset) | Run the figures on one dataset: compute, render, export, report. |
 | [`rows = runSessionFigure(obj, id, idx, opts)`](#ephysanalysisrunnerrunsessionfigure) | Run one session figure across the datasets: compute, render, export, report, per observation. |
 | [`idx = sessionFigureIndices(obj, spec, idx)`](#ephysanalysisrunnersessionfigureindices) | The datasets a session figure is drawn across: IDX, or its listed keys. |
-| [`[T, sessions, sources] = sessionFigureObservations(obj, fig, idx)`](#ephysanalysisrunnersessionfigureobservations) | A session figure's matched observations over the datasets, with their sessions and sources. |
-| [`S = sessionTable(obj, idx)`](#ephysanalysisrunnersessiontable) | The sessions of some datasets, by date: sessionTable over the runner's datasets. |
-| [`src = source(obj, k)`](#ephysanalysisrunnersource) | The analysis source of dataset K (an index, key or name), loaded once. |
+| [`[T, sessions, sources] = sessionFigureObservations(obj, fig, idx, opts)`](#ephysanalysisrunnersessionfigureobservations) | A session figure's matched observations over the datasets, with their sessions and sources. |
+| [`S = sessionTable(obj, idx, cfg)`](#ephysanalysisrunnersessiontable) | The sessions of some datasets, by date: sessionTable over the runner's datasets. |
+| [`src = source(obj, k, cfg)`](#ephysanalysisrunnersource) | The analysis source of dataset K (an index, key or name), loaded once. |
+| [`[files, stopped] = stopPages(obj, jobs)`](#ephysanalysisrunnerstoppages) | A figure that stops before it is done (an error, cancel()): cancel its pages still on the workers, and list the files its finished pages wrote. |
 | [`job = submitPage(obj, F, spec, onPool, page)`](#ephysanalysisrunnersubmitpage) | Draw one page now, or send it to a process worker (pageOutput collects it). |
 | [`F = takeBatchFigure(obj, k, id, i)`](#ephysanalysisrunnertakebatchfigure) | The figure batchYLimits kept for dataset K, figure ID, observation I (and forget it); [] = none. |
 | [`tf = usePagePool(obj, n)`](#ephysanalysisrunnerusepagepool) | Whether a figure's N pages go to the process workers that draw pages (Workers). |
@@ -174,8 +181,24 @@ Tested by [`test_EphysAnalysisRunner.m`](https://github.com/dstolz/ephys_analysi
 | --- | --- |
 | [`T = emptyResults()`](#ephysanalysisrunneremptyresults) |  |
 | [`ids = idList(sel, all)`](#ephysanalysisrunneridlist) | The ids a Figures= / SessionFigures= option names. |
+| [`m = keptText(n)`](#ephysanalysisrunnerkepttext) | What a Results row's Message adds for N pages whose files were kept ("" for none). |
+| [`m = overlapText(n)`](#ephysanalysisrunneroverlaptext) | What a Results row's Message adds for N pages not written because a file this run wrote is at their path ("" for none). |
 | [`files = reportFiles(cfg, tokens)`](#ephysanalysisrunnerreportfiles) | The report file(s) a run writes, for one dataset's folder tokens. |
+| [`[folders, missing, legacy] = selectedFolders(S)`](#ephysanalysisrunnerselectedfolders) | The output folders a folders-mode Source runs: Folders, or with Selection "list" those Datasets names. |
 | [`f = sessionOutputName(pattern, spec, row, facet, group, i, n)`](#ephysanalysisrunnersessionoutputname) | The file name (no extension) of a session figure's observation. |
+
+#### Non-public methods
+
+| Method | Access | Description |
+| --- | --- | --- |
+| `addFailureEntry(obj, rspec, status, message, label, id)` | Hidden | The report entry of a figure that failed or drew nothing (STATUS, MESSAGE); never throws. |
+| `forgetPageLooks(obj)` | Hidden | Forget the looks holdPageLooks took (the next pages read them anew). |
+| `keepStray(obj, files)` | Hidden | FILES a page wrote before it failed (drawExportPage Partial=: its report image or PDF page threw after exportFigure had written them): this run's (noteWritten), and the figure's row's (takeStrayFiles). |
+| `logQuietly(obj, fmt, varargin)` | Hidden | log, but a LogFcn that throws is the warning EphysAnalysisRunner:LogFcn, never an error. |
+| `noteWritten(obj, files)` | Hidden | Add FILES (figure files this run just wrote) to WrittenFiles, each once (EphysDataset.pathKey). |
+| `L = pageLooksNow()` | Hidden, Static | The user's plot design and remembered plot rules as they are now: what a run's pages are drawn in. |
+| `files = takeStrayFiles(obj)` | Hidden | The files pages that failed wrote since the last call (keepStray), and forget them: for the figure's row. |
+| `tf = writtenByThisRun(obj, files)` | Hidden | Whether any of FILES is one this run wrote (WrittenFiles, compared as paths). |
 
 #### Method details
 
@@ -205,7 +228,7 @@ Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com
 ```text
   r = EphysAnalysisRunner(cfg) finds the config's datasets (an
   EphysProject's recordings, or a list of output folders) and runs its
-  figures over them. It has no GUI: EphysAnalysisApp drives one for its
+  figures over them. It has no GUI: EphysFigGenApp drives one for its
   previews and runs, and EphysAnalysisScript writes out the same steps
   as a script.
 
@@ -236,7 +259,16 @@ Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com
   them), string.empty(1, 0) = none, else the ids (idList).
 
   Properties
-    Config        the EphysAnalysisConfig
+    Config        the EphysAnalysisConfig. run() reads it once, when it
+                  starts, and passes that config down to every step of
+                  the run (runDataset, runSessionFigure, batchYLimits,
+                  source, sessionTable, outputRoot, the report, the run
+                  record and LabCapture.analysisRun: Config=), so Config
+                  may be set while a run goes (EphysFigGenApp's edits, a
+                  ProgressFcn) and the run still draws, writes and
+                  records the config it started with; the new one is
+                  the next run's. Each of those methods called alone
+                  reads Config
     ProgressFcn   ProgressFcn(fraction, message), called before each
                   dataset, figure and observation; FRACTION is how far
                   the whole run is (dataset j of n spans [(j-1)/n,
@@ -258,7 +290,12 @@ Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com
                   Each figure's observations are computed here, in turn;
                   their pages are drawn on the workers meanwhile and
                   put in the report in order (submitPage, pageOutput).
-                  EphysAnalysisApp sets it from its Workers preference
+                  EphysFigGenApp sets it from its Workers preference.
+                  Every page of a run, here or on a worker, is drawn
+                  in the user's plot design and remembered plot rules
+                  as they were when the run started (holdPageLooks):
+                  a design chosen or a look remembered while it goes
+                  is the next run's
     SearchDirs    further folders each dataset's outputs are searched in
                   (DatasetOutputs SearchDirs), e.g. a pipeline's
                   Signals / Spikes OutputDir; set before datasets()
@@ -268,9 +305,26 @@ Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com
     Results       last run: Dataset ("sessions: <label>" for a session
                   figure), Plot (the figure's id), Kind ("figure"),
                   Status (done | skipped | error | canceled), Message,
-                  Files, Seconds
+                  Files (an error or canceled row's: the files its
+                  figure's finished pages wrote, stopPages), Seconds
     Report        the last run's report struct (newAnalysisReport)
-    ReportFiles   the report files the last run wrote
+    ReportFiles   the report files the last run wrote (each one as it is
+                  written: a run that throws lists those written before)
+    KeptFiles     the figure files of the last run's Results that were on
+                  disk already and kept (Export.Overwrite off): listed
+                  in Files, not written by the run, so the lab
+                  database's record does not make them its outputs
+                  (LabCapture.analysisRun: kept_outputs). A file the
+                  run itself wrote is never one of them
+    WrittenFiles  the figure files the last run wrote, as each page's
+                  are taken (also those of a figure that failed or was
+                  canceled part way: stopPages). A page of the run
+                  whose file is one of them (another dataset's or
+                  figure's page at the same path: the file names do not
+                  tell them apart) is not written over, whatever
+                  Export.Overwrite says: its row's Message says so
+                  (overlapText), and the file stays the first page's,
+                  in that page's row
     RunRecordFile the run record the last run wrote: the config, the code
                   version, MATLAB, host, user and the Results rows, in
                   <report folder>/analysis_runs (see run)
@@ -306,7 +360,7 @@ Source: [analysis/@EphysAnalysisRunner/EphysAnalysisRunner.m](https://github.com
   runDataset draws the page (renderFigure dispatches to
   renderProbeFigure), exports it and reports it.
 
-  See also EphysAnalysisConfig, EphysAnalysisScript, EphysAnalysisApp.
+  See also EphysAnalysisConfig, EphysAnalysisScript, EphysFigGenApp.
 
 Constructor:
   Find the config's datasets (Scan=false: later, with datasets()).
@@ -333,6 +387,7 @@ Source: [analysis/@EphysAnalysisRunner/batchYLimits.m](https://github.com/dstolz
 | --- | --- | --- | --- |
 | `Observation` |  | `[]` |  |
 | `Fraction` | `(1,1) double` | `0` |  |
+| `Config` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
@@ -356,6 +411,8 @@ Source: [analysis/@EphysAnalysisRunner/batchYLimits.m](https://github.com/dstolz
   an observation is left out of the range (runDataset reports it).
   A probe figure (SPEC.probe.enabled) gives no row: its panels share y
   across its tiles on its one page (probe.sharedY), not across a run.
+  Config= (default [] = Config) is the config the sources are read with
+  (source: the name pattern); run passes the one it started with.
 
   See also figureYExtents, figureBatchYLim, figureBatchPanels,
   EphysAnalysisRunner.run, EphysAnalysisRunner.runDataset.
@@ -457,6 +514,7 @@ Source: [analysis/@EphysAnalysisRunner/computeFigure.m](https://github.com/dstol
 | --- | --- | --- | --- |
 | `Observation` |  | `[]` |  |
 | `Reuse` | `(1,1) logical` | `false` |  |
+| `CacheOnly` | `(1,1) logical` | `false` |  |
 
 <details><summary>Help text</summary>
 
@@ -477,6 +535,10 @@ Source: [analysis/@EphysAnalysisRunner/computeFigure.m](https://github.com/dstol
   panel. The runner keeps them in FigureCache, the most recently used
   first, up to FigureCacheMB; clearSources (and datasets) forgets them.
   A run does not reuse: each observation's data is its own.
+  CacheOnly=true (with Reuse=true) computes nothing and sets no
+  checkpoint: a step FigureCache lacks throws figureCompute:CacheMiss
+  and FigureCache stays as it was (the app's no-card pass tries it
+  first, and takes the busy path on the error).
 
   See also figureCompute, figureObservations,
   figureSkipReason, renderFigure.
@@ -606,7 +668,15 @@ Source: [analysis/@EphysAnalysisRunner/datasets.m](https://github.com/dstolz/eph
                the output root. Selection "list" keeps the Datasets keys
                (root-relative folders)
     "folders"  DatasetOutputs(folder) for each of Folders; the key is the
-               folder, the name its last part
+               folder, the name its last part. Selection "list" keeps the
+               folders Datasets names (selectedFolders: the app's Run
+               ticks); one it names that is not in Folders is warned
+               about (EphysAnalysisRunner:UnknownDataset). A list that
+               names no folder and holds no absolute path, the Folders
+               all absolute (as the app writes them), is a project's
+               keys saved before folders mode had a selection of its own:
+               every folder is kept, as such a config ran then, with the
+               warning EphysAnalysisRunner:LegacySelection
   Every DatasetOutputs has CacheData=true: a figure's spikes and signals
   are read once per dataset; runDataset clears them afterwards. Each also
   searches r.SearchDirs (a pipeline's step output folders). While
@@ -624,6 +694,32 @@ Source: [analysis/@EphysAnalysisRunner/datasets.m](https://github.com/dstolz/eph
 ```matlab
 T = emptyResults()
 ```
+
+##### EphysAnalysisRunner.holdPageLooks
+
+```matlab
+back = holdPageLooks(obj)
+```
+
+Take the user's plot design and remembered plot rules once, for every page drawn until BACK is cleared.
+
+<details><summary>Help text</summary>
+
+```text
+  BACK = r.holdPageLooks() keeps them in PageLooks
+  (pageLooksNow: PlotDesign.current and the PlotAesthetics
+  preference group), unless they are held already, and
+  returns an onCleanup that forgets them when this call took
+  them ([] otherwise). run() takes them when it starts, so the
+  runDataset and runSessionFigure it calls draw in the run's;
+  called alone, each takes its own. submitPage draws every
+  page in them, in this MATLAB and on the workers alike: a
+  design chosen or a look remembered while the pages are
+  drawn (EphysFigGenApp's window stays usable during a run)
+  is the next run's.
+```
+
+</details>
 
 ##### EphysAnalysisRunner.idList
 
@@ -669,6 +765,27 @@ Keep what a compute found or made (figureCompute's K) first in FigureCache, the 
 
 </details>
 
+##### EphysAnalysisRunner.keptText
+
+```matlab
+m = keptText(n)
+```
+
+What a Results row's Message adds for N pages whose files were kept ("" for none).
+
+<details><summary>Help text</summary>
+
+```text
+  With Export.Overwrite off a page whose files all exist is
+  not written again: its files are listed in the row's Files
+  all the same, and the Message ("<n> observation(s)", "<n>
+  tile(s)") gains "; <N> kept: files on disk from an earlier
+  run, not overwritten (Export.Overwrite off)", so a reader can
+  tell them from the files this run wrote.
+```
+
+</details>
+
 ##### EphysAnalysisRunner.log
 
 ```matlab
@@ -682,7 +799,7 @@ Source: [analysis/@EphysAnalysisRunner/log.m](https://github.com/dstolz/ephys_an
 ##### EphysAnalysisRunner.outputRoot
 
 ```matlab
-root = outputRoot(obj)
+root = outputRoot(obj, cfg)
 ```
 
 The {OutputRoot} token: Source.OutputRoot, else Root,
@@ -691,6 +808,32 @@ The {OutputRoot} token: Source.OutputRoot, else Root,
 
 ```text
   else the folder above the first dataset's output folder.
+  ROOT = r.outputRoot(CFG) reads CFG's Source (run passes the
+  config it started with); without CFG, Config's.
+```
+
+</details>
+
+##### EphysAnalysisRunner.overlapText
+
+```matlab
+m = overlapText(n)
+```
+
+What a Results row's Message adds for N pages not written because a file this run wrote is at their path ("" for none).
+
+<details><summary>Help text</summary>
+
+```text
+  Two datasets (or figures) whose pages the file name does not
+  tell apart (an Export.FilenamePattern and Folder without {Name}
+  or {OutputFolder}; validate warns of it) would write one file:
+  the first page's is written, and a later page of the same run
+  at that path is not written over, whatever Export.Overwrite
+  says (nor is it "kept": the file is this run's, of another
+  page). Its row's Message gains "; <N> not written: this run
+  already wrote a file at that path (the file names do not tell
+  the datasets or figures apart)", and its Files leave it out.
 ```
 
 </details>
@@ -711,9 +854,11 @@ Source: [analysis/@EphysAnalysisRunner/pageOutput.m](https://github.com/dstolz/e
   OUT = r.pageOutput(JOB, FRACTION, MESSAGE) returns JOB.out, or waits
   for JOB.future, reporting progress (FRACTION, MESSAGE) every quarter
   second, so cancel() stops the wait (EphysAnalysisRunner:Canceled). A
-  page that failed on its worker rethrows the worker's error.
+  page that failed on its worker rethrows the worker's error; one whose
+  report image or PDF page failed after its figure files were written
+  rethrows that error after keepStray has noted the files.
 
-  See also EphysAnalysisRunner.submitPage, EphysAnalysisRunner.cancelPages.
+  See also EphysAnalysisRunner.submitPage, EphysAnalysisRunner.stopPages.
 ```
 
 </details>
@@ -828,6 +973,7 @@ Source: [analysis/@EphysAnalysisRunner/run.m](https://github.com/dstolz/ephys_an
 | `Export` |  | `[]` |  |
 | `Report` |  | `[]` |  |
 | `Observation` |  | `[]` |  |
+| `Config` |  | `[]` | the config to run ([] = Config, read now) |
 
 <details><summary>Help text</summary>
 
@@ -868,8 +1014,53 @@ Source: [analysis/@EphysAnalysisRunner/run.m](https://github.com/dstolz/ephys_an
   runDataset, whose caption says "y shared across <n> observations").
   A session figure measures its own observations (runSessionFigure).
 
+  With the lab database on here, the run is recorded as one analysis
+  event (LabCapture.analysisRun): the files it read (each dataset's read
+  ledger, DatasetOutputs.Reads) as its inputs, its reports, run record
+  and figure files as its outputs (not the files kept from an earlier
+  run, KeptFiles); status "succeeded", or "failed" when it was canceled,
+  threw, or drew no figure because every one it tried failed. LogFcn
+  hears what was noted (the event, its status, how many inputs and
+  outputs) and which files were left out: those under no storage root
+  mapped here, and the kept ones. A LogFcn that throws on those lines
+  (or on the run record's) is the warning EphysAnalysisRunner:LogFcn: it
+  neither hides the error that stopped the run nor fails one that
+  finished.
+
+  A run that throws (an error, not a cancel) still ends as every run
+  does, with its run record (outcome "failed" and the error) and its lab
+  database record, both listing the figure files and reports written
+  before the error (ReportFiles grows as each report file is written);
+  then the error is rethrown. Ctrl+C is no error: it stops MATLAB
+  itself, and such a run has neither (cancel() stops a run that is
+  recorded).
+
+  The run reads Config once, when it starts (or takes Config=), and passes that config to
+  every step (runDataset, runSessionFigure, batchYLimits: Config=; the
+  report, the run record and LabCapture.analysisRun's record): Config
+  may be set while the run goes (a ProgressFcn; EphysFigGenApp, whose
+  window stays usable meanwhile) and the run still draws, writes and
+  records the config it started with -- its figures (a figure renamed
+  meanwhile is still found), folders and file names, and the config in
+  the report, the run record and the database. The new Config is the
+  next run's. So are the user's plot design and remembered plot rules
+  (preferences, not the config): the run takes them when it starts
+  (holdPageLooks) and draws every page in them, in this MATLAB or on a
+  worker (submitPage), whatever design is chosen or look remembered
+  while it goes.
+
+  Each Results row lists in Files the figure files its figure wrote:
+  also a figure that failed ("error") or was canceled part way, whose
+  finished pages are on disk (stopPages). A page whose file this run
+  wrote already, for another dataset or figure at the same path, is not
+  written over, whatever Export.Overwrite says, nor counted as kept
+  (WrittenFiles, overlapText).
+
   The run record (schema "ephys-analysis-run/2") holds the run id,
-  outcome, start, end and seconds, the datasets, figures and session
+  outcome (finished | canceled | failed) and error ("<identifier>:
+  <message>" of a failed run, the message alone when the error has no
+  identifier, else ""), start, end and seconds, the
+  datasets, figures and session
   figures, the report files, the Results rows, the code and machine
   (ephysProvenance) and the config.
 
@@ -894,6 +1085,12 @@ Source: [analysis/@EphysAnalysisRunner/run.m](https://github.com/dstolz/ephys_an
                     run, an entry under "Across sessions") saying it is
                     drawn across the sessions, not for one dataset's
                     observation (the app's Test report)
+    Config          the EphysAnalysisConfig to run (default [] =
+                    Config as the run starts): the analysis app
+                    passes the config it gathered when Run was
+                    pressed, so an edit that reaches Config before
+                    the run starts (a callback can run in between)
+                    is the next run's too; Config itself is not set
 
   See also EphysAnalysisRunner.runDataset, EphysAnalysisRunner.runSessionFigure,
   EphysAnalysisRunner.plan, writeHtmlReport, writePdfReport.
@@ -923,6 +1120,7 @@ Source: [analysis/@EphysAnalysisRunner/runDataset.m](https://github.com/dstolz/e
 | `Span` | `(1,2) double` | `[0 1]` |  |
 | `Observation` |  | `[]` |  |
 | `BatchYLim` |  | `[]` |  |
+| `Config` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
@@ -959,10 +1157,36 @@ Source: [analysis/@EphysAnalysisRunner/runDataset.m](https://github.com/dstolz/e
   when the pattern tells the observations apart by neither {Unit} nor
   {Index}; {Group} a per-group observation's group, "_<Group>" appended
   likewise). With Export.Overwrite off an observation whose files all
-  exist is neither computed nor drawn again unless the report needs its
-  page. Without Export and Report each observation is computed only. A
+  exist is kept: its files are not written again, nor is it computed or
+  drawn unless the report needs its page, and then the report holds the
+  page as this run draws it (drawExportPage never reads a kept file into
+  the report: an earlier run drew it, maybe with other settings). Its
+  files stay in the row's Files, the Message says how many were kept
+  (EphysAnalysisRunner.keptText: "; <k> kept: files on disk from an
+  earlier run, not overwritten (Export.Overwrite off)"), the report
+  entry lists them as kept (addReportFigure Kept=) and so does
+  r.KeptFiles (the lab database's record of the run leaves them out of
+  its outputs: LabCapture.analysisRun). A file this run wrote is never
+  kept, nor written over, whatever Export.Overwrite says (WrittenFiles:
+  another dataset's or figure's page at the same path, the file names
+  not telling them apart): the page is drawn only for the report, its
+  file stays the first page's, in that page's row (also a page of the
+  same figure whose file name another observation's took: on the
+  workers too, before either page is written), and this row's
+  Message says so (EphysAnalysisRunner.overlapText: "; <k> not written:
+  this run already wrote a file at that path ..."). Without Export and
+  Report each observation is computed only. A
   layer or panel that cannot be computed for one observation is drawn as
-  its note, not a failure; a figure that fails is an "error" row.
+  its note, not a failure; a figure that fails is an "error" row, and
+  one canceled part way a "canceled" row, each listing in Files the
+  files its finished pages wrote (stopPages; never a page stopped on a
+  worker while it drew: the Log says when one may have left a file
+  partly written), so the run record and the lab database's record name
+  them. Its report entry ("error") is added when it can be: one that
+  cannot is said in the Log and the row's Message, never thrown (the
+  row and the error that stopped the figure stay). Its Log lines are
+  written quietly (logQuietly): a LogFcn that throws is a warning, so a
+  figure done never gets a second, "error" row.
   Progress before each observation: "<name>: <id> (<i>/<n>)".
 
   With Workers the pages are drawn on process workers (usePagePool):
@@ -1006,6 +1230,15 @@ Source: [analysis/@EphysAnalysisRunner/runDataset.m](https://github.com/dstolz/e
   observation's page. It has no "batch" range (its panels share y
   across its tiles: probe.sharedY) and ignores observe.perGroup.
 
+  Config= (an EphysAnalysisConfig; default [] = Config) is the config
+  the figures are drawn, exported and reported with: run passes the one
+  it started with, so an edit of Config while the run goes (the app's
+  window stays usable) does not reach its later datasets. Every read of
+  the config here is of that one (the figures, Export, the folder tokens:
+  outputRoot; the source's name pattern: source). Likewise every page is
+  drawn in the plot design and remembered plot rules the run took when it
+  started (holdPageLooks; called alone, those of when runDataset starts).
+
   See also EphysAnalysisRunner.run, EphysAnalysisRunner.computeFigure,
   EphysAnalysisRunner.computeProbeFigure, renderFigure, figureOutputName.
 ```
@@ -1032,6 +1265,7 @@ Source: [analysis/@EphysAnalysisRunner/runSessionFigure.m](https://github.com/ds
 | `Export` | `(1,1) logical` | `true` |  |
 | `Report` | `(1,1) logical` | `false` |  |
 | `Span` | `(1,2) double` | `[0 1]` |  |
+| `Config` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
@@ -1057,15 +1291,20 @@ Source: [analysis/@EphysAnalysisRunner/runSessionFigure.m](https://github.com/ds
         or "dataset", and "_<group>" for a trial group's figure; a name
         this run already wrote (two cells that sanitize alike) gets
         "_2", "_3", ...; with
-        Export.Overwrite off a page whose files all exist is not written
-        again
+        Export.Overwrite off a page whose files all exist is kept: not
+        written again (the report holds the page as this run draws it)
   One Results row per figure label (facet / group): Dataset "sessions:
   <label>", Plot ID, Kind "figure", Status done (a page per observation)
   | skipped (no observation drew: the reasons) | error, Message "<n>
-  observation(s)", Files. With Report each label is one entry of r.Report
+  observation(s)" (and EphysAnalysisRunner.keptText's note on the pages
+  kept), Files (the kept pages' files too; the report entry lists them as
+  kept, addReportFigure Kept=, and so does r.KeptFiles; a page whose
+  file this run wrote already, for another page at that path, is
+  neither kept nor written over: overlapText's note). With Report each label is one entry of r.Report
   (in the section run started, "Across sessions"), its pages the
   observations', captioned by figureCaption(SPEC, <its observations>,
-  Sessions=<its facet's sessions, as merged>). With
+  Sessions=<its facet's sessions, as merged>, Results=<its last page's
+  trial panels (keptPart)>: their statistics, trialStatsText). With
   Export.Data.Enabled the computed figures are saved (writeAnalysisData:
   one .mat in Export.Data.Folder named by Data.FilenamePattern with
   {Name} "all", {Kind} "figure") holding schema, figure, spec, sessions,
@@ -1073,16 +1312,74 @@ Source: [analysis/@EphysAnalysisRunner/runSessionFigure.m](https://github.com/ds
   observation, facet, group, label, status, message, F) and perSession
   ({nObs x nSessions}: each dataset's own figure), config and created;
   the file is added to the first row's Files. A failure is an "error"
-  row; EphysAnalysisRunner:Canceled is rethrown.
+  row; EphysAnalysisRunner:Canceled is rethrown, after a "canceled" row
+  "sessions: all" listing the files the finished pages wrote (stopPages;
+  run adds none for it then). A report entry that cannot be added is
+  said in the Log and the row's Message, never thrown: a label whose
+  entry fails is an "error" row listing the files its pages wrote. A
+  page whose report image or PDF page fails after its figure files were
+  written has them in its label's row (takeStrayFiles). Its Log lines
+  are written quietly (logQuietly).
   A panel with options.yLimMode "batch" shares one y range over the
   figure's every matched observation: they are all computed first (held
   for their pages, as Export.Data holds them), measured (figureYExtents,
   figureBatchYLim; appended to r.BatchYLim) and then drawn at the union
   (renderFigure BatchYLim=), each caption saying "y shared across <n>
   observations".
+  Config= (an EphysAnalysisConfig; default [] = Config) is the config
+  the figure is drawn, exported and reported with: run passes the one it
+  started with, so an edit of Config while the run goes does not reach
+  it (the figure, Export, the folder tokens, the sessions' name pattern).
+  Its pages are drawn in the plot design and remembered plot rules the
+  run took when it started (holdPageLooks; alone, those of when it starts).
 
   See also figureSessionCompute, EphysAnalysisRunner.computeSessionFigure,
   EphysAnalysisRunner.run.
+```
+
+</details>
+
+##### EphysAnalysisRunner.selectedFolders
+
+```matlab
+[folders, missing, legacy] = selectedFolders(S)
+```
+
+The output folders a folders-mode Source runs: Folders, or with Selection "list" those Datasets names.
+
+<details><summary>Help text</summary>
+
+```text
+  [FOLDERS, MISSING] = EphysAnalysisRunner.selectedFolders(S)
+  (a config's Source): every folder of S.Folders with Selection
+  "all"; with "list" the folders of S.Folders that S.Datasets
+  names (the analysis app's Run ticks, gatherSourceSection),
+  compared as paths (EphysDataset.pathKey: "\" or "/", a
+  trailing separator, and on Windows case, alike), in Folders'
+  order. MISSING: the entries of S.Datasets that name no folder
+  of S.Folders.
+
+  [..., LEGACY] = ... is true for a "list" written before folders
+  mode had a selection of its own: a project's dataset keys
+  (root-relative, "Subj/Rec") that the analysis app carried into
+  folders mode (File > Open from database..., the mode drop-down)
+  and that folders mode then ignored, running every folder. Such
+  a list is not empty, names no folder of S.Folders and holds no
+  absolute path, and every entry of S.Folders is absolute (the app
+  gives absolute folders: Open from database..., Add folder...;
+  its folders-mode ticks are Folders entries themselves, so a
+  folder ticked and then taken off Folders stays absolute). A
+  config whose Folders are relative (a script's: "recA") is never
+  read so: there a relative name that is no folder of Folders (one
+  taken off since) is missing, as any. It runs as it ran then: FOLDERS is every
+  folder of S.Folders, MISSING none. datasets() warns
+  (EphysAnalysisRunner:LegacySelection), validate lists it as a
+  warning, and the analysis app says it on its status bar and in
+  its Log and ticks every folder.
+
+  This is the one reading of a folders-mode selection: datasets(),
+  EphysAnalysisScript.standalone, validate and the analysis app's
+  ticks (selectionTicks) take it from here.
 ```
 
 </details>
@@ -1118,7 +1415,7 @@ Source: [analysis/@EphysAnalysisRunner/sessionFigureIndices.m](https://github.co
 ##### EphysAnalysisRunner.sessionFigureObservations
 
 ```matlab
-[T, sessions, sources] = sessionFigureObservations(obj, fig, idx)
+[T, sessions, sources] = sessionFigureObservations(obj, fig, idx, opts)
 ```
 
 A session figure's matched observations over the datasets, with their sessions and sources.
@@ -1129,6 +1426,10 @@ Source: [analysis/@EphysAnalysisRunner/sessionFigureObservations.m](https://gith
 | --- | --- | --- | --- |
 | `fig` |  | *(required)* |  |
 | `idx` |  | `[]` |  |
+
+| Name-value option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `Config` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
@@ -1143,7 +1444,9 @@ Source: [analysis/@EphysAnalysisRunner/sessionFigureObservations.m](https://gith
     T = figureSessionObservations(SOURCES, SPEC) the preview's picker and
                                                  what runSessionFigure repeats
   SESSIONS gains status ("done" | "error") and message for a dataset that
-  cannot be read.
+  cannot be read. Config= (an EphysAnalysisConfig; default [] = Config)
+  is the config the figure id, the sessions' name pattern and the sources
+  are read with (runSessionFigure passes the one its run started with).
 
   See also figureSessionObservations, EphysAnalysisRunner.computeSessionFigure.
 ```
@@ -1175,7 +1478,7 @@ The file name (no extension) of a session figure's observation.
 ##### EphysAnalysisRunner.sessionTable
 
 ```matlab
-S = sessionTable(obj, idx)
+S = sessionTable(obj, idx, cfg)
 ```
 
 The sessions of some datasets, by date: sessionTable over the runner's datasets.
@@ -1185,18 +1488,22 @@ Source: [analysis/@EphysAnalysisRunner/sessionTable.m](https://github.com/dstolz
 | Argument | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `idx` |  | `[]` |  |
+| `cfg` |  | `[]` |  |
 
 <details><summary>Help text</summary>
 
 ```text
   S = r.sessionTable(IDX) (dataset indices, keys or names; left out:
   all; an empty IDX: none) is sessionTable(Names, Keys, NamePattern=Source.NamePattern,
-  AcqDates=, Folders=, Tags=, Index=, Sort=true): AcqDates from the project's
+  AcqDates=, Folders=, Tags=, Variables=, Index=, Sort=true): AcqDates from the project's
   datasets (each recording's own start; NaT in folders mode), Folders
   their output folders, Tags the ";"-joined tags (the manifest's, as
-  loadAnalysisSource reads them, without loading a source) and index
-  the runner's dataset index; sorted by
+  loadAnalysisSource reads them, without loading a source), Variables
+  the datasets' variables (outputVariables: a var_<name> column each,
+  after the tags) and index the runner's dataset index; sorted by
   date, then name, before the labels are made unique.
+  S = r.sessionTable(IDX, CFG) takes the name pattern from CFG instead of
+  Config (run passes the config it started with).
 
   See also sessionTable, EphysAnalysisRunner.sessionFigureObservations.
 ```
@@ -1206,7 +1513,7 @@ Source: [analysis/@EphysAnalysisRunner/sessionTable.m](https://github.com/dstolz
 ##### EphysAnalysisRunner.source
 
 ```matlab
-src = source(obj, k)
+src = source(obj, k, cfg)
 ```
 
 The analysis source of dataset K (an index, key or name), loaded once.
@@ -1217,9 +1524,62 @@ Source: [analysis/@EphysAnalysisRunner/source.m](https://github.com/dstolz/ephys
 
 ```text
   SRC = r.source(K) is loadAnalysisSource(r.Outputs(K), Key=r.Keys(K)),
-  kept in r.Sources until datasets() or clearSources().
+  kept in r.Sources until datasets() or clearSources(). A source whose
+  behavior file names no subject gets the SubjectID token of its name
+  (subjectAndDate with Config.Source.NamePattern), so {Subject} in a
+  figure's text and the Data tab's Subject column agree.
+  SRC = r.source(K, CFG) takes the name pattern from CFG instead (run
+  passes the config it started with).
 
   See also loadAnalysisSource, EphysAnalysisRunner.datasets.
+```
+
+</details>
+
+##### EphysAnalysisRunner.stopPages
+
+```matlab
+[files, stopped] = stopPages(obj, jobs)
+```
+
+A figure that stops before it is done (an error, cancel()): cancel its pages still on the workers, and list the files its finished pages wrote.
+
+Source: [analysis/@EphysAnalysisRunner/stopPages.m](https://github.com/dstolz/ephys_analysis/blob/main/analysis/@EphysAnalysisRunner/stopPages.m)
+
+<details><summary>Help text</summary>
+
+```text
+  [FILES, STOPPED] = r.stopPages(JOBS), JOBS a figure's pages
+  (submitPage's JOB each, in order; runDataset, its probe page and
+  runSessionFigure), cancels the pages still drawn or waiting on the
+  workers and returns FILES, the figure files written by the pages that
+  were finished:
+    - a page drawn here: submitPage returned its JOB.out, so
+      drawExportPage returned, after exportFigure had written and closed
+      each of its files (a page that failed here threw out of submitPage
+      and has no JOB);
+    - a page taken from its worker (pageOutput; the caller then keeps its
+      OUT in JOB.out and empties JOB.future);
+    - a page a worker finished without an error before it could be
+      canceled (its future "finished", Error empty: drawExportPage
+      returned there too).
+    - a page whose report image or PDF page failed after its figure
+      files were written (drawExportPage Partial=; keepStray noted them:
+      takeStrayFiles, here or on a worker).
+  A page canceled, or failed, on its worker is not listed: it may have
+  stopped while it wrote a file. STOPPED counts the pages that were being
+  drawn on a worker when they were canceled (each may have left a file
+  partly written: the caller says so in the Log). Files kept from an
+  earlier run (Export.Overwrite off) are not a page's writing and are not
+  listed; FILES are also noted in WrittenFiles. Never throws: a future
+  that cannot be read or canceled is passed over.
+
+  The figure's Results row ("error", or "canceled") lists FILES, so the
+  run record and the lab database's record (LabCapture.analysisRun) name
+  every file the run wrote.
+
+  See also EphysAnalysisRunner.submitPage, EphysAnalysisRunner.pageOutput,
+  EphysAnalysisRunner.runDataset, EphysAnalysisRunner.runSessionFigure.
 ```
 
 </details>
@@ -1240,13 +1600,23 @@ Source: [analysis/@EphysAnalysisRunner/submitPage.m](https://github.com/dstolz/e
   JOB = r.submitPage(F, SPEC, ONPOOL, PAGE) draws F (one observation of
   the figure SPEC) with drawExportPage: here when ONPOOL is false (JOB.out
   is its result), else on the open process pool (parfeval; JOB.future).
-  PAGE holds drawExportPage's options (Export, Base, Formats, Dpi, Kept,
+  PAGE holds drawExportPage's options (Export, Base, Formats, Dpi,
   BatchYLim, Images, Pages); the report's options and page folder are
-  added. A worker gets the user's design and remembered plot rules as
-  they are when the run sends its first page (pageLooks): it reads no
-  preferences of its own.
+  added. Every page, here or on a worker, is drawn in the user's design
+  and remembered plot rules as PageLooks holds them (Design=, UserRules=:
+  taken when the run started, holdPageLooks), never as they are when the
+  page is drawn: a design chosen or a look remembered while the run goes
+  (the analysis app's window stays usable) is the next run's. A worker
+  reads no preferences of its own. With no looks held (submitPage called
+  by itself) the page takes them as they are now (pageLooksNow).
+  A page whose report image or PDF page fails after its figure files
+  were written (drawExportPage Partial=true) throws that error here (or
+  in pageOutput, from a worker) after keepStray has noted the files: the
+  figure's row lists them (takeStrayFiles), and a later page at their
+  path is neither "kept" nor written over.
 
-  See also EphysAnalysisRunner.pageOutput, EphysAnalysisRunner.usePagePool.
+  See also EphysAnalysisRunner.pageOutput, EphysAnalysisRunner.usePagePool,
+  EphysAnalysisRunner.holdPageLooks.
 ```
 
 </details>

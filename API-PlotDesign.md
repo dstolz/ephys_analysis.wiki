@@ -159,7 +159,7 @@ Source: [analysis/PlotDesign.m](https://github.com/dstolz/ephys_analysis/blob/ma
                 more than two values) and an evoked butterfly's depths
     heat        images: heat map, probe map
     diverging   signed images: correlation map, auROC heat map
-    rules       PlotAesthetics rules (role, group, property, value) for
+    rules       PlotAesthetics rules (role, group, property, value; no panel) for
                 every plot
     kinds       rules for one panel type (or "figure", or a Chronux
                 kind: kindNames), drawn after the common ones:
@@ -170,7 +170,7 @@ Source: [analysis/PlotDesign.m](https://github.com/dstolz/ephys_analysis/blob/ma
   colormap function or a list of colors, spread evenly from the
   lowest value to the highest. A FontName may list fallbacks
   ("Palatino Linotype, Georgia"): the first one installed is used. A
-  plot's own Appearance settings choose the colors only when its group
+  plot's own Style settings choose the colors only when its group
   colors are "lines" and its heat colors "auto".
 
   See also PlotAesthetics, renderFigure, PlotAestheticsDialog.
@@ -435,6 +435,16 @@ R = rulesFor(D, kind)
 ```
 
 The rules design D gives plots of KIND: the common ones, then the kind's.
+
+<details><summary>Help text</summary>
+
+```text
+  Normalized (PlotAesthetics.normalizeRules), so a design made
+  by hand joins the user's and a plot's own rules whatever
+  fields its rules were given with.
+```
+
+</details>
 
 ##### PlotDesign.save
 

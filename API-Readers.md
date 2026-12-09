@@ -73,6 +73,8 @@ Every property is `SetAccess = protected`: callers read them, only the reader wr
 | `DigInNames`, `DigInNativeNames` | `refreshMetadata` | aligned custom / native digital-line names; the custom name equals the native one when the format has none |
 | `Duration` | `refreshMetadata` | seconds |
 | `PerFile` | `refreshMetadata` | per-file summary struct array |
+| `Gaps` | `refreshMetadata` | the jumps of the acquisition clock the rows hide: `file`, `row` (the first row after the jump), `samples` (positive when samples are missing, negative when the clock went back); empty when the clock is continuous |
+| `DroppedChannels` | `refreshMetadata` | amplifier channels left out because the recording's files do not all hold them (a channel switched off, or on, while it recorded): `native`, `name`, `file` (the first file that differs on it), `row` (that file's first recording row); empty for a reader whose files cannot differ. The channels above are then those every file holds |
 
 `PerFile` must carry at least `name` and `numAmplifierSamples`; `EphysDataset.NumSamples` is `sum([PerFile.numAmplifierSamples])`. All four built-in readers fill the fuller Intan-shaped summary (`name`, `bytesPerBlock`, `numDataBlocks`, `numAmplifierSamples`, `recordTime`, `numAmplifierChannels`, `numBoardDigIn`, `headerBytes`, `datenum`, `partialBlock`, `dataPresent`), which is what the GUI tables display; fields a format has no value for are `NaN`.
 
@@ -92,7 +94,7 @@ Abstract statics:
 
 | Signature | Must return |
 | --- | --- |
-| `tf = claims(folder)` | true when this reader recognises `folder`. Called on every candidate folder, so it must be cheap and must not read data |
+| `tf = claims(folder)` | true when this reader recognizes `folder`. Called on every candidate folder, so it must be cheap and must not read data |
 | `folders = findRecordingFolders(root, recursive, options)` | every folder under `root` holding one of its recordings. `options` is the reader options struct; readers whose folder layout does not depend on it accept and ignore it |
 
 One `streamPlan` element describes one read:
@@ -208,7 +210,7 @@ r.Kind, r.RecordingFormat, r.Files
 | `EphysDataset` method | Delegates to |
 | --- | --- |
 | `discoverFiles` | `EphysReader.forFolder(Folder, Options=ReaderOptions)`, then copies `RecordingFormat`, `Files`, `NumFiles`, `AcqDate` |
-| `refreshMetadata` | `Reader.refreshMetadata`, then copies `Fs`, `NumChannels`, `ChannelNames`, `NativeNames`, `ChannelNumbers`, `DigInNames`, `DigInNativeNames`, `Duration`, `PerFile`, `Files`, `NumFiles`, `AcqDate` |
+| `refreshMetadata` | `Reader.refreshMetadata`, then copies `Fs`, `NumChannels`, `ChannelNames`, `NativeNames`, `ChannelNumbers`, `DigInNames`, `DigInNativeNames`, `Duration`, `PerFile`, `Gaps`, `DroppedChannels`, `Files`, `NumFiles`, `AcqDate` |
 | `streamPlan`, `readChunkUV`, `readWindowUV`, `supportsRandomAccess` | the same reader methods |
 | `readData` | `Reader.readData`, then `relabelEvents(LabelField, LineNames)` and overwrites `data.source` with the dataset's `Folder` / `Name` |
 | `digitalEvents` | `Reader.readDigitalEvents(ProgressFcn=...)`, cached native-keyed as `<outputFolder>/<Name>_events.mat` (fingerprint: reader `Kind`, `Files`, `NumSamples` and the files' modification times, so a file written again is read again), then `relabelEvents` — renaming a line never re-reads the recording |
@@ -223,7 +225,7 @@ Because a dataset handle (including its reader) is serialized to parallel-pool w
 
 ## IntanReader
 
-Handles the three RHD2000 layouts. The header parser (`IntanReader.parseIntanHeader`, a public static), the split-layout resolver (`splitLayout`), the data-block slicer (`IntanReader.sliceDataBlocks`) and the window readers all live in the class folder; nothing above `EphysDataset` touches them. `Kind` is `"intan"`; the constructor accepts reader options and ignores them.
+Handles the three RHD2000 layouts. `IntanReader.parseIntanHeader(file)` (a public static) reads one `*.rhd` header without its data. `Kind` is `"intan"`; the constructor accepts reader options and ignores them.
 
 `AcqDate` is the time RHX puts in its names: the first traditional file's `<prefix>_yyMMdd_HHmmss.rhd`, or a split recording's folder `<prefix>_yyMMdd_HHmmss` (`IntanReader.nameTime`). Without one it is worked back from a modification time, which RHX sets when it closes a file: the first file's less that file's duration (traditional), or the first amplifier file's less the recording's duration (split). `IntanReader:NoStartTime` warns when neither works.
 
@@ -249,7 +251,7 @@ Both split layouts require `info.rhd`; a folder holding `amplifier.dat` without 
 | traditional | every `*.rhd`, sorted by `datenum` | number of `*.rhd` files | each file's header (whole data blocks) |
 | split | `"info.rhd"` | `1` | the `.dat` file size(s) |
 
-For traditional recordings the amplifier channel count is taken from the first file and a later disagreement is a hard error (`IntanReader:refreshMetadata:ChannelMismatch`) — a flat int16 `.bin` cannot represent a mid-dataset channel change. A truncated trailing data block warns (`:PartialBlock`) and is not counted. The digital-input line count also follows the first file; extra lines in later files are ignored.
+For traditional recordings the sample rate and the digital lines come from the first file, and the amplifier channels are those **every file holds** (by native name), in the first file's order. RHX lets a channel be switched off, or on, while it records, and the files from then on lack it, or hold it: such a channel is left out of every read (a flat `.bin` cannot hold a channel for part of a recording), the scan warns once (`IntanReader:refreshMetadata:ChannelsDropped`, naming the channels and the files they change at), and `DroppedChannels` lists each with the file and row it changes at. A channel switched off during a recording is thus off for all of it; to keep the rows it recorded before, split the recording at that file. A file whose sample rate differs is refused (`IntanReader:refreshMetadata:RateMismatch`). A truncated trailing data block warns (`:PartialBlock`) and is not counted. Extra digital lines in later files are ignored.
 
 `ChannelNumbers` come from `IntanReader.channelNumbersFor(nativeNames, where)`: the trailing digits of each native name, or positions (with `EphysReader:ChannelNumbersNotUnique`) when several ports repeat them. `DigInNames` are the custom line names from the header and `DigInNativeNames` the native ones.
 
@@ -258,7 +260,7 @@ For traditional recordings the amplifier channel count is taken from the first f
 | Layout | Conversion |
 | --- | --- |
 | traditional | µV = 0.195 × (uint16 − 32768) — offset binary |
-| split (`*.dat`) | µV = 0.195 × int16 — already centred, **no** 32768 offset |
+| split (`*.dat`) | µV = 0.195 × int16 — already centered, **no** 32768 offset |
 
 The values are the same whether a whole file is read or a chunk or window straight from the data blocks. `storageFormat` reports 0.195 µV per stored unit: `uint16` with offset 32768 (traditional) or `int16` (split).
 
@@ -372,7 +374,7 @@ BinaryReader.writeDescriptor(folder, struct( ...
 
 Reads a session folder written by the [Open Ephys GUI](https://open-ephys.github.io/gui-docs/) (0.6 and later, plus the older Open Ephys format of GUI 0.4 / 0.5) in each of its record engines. The session files are only read, never modified; in `"separate"` mode the scan adds part folders inside the session folder. `Kind` is `"openephys"`. Constants: `DefaultNamePattern`, `PartFile = "openephys-part.json"`, `PartSchema = "openephys-part/1"`, `RecordingModes = ["concatenate" "separate" "single"]`. Read-only properties: `SessionFolder`, `Node` (the selected Record Node: `id`, `folder`, `format`), `Stream` (the selected continuous stream: `key`, `name`, `Fs`, `channels`, …), `Parts` (the selected recordings, in order), `PartSelection` (a part folder's `record_node` / `experiment` / `recording`) and `Mode`.
 
-Its test suite, [`test_OpenEphysReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_OpenEphysReader.m), covers every record engine with sessions written by the synthetic writers, laid out as the GUI writes them (see [Synthetic test data](Synthetic-Test-Data)).
+`makeSyntheticRecording` writes sessions in each record engine, laid out as the GUI writes them, to try the reader on (see [Synthetic test data](Synthetic-Test-Data)).
 
 ### Formats and folders
 
@@ -464,7 +466,7 @@ NWB files are read with MATLAB's built-in HDF5 functions; a file the GUI still h
 
 Reads a block folder of a TDT tank as Synapse (or OpenEx) writes it, from the files themselves: no TDT SDK is needed. The parsing follows TDT's own readers (`TDTbin2mat` / `SEV2mat`, and `tdt.read_block` in Python), and the epocs come out as they return them. `Kind` and `RecordingFormat` are `"tdt"`. `DefaultNamePattern` is `"{SubjectID}-{Date:yyMMdd}-{Time:HHmmss}"`, the `Project.NamePattern` that matches Synapse's block names (`Subject-yymmdd-hhmmss`). Read-only properties: `TsqFile`, `TevFile`, `TbkFile` (`""` when absent), `StartTime` / `StopTime` (seconds since 1970, UTC; `StopTime` is `NaN` without a stop mark), `Streams` (every readable stream store: `name`, `fs`, `fmt`, `storage` `"tev"` or `"sev"`, `chans`, `nSamples`, `t0`, ...), `Stream` (the one read as the amplifier channels), `StreamStart`, `Gain` (µV per stored unit) and `Epocs`. The user-side summary is on [Custom recording formats](Custom-Recording-Formats#tdt-synapse-blocks).
 
-Its test suite, [`test_TDTReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TDTReader.m), writes small blocks with the synthetic writer (`writeTDTBlock`: TSQ, TEV, Tbk and SEV files as Synapse lays them out).
+`makeSyntheticRecording(..., Format="tdt")` writes a block as Synapse lays it out, to try the reader on (see [Synthetic test data](Synthetic-Test-Data)).
 
 ### Files and folders
 
@@ -537,7 +539,9 @@ Sorting reads a `.bin` that `EphysDataset.toBin` streams from the reader (`Ephys
 | `IntanReader:readData:NoFiles`, `IntanReader:readDigitalEvents:NoFiles` | the folder has no Intan files |
 | `IntanReader:readData:NoData` | *warning*: an `*.rhd` file holds no amplifier data; it is skipped |
 | `IntanReader:readData:BadKeepChannels`, `IntanReader:readSplitAll:BadKeepChannels`, `BinaryReader:BadKeepChannels`, `OpenEphysReader:BadKeepChannels`, `TDTReader:BadKeepChannels` | `KeepChannels` names a channel the recording does not have |
-| `IntanReader:refreshMetadata:ChannelMismatch` | the amplifier channel count changed between `*.rhd` files |
+| `IntanReader:refreshMetadata:RateMismatch` | the sample rate changed between `*.rhd` files |
+| `IntanReader:refreshMetadata:ChannelsDropped` | *warning*: the `*.rhd` files do not all hold the same amplifier channels; those not in every file are left out (`DroppedChannels`) |
+| `IntanReader:fileColumns:ChannelMissing` | a file read lacks a channel of the recording (a file added since the scan: refresh the metadata) |
 | `IntanReader:refreshMetadata:NoFiles`, `IntanReader:refreshMetadata:PartialBlock` | *warnings*: nothing to parse; a truncated trailing block |
 | `IntanReader:NoStartTime` | *warning*: the recording start cannot be told from its names or its files |
 | `IntanReader:splitLayout:NoHeader` / `:NoAmplifier` / `:NoChannels` / `:NotSplit` | `info.rhd`, the `.dat` file(s) or the channel count are missing, or the layout is not split |
@@ -574,8 +578,6 @@ Sorting reads a `.bin` that `EphysDataset.toBin` streams from the reader (`Ephys
 | `TDTReader:NoBlock`, `TDTReader:SeveralStreams`, `TDTReader:Gaps`, `TDTReader:UnequalChannels`, `TDTReader:Epocs` | *warnings*: no block found; automatic stream choice; chunk-time gaps (not zero-filled); channels of different lengths; epoc stores that did not pair one to one |
 | `TDTReader:NoSevFiles`, `TDTReader:SevRate`, `TDTReader:SevPartial`, `TDTReader:NoStopMark`, `TDTReader:TrailingBytes`, `TDTReader:BadHeaders` | *warnings*: a SEV stream without its files; a SEV rate that differs from the `.Tbk` (the `.Tbk` rate is used); a trailing partial sample; no stop mark; a partial TSQ header; TSQ headers with code 0 |
 
-Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_EphysDataset.m), [`test_IntanReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_IntanReader.m), [`test_BinaryReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinaryReader.m), [`test_OpenEphysReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_OpenEphysReader.m), [`test_TDTReader.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_TDTReader.m) and [`test_BinScale.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_BinScale.m).
-
 ## Reference
 
 ### EphysReader
@@ -603,6 +605,7 @@ Tested by [`test_EphysDataset.m`](https://github.com/dstolz/ephys_analysis/blob/
 | `AcqDate` | `datetime` = `NaT` | SetAccess=protected |  |
 | `PerFile` | `struct` = `struct([])` | SetAccess=protected | per-file summary; name + numAmplifierSamples at least |
 | `Gaps` | `struct` = `struct('file', {}, 'row', {}, 'samples', {})` | SetAccess=protected | Discontinuities of the acquisition clock that the rows hide (filled by refreshMetadata): the readers number the stored samples 1..N, so a pause or dropped samples leave no trace in the row grid. |
+| `DroppedChannels` | `struct` = `struct('native', {}, 'name', {}, 'file', {}, 'row', {})` | SetAccess=protected | Amplifier channels the recording leaves out because its files do not all hold them (filled by refreshMetadata; empty for a reader whose files cannot differ): a channel switched off, or on, in the acquisition software while it recorded. |
 | `EventsVersion` | = `"2"` | Constant | Version of the digital-event decoding (the rows, polarity and inclusive-row convention every reader's events follow). |
 | `Kind` |  | Abstract, Constant | short reader id, e.g. "intan", "binary", "openephys", "tdt" |
 
@@ -1129,9 +1132,13 @@ True where bit BIT (0-based) of the uint16 words W is set.
 | --- | --- | --- | --- |
 | `Kind` | = `"intan"` | Constant |  |
 | `NotchBandwidth` | = `10` | Constant | Hz: the 3-dB width of Intan's software notch (notchFilter) |
+| `HeaderFacts` | = `"rhd-header/1"` | Constant | What the reader keeps of each traditional file in the RecordingFileIndex (rhdHeader, rhdClock). |
+| `ClockFacts` | = `"rhd-clock/1"` | Constant |  |
 | `pSplitLayout` | = `[]` | Access=private, Transient | Cached split-format layout (info.rhd header + .dat file map + sample count) so the per-window readers do not re-parse on every chunk. |
 | `pHeaders` | = `[]` | Access=private, Transient | Cached parseIntanHeader structs of the traditional files read so far (block layout for the window reads). |
+| `pListing` | = `[]` | Access=private, Transient | The traditional files as dir lists them (name, bytes, datenum): what rhdHeader looks a file up in the RecordingFileIndex with. |
 | `pNotch` | = `[]` | Access=private, Transient | Each file's software notch, first row and the first row of its run (fileNotch), kept so a window read does not look every header up again. |
+| `pColumns` | = `[]` | Access=private, Transient | Each traditional file's amplifier rows that hold the recording's channels (fileColumns): struct array of name and columns, [] for a file that holds exactly them in order. |
 
 #### Constructor
 
@@ -1162,6 +1169,7 @@ True where bit BIT (0-based) of the uint16 words W is set.
 | Method | Description |
 | --- | --- |
 | [`[first, words] = blockLayout(hdr)`](#intanreaderblocklayout) | Where each signal sits in a data block of a traditional \*.rhd file. |
+| [`cols = channelColumns(have, want)`](#intanreaderchannelcolumns) | Where the channels WANT lie among HAVE, by native name. |
 | [`nums = channelNumbersFor(nativeNames, where)`](#intanreaderchannelnumbersfor) | Hardware numbers from native names ("A-012" -&gt; 12). |
 | [`tf = claims(folder)`](#intanreaderclaims) | True when FOLDER holds an Intan recording in any layout. |
 | [`fmt = detectFormat(folder)`](#intanreaderdetectformat) | Classify a folder's Intan acquisition file layout. |
@@ -1177,10 +1185,12 @@ True where bit BIT (0-based) of the uint16 words W is set.
 
 | Method | Access | Description |
 | --- | --- | --- |
+| `cols = fileColumns(obj, name)` | private | The amplifier rows of the traditional file NAME that hold the recording's channels. |
 | `[hz, first, runFirst] = fileNotch(obj)` | private | Each file's software notch, first row and the first row of its run. |
 | `[hz, zi] = notchEntry(obj, name, keep, prevName, prevState)` | private | The software notch of file NAME and its state where the file starts. |
 | `X = rawRows(obj, a, b)` | private | Rows A..B of a traditional recording as stored, in microvolts. |
 | `X = recordingRows(obj, a, b)` | private | Rows A..B of a traditional recording, in microvolts. |
+| `ts = rhdClock(obj, hdr)` | private | scanTimestamps of the traditional file of header HDR. |
 | `hdr = rhdHeader(obj, name)` | private | parseIntanHeader of the traditional file NAME (cached). |
 | `X = rhdRows(obj, name, lo, hi)` | private | Rows LO..HI of one traditional \*.rhd file's amplifier data, in microvolts. |
 | `[events, names, native] = splitDigitalEvents(obj, nSamp)` | private | Digital-input events of a split-format recording. |
@@ -1237,6 +1247,20 @@ Source: [pipeline/@IntanReader/IntanReader.m](https://github.com/dstolz/ephys_an
   samples) and in PerFile (firstTimestamp, endTimestamp, numGaps,
   gapBefore).
 
+  RHX lets a channel be switched off, or on, while it records, and
+  the traditional files from then on lack it, or hold it. The
+  recording's channels are those every file holds, in the first
+  file's order (refreshMetadata): a channel the files do not all
+  hold is left out of every read, warned about
+  (IntanReader:refreshMetadata:ChannelsDropped) and listed in
+  DroppedChannels with the file and row it changes at. A channel
+  switched off during a recording is thus off for all of it, as RHX
+  would have written it had it been off from the start; to keep the
+  rows it recorded before, split the recording at that file. Each
+  file's rows are read as its own amplifier matrix (rhdRows,
+  readData) through the columns that hold the recording's channels
+  (fileColumns).
+
   See also EphysReader, EphysDataset, READ_INTAN_RHD2000_FILE_MODIFIED.
 ```
 
@@ -1269,6 +1293,24 @@ Source: [pipeline/@IntanReader/blockLayout.m](https://github.com/dstolz/ephys_an
   HDR.headerBytes + b*HDR.bytesPerBlock + 2*FIRST(7).
 
   See also IntanReader.sliceDataBlocks, IntanReader.readDigitalEvents.
+```
+
+</details>
+
+##### IntanReader.channelColumns
+
+```matlab
+cols = channelColumns(have, want)
+```
+
+Where the channels WANT lie among HAVE, by native name.
+
+<details><summary>Help text</summary>
+
+```text
+  COLS(j) is the position of WANT(j) in HAVE (0 when HAVE lacks
+  it); [] when HAVE is exactly WANT in order, so a read of the
+  usual file indexes nothing.
 ```
 
 </details>
@@ -1532,6 +1574,11 @@ Source: [pipeline/@IntanReader/parseIntanHeader.m](https://github.com/dstolz/eph
     headerBytes             byte offset where data blocks begin
     dataPresent             true if any data blocks follow the header
     partialBlock            true if a fractional trailing block was truncated
+    firstTimestamp          the first data block's first timestamp, as a
+                            signed 32-bit count (NaN when no data follows
+                            the header)
+    bytes / datenum         the file's size and modification time (dir),
+                            which the header is kept under (IntanReader.rhdHeader)
 
   See also READ_INTAN_RHD2000_FILE_MODIFIED, EphysDataset.refreshMetadata.
 ```
@@ -1646,6 +1693,12 @@ Source: [pipeline/@IntanReader/readData.m](https://github.com/dstolz/ephys_analy
     fileSampleCounts  per-file amplifier sample counts
     units          "microvolts"
     source         struct with Folder/Name
+
+  The amplifier channels are the recording's (refreshMetadata: those every
+  file holds, in the first file's order), read from each file through the
+  columns that hold them (fileColumns); KeepChannels indexes them. A
+  channel switched off or on during the recording is left out
+  (DroppedChannels).
 
   Digital events follow intan2matlab: the dig-in channel count is fixed from
   the FIRST file (later extra lines are ignored), contiguous high runs are
@@ -1847,10 +1900,19 @@ Source: [pipeline/@IntanReader/refreshMetadata.m](https://github.com/dstolz/ephy
   recording start: the time in the first file's RHX name, else that
   file's modification time (when RHX closed it) less its duration.
 
-  The amplifier channel count is taken from the FIRST file; a hard error is
-  raised if any later file disagrees, because a flat int16 .bin cannot
-  tolerate a mid-dataset channel-count change. Dig-in channel counts follow
-  the first-file policy used by intan2matlab (later extra lines ignored).
+  The recording's amplifier channels are those every file (with amplifier
+  channels) holds, by native name, in the first file's order. RHX lets a
+  channel be switched off, or on, while it records, and the files from
+  then on lack it, or hold it: such a channel is left out of every read,
+  since a flat int16 .bin cannot hold a channel for part of a recording,
+  warned about once (IntanReader:refreshMetadata:ChannelsDropped, naming
+  the channels and the files they change at) and listed in
+  DroppedChannels (native, name, file, row: the first file that differs
+  on it and that file's first recording row). Each file's columns for the
+  recording's channels are kept for the reads (fileColumns). A file whose
+  sample rate differs is refused (IntanReader:refreshMetadata:RateMismatch).
+  Dig-in channel counts follow the first-file policy used by intan2matlab
+  (later extra lines ignored).
 
   The acquisition clock is checked too (IntanReader.scanTimestamps): each
   file's first timestamp and the one it should be followed by are kept in

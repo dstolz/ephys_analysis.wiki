@@ -72,7 +72,7 @@ With `RunWhen="always"`, `save` runs `schtasks /Create ... /RU <user> /RP *` in 
 
 ## What a run does
 
-The task runs `CopySchedule.runTask(<Folder>\schedule.json)` in `MATLAB -batch`. It appends every line to `copy_schedule.log`, writes `last_run.json` when the run starts (`State` `"running"`) and again when it ends, and returns MATLAB's exit code: 0 when everything went through, 1 when a session failed or the run could not do its work (no destination, no source, bad settings).
+The task runs `CopySchedule.runTask(<Folder>\schedule.json)` in `MATLAB -batch`. It appends every line to `copy_schedule.log`, writes `last_run.json` when the run starts (`State` `"running"`) and again when it ends, and returns MATLAB's exit code: 0 when everything went through, 1 when a session failed or the run could not do its work (no destination, no source, bad settings). With the [lab database](Lab-Database) on, the run ends by sending what the copy recorded, for a minute at most (what is left waits for the next run or an app); that does not change the exit code.
 
 The work itself is `out = CopySchedule.copyNew(s)`, which a script can call in its own MATLAB. For each subject it runs `findCopySessions` over the days searched, leaves some rows alone, and copies the rest with `copySessions(..., DryRun=false, MinQuietTime=minutes(s.QuietMin))`. A destination root that does not exist is reported, never created (a disconnected disk). `out` has `Days`, `Sessions` (a table: `Subject`, `Session`, `DestDir`, `Status`, `Message`, one row per session found) and `Errors` (what stopped a subject, or the whole run). `Status` is one of `CopySchedule.Statuses`:
 
@@ -125,8 +125,6 @@ See [File formats](File-Formats#scheduled-copy) for the JSON fields.
 | `CopySchedule:NotScheduled` | `startNow` with no task |
 | `CopySchedule:Running` | `startNow` while a run is under way |
 | `CopySchedule:Disabled` | `startNow` on a task disabled in Task Scheduler |
-
-Tested by [`test_CopySessions.m`](https://github.com/dstolz/ephys_analysis/blob/main/pipeline/test_CopySessions.m), including a real task that Windows runs.
 
 ## Reference
 
@@ -244,6 +242,18 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
                       to the source?), or that another copy is writing
                       at that moment (copySessions); a later run takes it
 
+  Precompute. With Precompute naming steps, a run then readies the
+  copied sessions of its days for curation (SessionPrecompute.run):
+  every session copied, already present or stitched by hand, oldest
+  first, with the pipeline config PrecomputeConfig, which is read
+  again on each run. What is already current is only checked, so a
+  session left over (the time limit, a session another session was
+  running the pipeline on, ICA components chosen since) is taken by a
+  later run. No step is started PrecomputeMaxMin minutes after the
+  precompute began; one under way finishes. A step that fails does not
+  make the run fail: the copies are its work. The last run's summary
+  (Precompute, a table as SessionPrecompute.run's) says what was done.
+
   Settings (CopySchedule.defaults)
     Subjects          subject IDs and patterns (string array), searched as
                       findCopySessions searches them: "SUBJ-ID-12*" is
@@ -278,6 +288,18 @@ Source: [pipeline/CopySchedule.m](https://github.com/dstolz/ephys_analysis/blob/
                       while signed out, and Windows then refuses it. Drive
                       letters of network shares exist only inside a
                       sign-in, so they are saved as UNC paths
+    Precompute        steps to precompute after copying (string array of
+                      SessionPrecompute.Steps: "pairing", "ica",
+                      "artifacts", "envelope"; default none: off)
+    PrecomputeConfig  the pipeline config (.json) the precompute uses:
+                      the one you curate with (needed with Precompute)
+    PrecomputeMaxMin  minutes after which a run starts no further
+                      precompute step, 1 to 720 (default 120), so new
+                      sessions are not held up for long: runs never
+                      overlap
+    PrecomputeParallel  artifact detection on the config's process
+                      pool (default false: one chunk at a time, which
+                      leaves the computer free for curating)
   save also records Start (the first run), Code (the pipeline folder the
   task runs), Matlab (the MATLAB it starts), Saved and SavedBy.
 
@@ -339,6 +361,12 @@ One run's work, in this MATLAB: find the new sessions and copy them.
               one row per session found; Status is one of
               CopySchedule.Statuses
     Errors    what stopped a subject, or the whole run (strings)
+    Precompute  with S.Precompute, SessionPrecompute.run's table
+              for the sessions of those days that are copied
+              (see the class help); empty otherwise
+    PrecomputeError  why the precompute could not run at all
+              (its config not there, say); "" otherwise. It
+              is not among Errors: the copies went through
   Options: LogFcn (default: print), Today (default: today).
 ```
 
@@ -450,6 +478,9 @@ One scheduled run, as the task runs it: returns MATLAB's exit code.
   went through and 1 when a session failed or the run could not
   do its work (the source or the destination not there, bad
   settings); Task Scheduler shows it as the task's last result.
+  When the lab database is on, the run ends by sending what
+  the copy recorded (labclient.Sync.flush, a minute at most); that
+  does not change the exit code.
 ```
 
 </details>
@@ -513,7 +544,8 @@ Whether the task exists, when it runs next and how the last run went.
     Settings    the saved settings ([] when none)
     LastRun     the last run's summary ([] when there has been none):
                 State ("running" | "done" | "failed"), Started, Finished
-                (datetimes), Days, Errors, Sessions (a table as copyNew's)
+                (datetimes), Days, Errors, Sessions (a table as copyNew's),
+                Precompute and PrecomputeError (copyNew's)
 ```
 
 </details>
